@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
-from zonai.common import DATA, UPSTREAM, run, say
+from zonai.common import DATA, ROOT, UPSTREAM, run, say
 
 # ---- bench: four orbits over towns, a flight over Hyrule Field (start heights measured); upstream's bench_run.py ----
 Point = tuple[float, float, float]
@@ -104,7 +104,7 @@ def bench(
     total: dict[str, list[dict[str, float]]] = {"A": [], "B": []}
     for label, app, env in [("A1", a, a_env), ("B1", b, b_env), ("B2", b, b_env), ("A2", a, a_env)]:
         say(f"benchmark {label}: {app}")
-        if run(sys.executable, __file__, "_bench_one", app, out / label, upstream, *env).returncode:
+        if run(sys.executable, ROOT / "tools/zn.py", "_bench_one", app, out / label, upstream, *env).returncode:
             say(f"benchmark {label} failed ({out / label})", 2)
         report = json.loads((out / label / "report.json").read_text())
         total[label[0]].append(next(r for r in report if r["segment"] == "Total"))
