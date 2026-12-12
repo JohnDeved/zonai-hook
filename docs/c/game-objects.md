@@ -115,20 +115,21 @@ enum {
     CELL_INFO_INDEX = 0x2c,    /* int: in pause_item_cell_setup's info, the item's place (-1: none) (seen live) */
     CELL_INFO_CATEGORY = 0x30, /* int: its PouchCategory (seen live) */
     HUD_STAMINA_PANE = 0x1b8,  /* in hud_status_update's controller: N_StaminaGauge_00, moved with Link @+0x240 */
-    UI_SCREEN_COUNT = 0x08,    /* in *ui_screens: u32, the screens @guide_release+0x... (lVar11 + 8) */
+    UI_SCREEN_COUNT = 0x08,    /* in *ui_screens: u32, the screens @guide_release+0x78 */
     UI_SCREEN_LIST = 0x10,     /* the screens (pointers) */
     UI_SCREEN_INDEX = 0x28,    /* their index by name hash: {u32 hash, u32 place} at +0x18, how many at +0x24 */
     SCREEN_INDEX_ENTRIES = 0x18,
     SCREEN_INDEX_COUNT = 0x24,
-    GUIDE_SCREEN_HASH = 0x5528d3d9, /* the control guide's (CtrlGuide_00, UICtrlGuideScreen) @guide_release */
-    GUIDE_LAYOUT = 0x28,            /* in the guide screen: its layout wrapper (guide_build: ui_layout_pane) */
-    GUIDE_SLOT_COUNT = 0x1a0,       /* u32: its regular slots (5: CtrlGuide_00's Pa_Guide_00..04) @guide_build */
-    GUIDE_SLOTS = 0x1a8,            /* the slots (pointers) @guide_build */
-    GUIDE_TYPES = 0x1b8,            /* u64: the requested GuideType bits; the lowest is built @guide_release */
-    GUIDE_SLOT_LAYOUT = 0x20,       /* in a slot: its part's layout wrapper (its pane at +0x18, alpha 0: unused) */
-    GUIDE_TYPE_AIM = 46,            /* SelectArrowAttachment: aiming with a bow (seen live: bit 46 while aiming) */
-    GUIDE_KEY_ZL = 6,               /* GuideKey: None A B X Y L ZL ... (guide_slot_key: 34 is RS_Shake's) */
-    PANE_ALPHA = 0x59, /* u8: a pane's alpha (the stamina wheel's In animation fades N_InOut_00's) (seen live) */
+    GUIDE_SCREEN_HASH =
+        0x5528d3d9,      /* the control guide's (CtrlGuide_00, UICtrlGuideScreen): mov + movk at guide_release+0x40 */
+    GUIDE_LAYOUT = 0x28, /* in the guide screen: its layout wrapper (guide_build: ui_layout_pane) */
+    GUIDE_SLOT_COUNT = 0x1a0, /* u32: its regular slots (5: CtrlGuide_00's Pa_Guide_00..04) @guide_build+0x148 */
+    GUIDE_SLOTS = 0x1a8,      /* the slots (pointers) @guide_build+0x194 */
+    GUIDE_TYPES = 0x1b8,      /* u64: the requested GuideType bits; the lowest is built @guide_release+0xc0 */
+    GUIDE_SLOT_LAYOUT = 0x20, /* in a slot: its part's layout wrapper (its pane at +0x18, alpha 0: unused) */
+    GUIDE_TYPE_AIM = 46,      /* SelectArrowAttachment: aiming with a bow (seen live: bit 46 while aiming) */
+    GUIDE_KEY_ZL = 6,         /* GuideKey: None A B X Y L ZL ... (guide_slot_key: 34 is RS_Shake's) */
+    PANE_ALPHA = 0x59,        /* u8: a pane's alpha (the stamina wheel's In animation fades N_InOut_00's) (seen live) */
 };
 ```
 

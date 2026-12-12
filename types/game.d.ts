@@ -34367,7 +34367,7 @@ interface GameOffsets {
   readonly CELL_INFO_CATEGORY: number;
   /** in hud_status_update's controller: N_StaminaGauge_00, moved with Link @+0x240 */
   readonly HUD_STAMINA_PANE: number;
-  /** in *ui_screens: u32, the screens @guide_release+0x... (lVar11 + 8) */
+  /** in *ui_screens: u32, the screens @guide_release+0x78 */
   readonly UI_SCREEN_COUNT: number;
   /** the screens (pointers) */
   readonly UI_SCREEN_LIST: number;
@@ -34375,15 +34375,15 @@ interface GameOffsets {
   readonly UI_SCREEN_INDEX: number;
   readonly SCREEN_INDEX_ENTRIES: number;
   readonly SCREEN_INDEX_COUNT: number;
-  /** the control guide's (CtrlGuide_00, UICtrlGuideScreen) @guide_release */
+  /** the control guide's (CtrlGuide_00, UICtrlGuideScreen): mov + movk at guide_release+0x40 */
   readonly GUIDE_SCREEN_HASH: number;
   /** in the guide screen: its layout wrapper (guide_build: ui_layout_pane) */
   readonly GUIDE_LAYOUT: number;
-  /** u32: its regular slots (5: CtrlGuide_00's Pa_Guide_00..04) @guide_build */
+  /** u32: its regular slots (5: CtrlGuide_00's Pa_Guide_00..04) @guide_build+0x148 */
   readonly GUIDE_SLOT_COUNT: number;
-  /** the slots (pointers) @guide_build */
+  /** the slots (pointers) @guide_build+0x194 */
   readonly GUIDE_SLOTS: number;
-  /** u64: the requested GuideType bits; the lowest is built @guide_release */
+  /** u64: the requested GuideType bits; the lowest is built @guide_release+0xc0 */
   readonly GUIDE_TYPES: number;
   /** in a slot: its part's layout wrapper (its pane at +0x18, alpha 0: unused) */
   readonly GUIDE_SLOT_LAYOUT: number;
