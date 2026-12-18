@@ -55,7 +55,8 @@ def restore(app: Path, dest: Path, runs: Path, before: str, text: str, code: int
 def update_runtime(app: Path, runs: Path) -> bool:
     """Upstream's update_runtime.py on the app (its output in the run's update-app.log)."""
     venv = UPSTREAM / "games/totk/.venv"
-    if not venv.exists():
+    # a link left dangling by a deleted work folder stays: update_runtime makes its target again
+    if not venv.exists() and not venv.is_symlink():
         venv.symlink_to(WORK / "totk/.venv")
     python = info(app).get("MNGBuildPython") or sys.executable
     with (runs / "update-app.log").open("w") as f:
