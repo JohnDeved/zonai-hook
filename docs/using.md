@@ -78,6 +78,7 @@ below). A switch under a parent is on only while the parent is on too.
 | `bow_trigger` | `bow` | the DualSense's R2 resistance builds up as Link draws the bow |
 | `bow_fuse` | `bow_fuse` | a material fused to a bow: its arrows get it free |
 | `durability` | `durability` | each weapon's, bow's and shield's durability in the inventory: a gauge in its cell, "left/most" in its details |
+| `stowed_gear` | `stowed_gear` | the weapon, bow, shield and quiver on Link's back hidden, faded out once stowed and back as he draws them (or surfs on the shield); Minus + Plus together toggles it (`<data>/zonai/stowed_gear.txt`: `toggle = zl+down`) |
 | `sdk` | `sdk` | the SDK the other mods and the scripts use |
 | `scripts` | `scripts` | JavaScript and TypeScript mods from `<data>/zonai/scripts` |
 
