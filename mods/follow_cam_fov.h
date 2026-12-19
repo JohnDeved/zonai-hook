@@ -5,7 +5,9 @@
    command, so saved as the panel saves it. The camera's thread shows them through the controller's field of view
    (CONTROLLER_FOV, written in the camera hook as freecam does; no query): only while the game's own is an ordinary view
    (ZOOM_DEG..WIDE_DEG: its play's 45..60; a bow's 30, its zoom 20, the scope 10, a fast dive 30, another mod's zoom
-   stay the game's), eased in and out; nothing written while they add nothing, the game's own put back once after. */
+   stay the game's), eased in and out; nothing written while they add nothing, the game's own put back once after.
+   While freecam flies (its surface "freecam", its hook after this one) the field of view is freecam's: ours taken out
+   at once, the game's own back, then nothing read or written till it has landed, the degrees eased in again after. */
 #pragma once
 #include <zonai/game.h>
 #include <zonai/vec.h>
@@ -41,6 +43,14 @@ static const char *const FOV_TITLES[MODES] = {
     "Field of view, close (degrees; 0 the game's)",
 };
 static const double *v_fov[MODES];
+
+/* freecam's surface ("freecam" 1, mods/freecam.c; its entry 0 while freecam is out): flying 1 from the moment its
+   flight is wanted till it has landed */
+typedef struct {
+    int (*flying)(void);
+} FreecamApi;
+
+static const FreecamApi *freecam;
 
 /* the pad's: a step posted, not in its value yet (the loader takes commands every 50 ms) */
 static double fov_sent[MODES];
@@ -88,13 +98,14 @@ static double fov_deg(int mode) {
     return mode >= 0 && mode < MODES && v_fov[mode] ? zn_clamp(*v_fov[mode], FOV_LO, FOV_HI) : 0;
 }
 
-/* the values, one a place: 1 when all are there */
+/* the values, one a place, and freecam's surface (none: never flying): 1 when all the values are there */
 static int fov_values(const ZNHost *h) {
     int all = 1;
     for (int i = 0; i < MODES; i++) {
         v_fov[i] = h->value(FOV_KEYS[i], FOV_TITLES[i], FOV_LO, FOV_HI, 0);
         all &= v_fov[i] != NULL;
     }
+    freecam = ZN_HAS(h, use) ? h->use("freecam", 1) : NULL;
     return all;
 }
 
@@ -176,20 +187,41 @@ static double fov_add(FovView *v, double deg, double dt) {
 }
 
 /* the field as fov_begin found it, and whether ours is in play this update (degrees shown, or a value of ours there):
-   only then is the bow's write ours to follow */
+   only then is the bow's write ours to follow; away: freecam's (the field as fov_away left it) */
 typedef struct {
     float found;
-    int live;
+    int live, away;
 } FovSeen;
 
+/* Freecam flying: the field of view its own. Ours taken out (where the field holds ours, or a value of ours put back:
+   the game's own under it, so freecam starts from the game's own), then nothing of ours there, and nothing learnt from
+   the field (freecam's zoom is no game's own); the degrees eased in again once it has landed (as after a zoom). The
+   field as left, for fov_end to keep (the bow's write undone). */
+static FovSeen fov_away(FovView *v, uint64_t at, float f) {
+    float out = f;
+    if (!fov_is(v->wrote, 0) || !fov_is(v->kept, 0)) {
+        (void)fov_native(v, f);
+        out = v->native;
+    }
+    if (!fov_is(out, f)) {
+        GAME(float, at) = out;
+    }
+    v->wrote = v->kept = 0;
+    v->w = 0;
+    return (FovSeen){out, 0, 1};
+}
+
 /* Before the bow's (the camera thread's): the game's own from the field at (fov_native), deg shown on it (fov_add),
-   the game's own put back once when they end (a value it wrote itself). The field as found, for fov_end (at 0: no
-   controller, nothing). */
+   the game's own put back once when they end (a value it wrote itself); freecam flying: fov_away. The field as found,
+   for fov_end (at 0: no controller, nothing). */
 static FovSeen fov_begin(FovView *v, uint64_t at, double deg, double dt) {
     if (!at) {
-        return (FovSeen){0, 0};
+        return (FovSeen){0, 0, 0};
     }
     const float f = GAME(float, at);
+    if (freecam && freecam->flying()) {
+        return fov_away(v, at, f);
+    }
     const int ours = fov_native(v, f);
     const double add = fov_add(v, deg, dt);
     float out = ours ? v->native : f; /* let go: the game's own back where it left ours */
@@ -199,17 +231,24 @@ static FovSeen fov_begin(FovView *v, uint64_t at, double deg, double dt) {
     if (!fov_is(out, f)) {
         GAME(float, at) = out;
     }
-    return (FovSeen){f, ours || fabs(add) > 1e-6 || (!fov_is(v->kept, 0) && fov_is(f, v->kept))};
+    return (FovSeen){f, ours || fabs(add) > 1e-6 || (!fov_is(v->kept, 0) && fov_is(f, v->kept)), 0};
 }
 
 /* After the bow's: the field is ours while it holds something other than the game's own that we (or the bow, on top
    of ours) put there: written now, or ours kept. With none of ours in play the bow's hold is its own (its view before
-   aiming can be the game's own bit for bit: taken as ours, the game writing it again would look like ours) */
+   aiming can be the game's own bit for bit: taken as ours, the game writing it again would look like ours). Freecam
+   flying: the field as fov_away left it */
 static void fov_end(FovView *v, uint64_t at, FovSeen seen) {
     if (!at) {
         return;
     }
     const float f = GAME(float, at);
+    if (seen.away) {
+        if (!fov_is(f, seen.found)) {
+            GAME(float, at) = seen.found;
+        }
+        return;
+    }
     const int ours = seen.live && (!fov_is(f, seen.found) || fov_is(f, v->wrote) || fov_is(f, v->kept));
     v->wrote = ours && !fov_is(f, v->native) ? f : 0;
 }

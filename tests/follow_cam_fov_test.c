@@ -5,7 +5,8 @@
    menu; the first hold still cycling; the controller's field of view as the camera's thread writes it (nothing while
    a place adds none, eased in and out, the game's own back when done, no drift whether the game writes its own each
    frame or once, a zoom and another mod's value the game's, a value of ours put back known), the bow's hold on top,
-   and no game query in the part. */
+   freecam's flight (its surface: ours out at once with the game's own back, its zoom never written over or learnt,
+   eased in again after it lands; mid-aim too), and no game query in the part. */
 #include "../mods/follow_cam.c" /* NOLINT(bugprone-suspicious-include): the mod's static parts, tested */
 
 #include <unistd.h>
@@ -65,6 +66,19 @@ static int fake_input(void) {
     return 1;
 }
 
+/* freecam's surface as the loader hands it out: flying while freecam_up */
+static int freecam_up;
+
+static int fake_flying(void) {
+    return freecam_up;
+}
+
+static const FreecamApi FAKE_FREECAM = {fake_flying};
+
+static const void *fake_use(const char *name, int version) {
+    return strcmp(name, "freecam") == 0 && version == 1 ? (const void *)&FAKE_FREECAM : NULL;
+}
+
 static ZNHost host;
 static Kept game_kept;
 static const double DIST[5] = {0.38, 0.55, 0.45, 0.6, 1.5}; /* shoulder, right, ease, close, far (the panel's) */
@@ -78,8 +92,10 @@ static void fake_host(void) {
         .note = fake_note,
         .log = fake_log,
         .game_input = fake_input,
+        .use = fake_use,
     };
     zn_host = &host;
+    freecam_up = 0;
     nvalues = nposted = 0;
     noted[0] = logged[0] = 0;
     memset(fov_sent_at, 0, sizeof fov_sent_at);
@@ -105,6 +121,7 @@ static void test_values(void) {
         expect(same_look(preset(i), (Look){preset(i).scale, preset(i).shift, 0}), "unset: the game's field of view");
     }
     expect(strcmp(registered[MODE_CENTER][0], "follow_cam.fov_close") == 0, "the close place's");
+    expect(freecam == &FAKE_FREECAM, "freecam's surface taken (\"freecam\" 1)");
     expect(same_look(preset(MODE_STOCK), STOCK), "the game's own place: STOCK");
     panel[MODE_FAR] = 10;
     expect(preset(MODE_FAR).fov == 10 && preset(MODE_FAR).scale == 1.5, "far: its own degrees, its distance");
@@ -390,6 +407,58 @@ static void test_field_put_back(void) {
     expect(fov_begin(&none, 0, 10, 0.05).found == 0 && none.native == 0, "no controller: nothing");
 }
 
+/* Freecam flying (its surface): the field of view freecam's. The game writing its own once or every frame: ours taken
+   out at once, the game's own 50 back exactly; freecam's zoom never written over nor learnt (in the ordinary band
+   too); landed (its put-back of the game's own): the degrees eased in again on the game's own 50 (no drift); a second
+   flight the same; a value of ours put back known as the game's own under it; nothing of ours: nothing written */
+static void test_field_freecam(void) {
+    const float zooms[3] = {rad(45), rad(30), rad(62)}; /* freecam's: in the ordinary band, a zoom, wider */
+    for (int every = 0; every < 2; every++) {
+        fake_host();
+        FovView v = {0};
+        game_writes(rad(50));
+        for (int flight = 0; flight < 2; flight++) {
+            for (int i = 0; i < 5; i++) {
+                game_writes(every ? rad(50) : field());
+                (void)update(&v, 10);
+            }
+            expect(shows(60) && bits(v.native) == bits(rad(50)), "the place's +10 on the game's 50, no drift");
+            freecam_up = 1;
+            game_writes(every ? rad(50) : field());
+            expect(bits(update(&v, 10)) == bits(rad(50)) && v.wrote == 0 && v.w == 0, "freecam: the game's 50 back");
+            int alone = 1;
+            for (int i = 0; i < 9; i++) {
+                game_writes(every ? rad(50) : zooms[i / 3]); /* once: freecam's last write is there */
+                const float before = field();
+                alone &= bits(update(&v, 10)) == bits(before);
+                game_writes(zooms[i / 3]); /* freecam's hook, after this one */
+            }
+            expect(alone && v.wrote == 0 && bits(v.native) == bits(rad(50)), "its zoom alone, nothing learnt");
+            freecam_up = 0;
+            game_writes(rad(50)); /* its landing: the game's own put back */
+            (void)update(&v, 10);
+            expect(shows(50 + (10.0 / 3)) && bits(v.native) == bits(rad(50)), "landed: eased in again (a third)");
+        }
+    }
+    fake_host();
+    FovView kept_view = {0};
+    game_writes(rad(50));
+    for (int i = 0; i < 5; i++) {
+        (void)update(&kept_view, 10);
+    }
+    const float ours = field();
+    game_writes(rad(20)); /* another mod's zoom, then ours put back as freecam takes off */
+    (void)update(&kept_view, 10);
+    game_writes(ours);
+    freecam_up = 1;
+    expect(bits(update(&kept_view, 10)) == bits(rad(50)), "a value of ours put back: the game's 50 under it");
+    fake_host();
+    FovView none = {0};
+    game_writes(rad(55));
+    freecam_up = 1;
+    expect(bits(update(&none, 0)) == bits(rad(55)) && none.wrote == 0, "nothing of ours: nothing written");
+}
+
 /* the camera hook with the game's chase and aiming cameras (behind Link, his chest at 0 1.3 0) */
 static void camera_at(ZNContext *c, ZNVec3 eye, ZNVec3 at) {
     const double r[6] = {eye.z, eye.x, eye.y, at.x, at.y, at.z}; /* d0 eye z, d1 x, d2 y; d3..d5 the look-at point */
@@ -505,6 +574,44 @@ static void test_camera_hook_bow_own(void) {
     }
 }
 
+/* Through the camera hook, the shoulder's +10, bow aiming framed (its hold of the view before aiming on top): freecam
+   wanted, the field is the game's own aiming 30 exactly (neither the bow's hold nor the place's 60) with the eye still
+   framed (freecam starts where the view was); the bow's ease out after it leaves freecam's zoom alone; landed, the
+   place's +10 on the game's 50 again */
+static void test_camera_hook_freecam(void) {
+    ZNContext c = {0};
+    hook_at_shoulder(&c);
+    panel[MODE_SHOULDER] = 10;
+    game_kept.from = game_kept.to = preset(MODE_SHOULDER);
+    chase(&c, 5);
+    atomic_store(&bow_want, 1);
+    game_writes(rad(30));
+    for (int i = 0; i < 6; i++) {
+        camera_at(&c, zn_v3(0.4, 1.8, -4), zn_v3(0.4, 1.8, 20));
+    }
+    expect(shows(60) && bow_ok, "aiming framed with the shoulder's +10: the view before it held");
+    freecam_up = 1;
+    camera_at(&c, zn_v3(0.4, 1.8, -4), zn_v3(0.4, 1.8, 20));
+    expect(bits(field()) == bits(rad(30)) && game_kept.view.wrote == 0, "freecam wanted: the game's own 30, exactly");
+    expect(zn_q_d(&c, 0) > -4 + 0.1, "the eye still framed: freecam starts from the view as it was");
+    atomic_store(&bow_want, 0);
+    int alone = 1;
+    for (int i = 0; i < 6; i++) {
+        game_writes(rad(40)); /* freecam's zoom */
+        chase(&c, 1);
+        alone &= bits(field()) == bits(rad(40));
+    }
+    expect(alone && fov_w == 0, "the bow eased out under freecam's zoom, never written over");
+    freecam_up = 0;
+    game_writes(rad(50)); /* its landing: the game's own put back */
+    chase(&c, 8);
+    expect(shows(60) && bits(game_kept.view.native) == bits(rad(50)), "landed: the shoulder's +10 again");
+    bow_w = fov_w = bow_dist = 0;
+    bow_fov = 0;
+    bow_ok = 0;
+    game_cam = NULL;
+}
+
 /* the part names no game node (no query: the field of view is the controller's field, as freecam writes it) */
 static void test_no_query(void) {
     char path[512];
@@ -540,8 +647,10 @@ int main(void) {
     test_field_every();
     test_field_zoom();
     test_field_put_back();
+    test_field_freecam();
     test_camera_hook();
     test_camera_hook_bow_own();
+    test_camera_hook_freecam();
     test_no_query();
     (void)printf("%s\n", failures ? "failed" : "all passed");
     return failures != 0;

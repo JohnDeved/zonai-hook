@@ -88,12 +88,20 @@ SAN_sdk_test := -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_pouch_test := -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_stowed_gear_test := -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_freecam_test := -fsanitize=address,undefined -fno-sanitize-recover=all
+SAN_camera_handoff_test := -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_zn_test := -fsanitize=thread
 SRC_hook_test := src/hook/hook.c
 SRC_race_test := src/hook/hook.c
 SRC_watch_test := src/loader/dev/watchpoint.c
 SRC_sdk_test := src/sdk/nodes.c src/sdk/calls.c src/sdk/store.c src/sdk/enums.c src/sdk/memory.c src/sdk/vitals.c
 SRC_pouch_test := src/sdk/pouch.c src/sdk/store.c src/sdk/enums.c
+# camera_handoff_test: follow_cam's half and freecam's (the same file with HANDOFF_FREECAM), each a unit of its own as
+# two libraries are (their statics share names)
+SRC_camera_handoff_test := $(OUT)/tests/camera_handoff_freecam.o
+$(OUT)/tests/camera_handoff_freecam.o: tests/camera_handoff_test.c $(API) $(wildcard mods/*.[ch]) Makefile
+	@mkdir -p $(OUT)/tests
+	xcrun clang $(CFLAGS) -g $(SAN_camera_handoff_test) -DHANDOFF_FREECAM -c $< -o $@
+$(OUT)/tests/camera_handoff_test: $(OUT)/tests/camera_handoff_freecam.o
 test: $(TESTS)
 	@for t in $(TESTS); do echo "== $$t"; $$t || exit 1; done
 $(OUT)/tests/%: tests/%.c $(wildcard src/hook/*) $(API) $(wildcard src/loader/dev/watchpoint.*) $(wildcard src/sdk/*) $(wildcard mods/*.[ch]) Makefile

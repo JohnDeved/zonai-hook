@@ -3,7 +3,10 @@
    not the game's), the take the camera hook's alone, given back at a frame once a menu comes while it flies (not for
    one long frame, nor for quick frames), taken back as the world runs with the buttons held then left out (a menu
    closed with Plus does not land), landing always (the toggle in a menu, Plus once let go and pressed again, an
-   unload), and a reload keeping only a take that was on. The host's take and reads are the loader's (takers.m). */
+   unload), and a reload keeping only a take that was on. The surface "freecam" (flying from the toggle till let go,
+   the take-over a camera update later) and the field of view (from the game's own play view, never the last flight's
+   zoom; a zoom found gives the game's default; the d-pad, A, the game's own put back on landing). The host's take and
+   reads are the loader's (takers.m). */
 #include "../mods/freecam.c" /* NOLINT(bugprone-suspicious-include): the mod's static parts, tested */
 
 #include <stdarg.h>
@@ -117,6 +120,18 @@ static int game_input(void) {
     return input_game;
 }
 
+/* the surface it provides (the loader's provide: its name, version, table) */
+static char surface_name[32];
+static int surface_version;
+static const FreecamApi *surface;
+
+static int provide(const char *name, int version, const void *table, size_t size) {
+    (void)snprintf(surface_name, sizeof surface_name, "%s", name);
+    surface_version = version;
+    surface = size == sizeof(FreecamApi) ? table : NULL;
+    return 1;
+}
+
 static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 static void say(const char *fmt, ...) {
@@ -150,6 +165,7 @@ static const ZNHost HOST = {
     .game_input = game_input,
     .log = say,
     .note = note,
+    .provide = provide,
 };
 
 /* ---- the game: its controller reads (the loader's pad_takers: only while taken), frames, camera updates ---- */
@@ -337,6 +353,109 @@ static void test_reload(void) {
     expect(freecam_install(&HOST) && !pad_taken, "reloaded landed: no take");
 }
 
+/* ---- the field of view: the controller's (CONTROLLER_FOV) ---- */
+static float field_fov(void) {
+    return GAME(float, (uint64_t)(uintptr_t)controller + CONTROLLER_FOV);
+}
+
+static void set_field(float f) {
+    GAME(float, (uint64_t)(uintptr_t)controller + CONTROLLER_FOV) = f;
+}
+
+static float deg(double d) {
+    return (float)(d * M_PI / 180);
+}
+
+/* frames of a running world 50 ms apart on the camera's clock (its zoom and look go by it), these buttons held; each
+   read a clock tick (a microsecond) after the frame before, as a real frame's is: a read in the take's own tick would
+   count as from before the take */
+static void flies(int n, uint64_t held) {
+    for (int i = 0; i < n; i++) {
+        for (const uint64_t was = zn_now_ns(); zn_now_ns() == was;) {
+        }
+        kept->last = zn_now_ns() - ZN_MS(50);
+        game_reads(held);
+        runs(1);
+    }
+}
+
+/* back to Link, the put-back of the game's field of view over (its half second ended) */
+static void landed(void) {
+    runs(1);
+    kept->restore_until = 0;
+    runs(1);
+}
+
+/* the surface "freecam" 1: flying from the toggle on (before any camera update) till the hook has let go; the take-over
+   a camera update after the toggle's first, so the hooks before it at the camera's place see the flight first */
+static void test_surface(void) {
+    landed();
+    expect(strcmp(surface_name, "freecam") == 0 && surface_version == 1 && surface, "the surface \"freecam\" 1");
+    expect(!surface->flying(), "landed: not flying");
+    toggle(ZN_INPUT_KEY0);
+    expect(surface->flying() && !kept->active, "wanted: flying at once, before the camera's hook");
+    runs(1);
+    expect(pad_taken && !kept->active, "the first camera update: the controller taken, no take-over yet");
+    runs(1);
+    expect(kept->active && surface->flying(), "the next: taken over");
+    flies(1, 0); /* a read after the take: a press from then on is new */
+    flies(1, ZN_BUTTON_PLUS);
+    expect(!flying() && kept->active && surface->flying(), "Plus: landing, the camera still its own");
+    flies(1, 0);
+    expect(!kept->active && kept->restoring && !surface->flying(), "let go: not flying, its put-back running");
+    landed();
+}
+
+/* Plus, then back to Link with the put-back over */
+static void lands(void) {
+    flies(1, 0);
+    flies(1, ZN_BUTTON_PLUS);
+    flies(1, 0);
+}
+
+/* The field of view: a flight starts from the game's own play view (Indoor 55) as found; the d-pad zooms, A goes back
+   to the neutral one; landing puts the game's own back exactly; the next flight starts from it again, also with the
+   field still holding the last flight's zoom (its put-back not taken); a zoom found (a bow's 30) starts at the game's
+   default 50 instead, its 30 put back on landing */
+static void test_fov(void) {
+    set_field(deg(55));
+    toggle(ZN_INPUT_KEY0);
+    flies(2, 0);
+    expect(kept->active && kept->fov == deg(55) && field_fov() == deg(55), "from the game's own 55");
+    flies(10, ZN_BUTTON_RIGHT);
+    expect(kept->fov < deg(40) && field_fov() == kept->fov, "the d-pad: zoomed in");
+    flies(1, 0);
+    flies(1, ZN_BUTTON_A);
+    expect(kept->fov == deg(55) && field_fov() == deg(55), "A: back to the neutral 55");
+    flies(10, ZN_BUTTON_LEFT);
+    expect(kept->fov > deg(70), "zoomed out");
+    lands();
+    expect(!kept->active && field_fov() == deg(55), "landed: the game's own 55 back exactly");
+    landed();
+    toggle(ZN_INPUT_KEY0);
+    flies(2, 0);
+    flies(10, ZN_BUTTON_RIGHT);
+    const float zoom = kept->fov;
+    lands();
+    expect(field_fov() == deg(55), "landed again: 55");
+    landed();
+    set_field(zoom); /* the put-back undone after its half second (another writer, a lost landing) */
+    toggle(ZN_INPUT_KEY0);
+    flies(2, 0);
+    expect(kept->fov == deg(55) && kept->game_fov == deg(55), "the field still on the last zoom: from 55, not it");
+    lands();
+    landed();
+    set_field(deg(30));
+    toggle(ZN_INPUT_KEY0);
+    flies(2, 0);
+    expect(kept->fov == NEUTRAL_FOV && field_fov() == NEUTRAL_FOV, "a bow's 30 found: from the game's default 50");
+    flies(1, ZN_BUTTON_A);
+    expect(kept->fov == NEUTRAL_FOV, "A: back to 50, not the bow's 30");
+    lands();
+    expect(field_fov() == deg(30), "landed: its 30 put back");
+    landed();
+}
+
 int main(void) {
     setup();
     test_menu_refuses();
@@ -346,6 +465,8 @@ int main(void) {
     test_held();
     test_land_in_menu();
     test_reload();
+    test_surface();
+    test_fov();
     if (failures) {
         (void)fprintf(stderr, "%s\n", logs);
     }

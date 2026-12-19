@@ -8,9 +8,13 @@
    the input is not the game's (a settings panel); only the camera's hook takes the controller, in a running world, and
    each frame (on_frame) gives it back once one of those comes while it flies, the camera held where it is till the
    hook takes it again (the buttons held then left out till let go). Its whole state lives in the loader's kept memory,
-   so a reload keeps it flying; unloaded, it lands first (zn_stop). Live values: the start speed, the boost while B is
-   held, the look speed. Sub-mods: the minimap follows the camera (a prefix on minimap_follow_site that returns the
-   camera's place), the world streams in around it (hooks around the call world_stream_call). */
+   so a reload keeps it flying; unloaded, it lands first (zn_stop). The field of view (CONTROLLER_FOV): a flight starts
+   from the game's own neutral one (neutral: never a mod's degrees or an earlier zoom), the d-pad zooms, landing puts
+   the game's own back; the surface "freecam" (airborne) tells the mods whose hooks run before its own at the camera's
+   place (follow_cam's place degrees) that the field of view is the camera's from the moment the flight is wanted till
+   it has landed, and the take-over waits one camera update so they hand it back first. Live values: the start speed,
+   the boost while B is held, the look speed. Sub-mods: the minimap follows the camera (a prefix on minimap_follow_site
+   that returns the camera's place), the world streams in around it (hooks around the call world_stream_call). */
 #include <zonai/game.h>
 #include <zonai/vec.h>
 
@@ -83,6 +87,7 @@ static _Atomic int menu_up;                  /* the SDK's menu_open, till its me
 static _Atomic int taken;                    /* the controller taken by this generation (set under take_lock) */
 static os_unfair_lock take_lock = OS_UNFAIR_LOCK_INIT;
 static uint64_t quiet, quiet_at; /* the camera's (under fc->lock): a take's held buttons left out; its time till read */
+static int wanted;               /* the camera's: the flight wanted at its last gameplay camera update */
 
 /* the gameplay camera updated: the world runs */
 static void seen(uint64_t now) {
@@ -142,6 +147,17 @@ static void watch(void) {
     }
 }
 
+/* ---- the surface "freecam" (version 1), for the mods whose hooks run before its own at the camera's place ---- */
+typedef struct {
+    int (*flying)(void); /* 1 from the moment the flight is wanted till it has landed: the field of view the camera's */
+} FreecamApi;
+
+static int airborne(void) {
+    return fc && (atomic_load(&fc->want) || __atomic_load_n(&fc->active, __ATOMIC_RELAXED));
+}
+
+static const FreecamApi API = {airborne};
+
 /* ---- switching it on and off: key 0, the touchpad's tap, the command ---- */
 /* flying or not: landing gives the controller back at once; taking it is the camera's hook's (a running world) */
 static void fly(int want) {
@@ -176,6 +192,18 @@ static double axis(int32_t v) {
     return zn_axis(v / 32767.0, 0.08);
 }
 
+/* The field of view (radians): the game's own play views are 40..65 degrees (Pack/Actor/PlayerCamera.pack.zs's
+   PlayerCameraAIParam Fovy: Normal 50, Normal_Dungeon 45, Normal_Indoor 55, LookUp 60), its zooms below (a bow's 30,
+   its zoom 20, the scope's 10, a fast dive 30); follow_cam_fov.h's ordinary band is the same. */
+static const float NEUTRAL_FOV = 0.872665F;                         /* 50 degrees: Normal's Fovy, the game's default */
+static const float NEUTRAL_LO = 0.6981317F, NEUTRAL_HI = 1.134464F; /* 40 and 65 degrees */
+
+/* The field of view a flight starts from and A goes back to: the game's own as found (game) while it is a play view,
+   else the game's default (a zoom, the scope, no number). */
+static float neutral(float game) {
+    return game >= NEUTRAL_LO && game <= NEUTRAL_HI ? game : NEUTRAL_FOV;
+}
+
 /* Not flying: the moment it lets go, back to the game's camera; the game's field of view back for half a second. */
 static void land(uint64_t fov_at, uint64_t now) {
     if (fc->active) {
@@ -195,7 +223,10 @@ static void land(uint64_t fov_at, uint64_t now) {
     }
 }
 
-/* Taking over from the game's camera as it is this frame. 0: no direction to start from (next frame). */
+/* Taking over from the game's camera as it is this frame, at the neutral field of view: the game's own is the field's
+   (a mod before it at this place handed it back as the flight was wanted), unless the field still holds this camera's
+   own last one (an earlier flight's zoom, its landing's put-back not taken). 0: no direction to start from (next
+   frame). */
 static int take_over(const ZNContext *c, uint64_t fov_at, uint64_t now) {
     double f[3] = {zn_q_d(c, 3) - zn_q_d(c, 1), zn_q_d(c, 4) - zn_q_d(c, 2), zn_q_d(c, 5) - zn_q_d(c, 0)};
     const double l = sqrt((f[0] * f[0]) + (f[1] * f[1]) + (f[2] * f[2]));
@@ -210,13 +241,13 @@ static int take_over(const ZNContext *c, uint64_t fov_at, uint64_t now) {
     zn_yaw_pitch(zn_v3(f[0], f[1], f[2]), &fc->yaw, &fc->pitch);
     fc->yaw_rate = fc->pitch_rate = 0;
     const float f_now = GAME(float, fov_at);
-    if (!(fc->restoring && f_now == fc->written_fov)) {
+    if (!(fc->written_fov != 0 && f_now == fc->written_fov)) {
         fc->game_fov = f_now;
     }
     if (!(fc->game_fov > 0.05F && fc->game_fov < 3.0F)) {
-        fc->game_fov = 0.872665F;
+        fc->game_fov = NEUTRAL_FOV;
     }
-    fc->fov = fc->game_fov;
+    fc->fov = neutral(fc->game_fov);
     fc->restoring = 0;
     fc->last = fc->since = now;
     fc->calls = fc->reported = 0;
@@ -317,7 +348,7 @@ static void steer(const Input *in, double dt, double fwd[3]) {
     if (zoom != 0) {
         fc->fov = fminf(fmaxf(fc->fov * expf(zoom * 0.9F * (float)dt), 0.0873F), 2.0944F);
     }
-    const double look = *v_look * (double)(fc->fov / fc->game_fov);
+    const double look = *v_look * (double)(fc->fov / neutral(fc->game_fov));
     const double ease = zn_ease(dt, 14);
     fc->yaw_rate += ((-in->rx * look) - fc->yaw_rate) * ease;
     fc->pitch_rate += ((in->ry * look) - fc->pitch_rate) * ease;
@@ -386,7 +417,9 @@ static int claim(uint64_t now) {
     return 1;
 }
 
-static void camera_locked(uint64_t controller, uint64_t camera, ZNContext *c, uint64_t now) {
+/* armed: the flight was wanted at the camera's last update too, so the hooks before this one at its place have seen it
+   (follow_cam hands the field of view back): only then a take-over */
+static void camera_locked(uint64_t controller, uint64_t camera, ZNContext *c, uint64_t now, int armed) {
     const uint64_t fov_at = controller + CONTROLLER_FOV;
     if (!atomic_load(&fc->want)) {
         (void)take(0);
@@ -394,7 +427,7 @@ static void camera_locked(uint64_t controller, uint64_t camera, ZNContext *c, ui
         return;
     }
     const int ours = claim(now);
-    if (!fc->active && !take_over(c, fov_at, now)) {
+    if (!fc->active && !(armed && take_over(c, fov_at, now))) {
         return;
     }
     if (++fc->calls && !fc->reported && now - fc->since > ZN_S(1)) {
@@ -408,7 +441,7 @@ static void camera_locked(uint64_t controller, uint64_t camera, ZNContext *c, ui
     }
     adjust_speed(&input, dt);
     if (input.pressed & ZN_BUTTON_A) {
-        fc->fov = fc->game_fov;
+        fc->fov = neutral(fc->game_fov);
         fc->speed = *v_speed;
     }
     double fwd[3];
@@ -428,11 +461,13 @@ static void camera(ZNContext *c) {
     }
     const uint64_t now = zn_now_ns();
     seen(now);
-    if (!atomic_load(&fc->want) && !fc->active && !fc->restoring) {
+    const int armed = wanted;
+    wanted = atomic_load(&fc->want);
+    if (!wanted && !fc->active && !fc->restoring) {
         return;
     }
     os_unfair_lock_lock(&fc->lock);
-    camera_locked(c->x[19], c->x[20], c, now);
+    camera_locked(c->x[19], c->x[20], c, now, armed);
     os_unfair_lock_unlock(&fc->lock);
 }
 
@@ -475,6 +510,7 @@ ZN_MOD(freecam, 10, "freecam", "Free camera (key 0 / touchpad)", "Free camera", 
     }
     game_cam = (const _Atomic uint64_t *)(void *)(vr + ZN_VR_CAM_GAMEPLAY);
     take_again(h);
+    (void)h->provide("freecam", 1, &API, sizeof API); /* follow_cam's: the field of view the camera's while it flies */
     h->on_frame(watch);
     h->on_event("menu_open", menu_event); /* the SDK's (none without it: the frames still see a menu stand) */
     h->on_event("menu_close", menu_event);
