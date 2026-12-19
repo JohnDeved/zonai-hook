@@ -2,11 +2,15 @@
    drives the gameplay camera (the one upstream's head-look hook publishes, g_vr_cam + 8) while it flies; the controller
    is the loader's while it flies (take_pad, pad_now with the analog triggers): the camera gets it, the game a pad at
    rest, and buttons held as it lets go stay away until released. Key 0, a touchpad tap (each when bound to nothing;
-   the touchpad not the settings button) and the command "freecam" toggle it (the loader's on_toggle). Its whole state
-   lives in the loader's kept memory, so a reload keeps it flying; unloaded, it lands first (zn_stop). Live values: the
-   start speed, the boost while B is held, the look speed. Sub-mods: the minimap follows the camera (a prefix on
-   minimap_follow_site that returns the camera's place), the world streams in around it (hooks around the call
-   world_stream_call). */
+   the touchpad not the settings button) and the command "freecam" toggle it (the loader's on_toggle). A menu keeps
+   the controller the game's (not_ours): no take-off while the world stands (no gameplay camera update for STAND_FRAMES
+   frames and STAND_NS: the pause menu, the map, a load), the pause menu's item pages are up (the SDK's menu_open) or
+   the input is not the game's (a settings panel); only the camera's hook takes the controller, in a running world, and
+   each frame (on_frame) gives it back once one of those comes while it flies, the camera held where it is till the
+   hook takes it again (the buttons held then left out till let go). Its whole state lives in the loader's kept memory,
+   so a reload keeps it flying; unloaded, it lands first (zn_stop). Live values: the start speed, the boost while B is
+   held, the look speed. Sub-mods: the minimap follows the camera (a prefix on minimap_follow_site that returns the
+   camera's place), the world streams in around it (hooks around the call world_stream_call). */
 #include <zonai/game.h>
 #include <zonai/vec.h>
 
@@ -15,7 +19,8 @@
 #include <stdatomic.h>
 
 /* The whole state, in the loader's kept memory ("freecam.4"): its layout stays as it is, or a reload would read
-   another one's (a new layout needs a new key). The controller is the loader's while it flies (take_pad). */
+   another one's (a new layout needs a new key). The controller is the loader's while it flies in a running world
+   (take_pad: the take's state is this generation's, below). */
 typedef struct {
     os_unfair_lock lock;
     _Atomic int want;
@@ -65,11 +70,85 @@ static uint32_t *on, *on_map, *on_world;
 static int installed;
 static const double *v_speed, *v_boost, *v_look;
 
-/* ---- switching it on and off: key 0, the touchpad's tap, the command; the controller while it flies ---- */
-/* flying or not: the controller the camera's while it flies (the loader takes it from the game) */
+/* ---- whose the controller is: the camera's only while it flies in a running world, outside the menus ---- */
+enum {
+    STAND_FRAMES = 4, /* frames (on_frame) without a gameplay camera update, and STAND_NS: the world stands */
+};
+
+static const uint64_t STAND_NS = ZN_MS(150); /* (a long frame alone is no stand: its update came) */
+
+static _Atomic uint64_t frames;              /* this generation's frames (watch) */
+static _Atomic uint64_t seen_frame, seen_at; /* the gameplay camera's last update: its frame, its time */
+static _Atomic int menu_up;                  /* the SDK's menu_open, till its menu_close */
+static _Atomic int taken;                    /* the controller taken by this generation (set under take_lock) */
+static os_unfair_lock take_lock = OS_UNFAIR_LOCK_INIT;
+static uint64_t quiet, quiet_at; /* the camera's (under fc->lock): a take's held buttons left out; its time till read */
+
+/* the gameplay camera updated: the world runs */
+static void seen(uint64_t now) {
+    atomic_store(&seen_frame, atomic_load(&frames));
+    atomic_store(&seen_at, now);
+}
+
+/* no gameplay camera update for STAND_FRAMES frames and STAND_NS: the pause menu, the map, a load */
+static int stands(uint64_t now) {
+    const uint64_t at = atomic_load(&seen_at);
+    return atomic_load(&frames) - atomic_load(&seen_frame) >= STAND_FRAMES && now > at && now - at >= STAND_NS;
+}
+
+/* why the controller is not the camera's now ("": it is); world: the world's standing too (the camera's hook knows it
+   runs) */
+static const char *not_ours(int world, uint64_t now) {
+    if (!zn_host->game_input()) {
+        return "the input is not the game's (a settings panel)";
+    }
+    if (atomic_load(&menu_up)) {
+        return "the pause menu is up";
+    }
+    return world && stands(now) ? "no gameplay camera update (a menu, the map, a load)" : "";
+}
+
+/* the controller taken from the game (want) or given back: 1 when that changed the take */
+static int take(int want) {
+    int changed = 0;
+    ZN_LOCKED(&take_lock) {
+        changed = atomic_load(&taken) != want;
+        if (changed) {
+            atomic_store(&taken, want);
+            (void)zn_host->take_pad(ZN_LIB, want);
+        }
+    }
+    return changed;
+}
+
+/* the SDK's events (the game's main thread): the pause menu's item pages up or gone */
+static void menu_event(const char *name, const void *data, size_t n) {
+    (void)data;
+    (void)n;
+    atomic_store(&menu_up, strcmp(name, "menu_open") == 0);
+}
+
+/* once a frame (the game's main thread): the controller given back once it is not the camera's (landed, the world
+   standing, a menu, a settings panel), even with no camera update to see it; the camera's hook takes it again */
+static void watch(void) {
+    (void)atomic_fetch_add(&frames, 1);
+    if (!atomic_load(&taken)) {
+        return;
+    }
+    const int want = atomic_load(&fc->want);
+    const char *why = want ? not_ours(1, zn_now_ns()) : "landed";
+    if (why[0] && take(0) && want) {
+        ZN_LOG("the controller back to the game: %s", why);
+    }
+}
+
+/* ---- switching it on and off: key 0, the touchpad's tap, the command ---- */
+/* flying or not: landing gives the controller back at once; taking it is the camera's hook's (a running world) */
 static void fly(int want) {
     atomic_store(&fc->want, want);
-    (void)zn_host->take_pad(ZN_LIB, want);
+    if (!want) {
+        (void)take(0);
+    }
 }
 
 static void set(int want) {
@@ -78,9 +157,16 @@ static void set(int want) {
     }
 }
 
-/* key 0, a touchpad tap, the command "freecam" (on_toggle) */
+/* key 0, a touchpad tap, the command "freecam" (on_toggle): landing always; no take-off while the controller is not
+   the camera's to have (a menu: it stays the menu's) */
 static void toggle(int input) {
     (void)input;
+    const char *why = atomic_load(&fc->want) ? "" : not_ours(1, zn_now_ns());
+    if (why[0]) {
+        ZN_LOG("no take-off: %s", why);
+        ZN_NOTE(0, "Free camera: not now, %s", why);
+        return;
+    }
     set(!atomic_load(&fc->want));
 }
 
@@ -134,11 +220,27 @@ static int take_over(const ZNContext *c, uint64_t fov_at, uint64_t now) {
     fc->restoring = 0;
     fc->last = fc->since = now;
     fc->calls = fc->reported = 0;
-    fc->fine_held = 0;
-    ZNPadIn before;
-    (void)zn_host->pad_read(ZN_LIB, &before); /* presses before the flight left out */
+    fc->fine_held = 0; /* presses from before the flight: left out by the take (pass_quiet) */
     fc->active = 1;
     ZN_LOG("on at %.1f %.1f %.1f", fc->pos[0], fc->pos[1], fc->pos[2]);
+    return 1;
+}
+
+/* A take's read: nothing till the game's first read of the controller after the take (the loader's held buttons may
+   be from before it, their presses not new), then the buttons held at that read left out till let go (a menu closed
+   with Plus or B: no landing, no boost). 0: no read since the take (all at rest). */
+static int pass_quiet(ZNPadNow *in) {
+    if (quiet_at) {
+        if (in->at <= quiet_at) {
+            return 0;
+        }
+        quiet = in->held;
+        quiet_at = 0;
+        in->pressed = 0;
+    }
+    quiet &= in->held;
+    in->held &= ~quiet;
+    in->pressed &= ~quiet;
     return 1;
 }
 
@@ -146,6 +248,9 @@ static int take_over(const ZNContext *c, uint64_t fov_at, uint64_t now) {
 static Input read_input(uint64_t now) {
     ZNPadNow in;
     (void)zn_host->pad_now(ZN_LIB, &in, sizeof in);
+    if (!pass_quiet(&in)) {
+        return (Input){0};
+    }
     const int fresh = now - in.at < ZN_MS(250);
     const int triggers = now - in.triggers_at < ZN_MS(250);
     return (Input){
@@ -263,13 +368,32 @@ static void write_camera(uint64_t camera, ZNContext *c, uint64_t fov_at, const d
     __atomic_store_n(&fc->world_on, *on_world, __ATOMIC_RELEASE);
 }
 
-static void camera_locked(uint64_t controller, uint64_t camera, ZNContext *c) {
+/* The camera's hook while it flies (the world runs): the controller taken while it is the camera's, else given back
+   (the camera held where it is). 1: the camera's. */
+static int claim(uint64_t now) {
+    const char *why = not_ours(0, now);
+    if (!take(!why[0])) {
+        return !why[0];
+    }
+    if (why[0]) {
+        ZN_LOG("the controller back to the game: %s", why);
+        return 0;
+    }
+    quiet_at = now; /* a new take: its first read left out (pass_quiet) */
+    if (fc->active) {
+        ZN_LOG("the controller taken back");
+    }
+    return 1;
+}
+
+static void camera_locked(uint64_t controller, uint64_t camera, ZNContext *c, uint64_t now) {
     const uint64_t fov_at = controller + CONTROLLER_FOV;
-    const uint64_t now = zn_now_ns();
     if (!atomic_load(&fc->want)) {
+        (void)take(0);
         land(fov_at, now);
         return;
     }
+    const int ours = claim(now);
     if (!fc->active && !take_over(c, fov_at, now)) {
         return;
     }
@@ -278,7 +402,7 @@ static void camera_locked(uint64_t controller, uint64_t camera, ZNContext *c) {
         ZN_LOG("driving the gameplay camera, %u updates in the first second", fc->calls);
     }
     const double dt = zn_dt(&fc->last, now, 0.1);
-    const Input input = read_input(now);
+    const Input input = ours ? read_input(now) : (Input){0};
     if (input.pressed & ZN_BUTTON_PLUS) {
         fly(0);
     }
@@ -302,12 +426,27 @@ static void camera(ZNContext *c) {
     if (!c->x[20] || c->x[20] != atomic_load_explicit(game_cam, memory_order_relaxed)) {
         return;
     }
+    const uint64_t now = zn_now_ns();
+    seen(now);
     if (!atomic_load(&fc->want) && !fc->active && !fc->restoring) {
         return;
     }
     os_unfair_lock_lock(&fc->lock);
-    camera_locked(c->x[19], c->x[20], c);
+    camera_locked(c->x[19], c->x[20], c, now);
     os_unfair_lock_unlock(&fc->lock);
+}
+
+/* the take as the last generation left it, while it still flies (a reload: this generation's take), else none; the
+   world taken as running till the frames say otherwise */
+static void take_again(const ZNHost *h) {
+    ZNPadIn was;
+    const int had = h->pad_read(ZN_LIB, &was) && atomic_load(&fc->want);
+    atomic_store(&taken, had);
+    (void)h->take_pad(ZN_LIB, had);
+    atomic_store(&seen_frame, atomic_load(&frames));
+    atomic_store(&seen_at, zn_now_ns());
+    quiet_at = 0;
+    quiet = 0;
 }
 
 static const ZNSite SITES[] = {
@@ -335,9 +474,10 @@ ZN_MOD(freecam, 10, "freecam", "Free camera (key 0 / touchpad)", "Free camera", 
         fc->speed = *v_speed;
     }
     game_cam = (const _Atomic uint64_t *)(void *)(vr + ZN_VR_CAM_GAMEPLAY);
-    if (atomic_load(&fc->want)) {
-        (void)h->take_pad(ZN_LIB, 1); /* a reload while it flies: this generation's take */
-    }
+    take_again(h);
+    h->on_frame(watch);
+    h->on_event("menu_open", menu_event); /* the SDK's (none without it: the frames still see a menu stand) */
+    h->on_event("menu_close", menu_event);
     h->on_toggle(ZN_TOGGLE_KEY0 | ZN_TOGGLE_TOUCHPAD, "freecam", toggle);
     installed = 1;
     return 1;

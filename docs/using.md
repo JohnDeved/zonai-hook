@@ -94,6 +94,13 @@ below). A switch under a parent is on only while the parent is on too.
 While it flies, the camera has the controller and the game gets one at rest; buttons still held as it lands are kept
 from the game until you let them go.
 
+A menu always keeps the controller. The free camera does not take off while one is up (the pause menu, the map, a load,
+upstream's settings panel): the toggle does nothing but say `Free camera: not now, ...`. If a menu comes while it flies,
+the controller goes back to the game once the world has stood still for a few frames (about a sixth of a second), and
+the camera stays where it is; once the world runs again the camera takes the controller back and flies on, and the
+buttons you still hold then (Plus or B that closed the menu) do nothing until you let them go. Landing works at any
+time: Plus while it flies, or the toggle again, in a menu too.
+
 | Input | While flying |
 | --- | --- |
 | Left stick | move forward, back and sideways, where the camera looks |

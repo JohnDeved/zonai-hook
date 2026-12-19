@@ -86,6 +86,7 @@ SAN_race_test := -fsanitize=thread
 SAN_sdk_test := -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_pouch_test := -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_stowed_gear_test := -fsanitize=address,undefined -fno-sanitize-recover=all
+SAN_freecam_test := -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_zn_test := -fsanitize=thread
 SRC_hook_test := src/hook/hook.c
 SRC_race_test := src/hook/hook.c

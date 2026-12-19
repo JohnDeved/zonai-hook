@@ -3,7 +3,11 @@
 // gameplay camera (upstream's g_vr_cam + 8) while it flies: the eye and a point ahead into the hook's registers and
 // the camera (game.mem, game.offsets), the field of view into the controller. The controller is the script's while it
 // flies (game.pad.take). Key 0, a touchpad tap (each when the game has it free) and the command "freecam script"
-// toggle it. The flight lives in game.keep: the scripts installed again keep it flying; unloaded, it lands first.
+// toggle it. A menu keeps the controller: no take-off while the world stands (no gameplay camera update for a few
+// frames: the pause menu, the map, a load) or the pause menu's item pages are up (the SDK's menu_open); only the
+// camera's hook takes it, in a running world, and a frame gives it back once a menu comes while it flies (the camera
+// held, the buttons held as it is taken back left out till let go). The flight lives in game.keep: the scripts
+// installed again keep it flying; unloaded, it lands first.
 // The minimap follows the camera (a prefix returning the camera's place) and the world streams in around it (a hook
 // and an after around the call world_stream_call, on its stack); each with a switch. Its values are the C mod's.
 //   Left stick: move; right stick: look; R / X up, L / left stick down; B held: boost; ZR / ZL (or the analog
@@ -12,6 +16,8 @@
 const VR_CAM_GAMEPLAY = 8; // zonai.h's ZN_VR_CAM_GAMEPLAY: the gameplay camera's pointer, at upstream's g_vr_cam + 8
 const DEAD = 0.08; // the sticks' dead zone
 const FOV = 0.872665; // a field of view when the game's cannot be read
+const STAND_FRAMES = 4; // frames without a gameplay camera update, and STAND_MS: the world stands (a menu, the map)
+const STAND_MS = 150;
 const { CAMERA_EYE_AT, CAMERA_EYE_AT_D, CAMERA_UP, CONTROLLER_FOV, WORLD_STREAM_CENTRE } = game.offsets;
 const B = game.buttons;
 
@@ -49,13 +55,58 @@ let last = 0; // the last update's time (ms)
 let padAt = 0; // when the game last read the controller, and for how long since (s): a stale one is at rest
 let staleFor = 0;
 
-// ---- flying or not: the controller the camera's while it flies ----
-function fly(want: boolean): void {
-  fc.want = want;
-  game.pad.take(want);
+// ---- whose the controller is: the camera's only while it flies in a running world, outside the menus ----
+let frames = 0; // the frames seen ("frame"); the gameplay camera's last update: its frame, its time
+let seenFrame = 0;
+let seenAt = Date.now();
+let menuUp = false; // the SDK's menu_open, till its menu_close
+let taken = false; // the scripts' take (it ends when they install again)
+let quietAt: number | null = null; // a new take: the controller's read time then, till the game reads it again
+let quiet = 0; // the buttons held at that read, left out till let go
+
+// why the controller is not the camera's now ("": it is); world: its standing too (the camera's hook knows it runs)
+function notOurs(world: boolean): string {
+  if (menuUp) return "the pause menu is up";
+  const stands = frames - seenFrame >= STAND_FRAMES && Date.now() - seenAt >= STAND_MS;
+  return world && stands ? "no gameplay camera update (a menu, the map, a load)" : "";
 }
 
+// the controller taken (want) or given back: true when that changed the take
+function take(want: boolean): boolean {
+  if (taken === want) return false;
+  taken = want;
+  game.pad.take(want);
+  if (want) quietAt = game.pad.read().at; // presses from before the take left out
+  return true;
+}
+
+// once a frame: the controller given back once it is not the camera's (landed, the world standing, a menu)
+game.on("frame", () => {
+  frames++;
+  const why = fc.want ? notOurs(true) : "landed";
+  if (taken && why && take(false) && fc.want) console.log(`the controller back to the game: ${why}`);
+});
+game.on("menu_open", () => {
+  menuUp = true;
+});
+game.on("menu_close", () => {
+  menuUp = false;
+});
+
+// ---- flying or not: landing gives the controller back at once; taking it is the camera's hook's ----
+function fly(want: boolean): void {
+  fc.want = want;
+  if (!want) take(false);
+}
+
+// landing always; no take-off while the controller is not the camera's to have (a menu: it stays the menu's)
 function toggle(): void {
+  const why = fc.want ? "" : notOurs(true);
+  if (why) {
+    console.log(`no take-off: ${why}`);
+    game.note(`Free camera (script): not now, ${why}`);
+    return;
+  }
   if (fc.want || on()) {
     fly(!fc.want);
   }
@@ -74,11 +125,6 @@ game.on("tick", (pads) => {
 game.on("command", (line) => {
   if (line === "freecam script") {
     toggle();
-  }
-});
-game.on("ready", () => {
-  if (fc.want) {
-    game.pad.take(true); // installed again while it flies: the take is this install's
   }
 });
 // unloaded: back to Link first (asked again while it lands); installed again: it flies on (game.keep)
@@ -101,10 +147,22 @@ interface Input {
   rt: number;
 }
 
+const REST: Input = { lx: 0, ly: 0, rx: 0, ry: 0, held: 0, pressed: 0, lt: 0, rt: 0 };
+
+// the taken controller; a new take's: nothing till the game reads it again, then the buttons held at that read left
+// out till let go (a menu closed with Plus: no landing)
 function readInput(dt: number): Input {
   const p = game.pad.read();
   staleFor = p.at === padAt ? staleFor + dt : 0;
   padAt = p.at;
+  let pressed = p.pressed;
+  if (quietAt !== null) {
+    if (p.at === quietAt) return REST;
+    quiet = p.held;
+    quietAt = null;
+    pressed = 0;
+  }
+  quiet &= p.held;
   const fresh = staleFor < 0.25;
   const axis = (v: number): number => (fresh ? game.vec.axis(v, DEAD) : 0);
   return {
@@ -112,11 +170,22 @@ function readInput(dt: number): Input {
     ly: axis(p.ly),
     rx: axis(p.rx),
     ry: axis(p.ry),
-    held: fresh ? p.held : 0,
-    pressed: p.pressed,
+    held: fresh ? p.held & ~quiet : 0,
+    pressed: pressed & ~quiet,
     lt: fresh ? p.lt : 0,
     rt: fresh ? p.rt : 0,
   };
+}
+
+// the camera's hook while it flies (the world runs): the controller taken while it is the camera's, else given back
+// (the camera held where it is); true: the camera's
+function claim(): boolean {
+  const why = notOurs(false);
+  if (take(!why)) {
+    if (why) console.log(`the controller back to the game: ${why}`);
+    else if (fc.active) console.log("the controller taken back");
+  }
+  return !why;
 }
 
 const where = (): Vec3 => [fc.pos[0], fc.pos[1], fc.pos[2]];
@@ -162,8 +231,7 @@ function takeOver(ctx: PatchContext, fovAt: number, now: number): boolean {
   fc.speed = fc.speed || startSpeed();
   fc.restoring = fc.reported = false;
   fc.since = last = now;
-  fc.calls = fc.fineHeld = fc.followed = fc.streamed = 0;
-  game.pad.read(); // presses before the flight left out
+  fc.calls = fc.fineHeld = fc.followed = fc.streamed = 0; // presses before the flight: left out by the take
   fc.active = true;
   console.log(`on at ${fmt(eye)}`);
   return true;
@@ -239,15 +307,22 @@ game.patch.hook(
       fly(false); // switched off while it flies: back to Link
     }
     const camera = ctx.x(20);
-    if (!camera || camera !== game.mem.u64(gameCam) || (!fc.want && !fc.active && !fc.restoring)) {
-      return; // only the gameplay camera, only while it flies or lets go
+    if (!camera || camera !== game.mem.u64(gameCam)) {
+      return; // only the gameplay camera
+    }
+    const now = Date.now();
+    seenFrame = frames; // the world runs
+    seenAt = now;
+    if (!fc.want && !fc.active && !fc.restoring) {
+      return; // only while it flies or lets go
     }
     const fovAt = ctx.x(19) + CONTROLLER_FOV;
-    const now = Date.now();
     if (!fc.want) {
+      take(false);
       land(fovAt, now);
       return;
     }
+    const ours = claim();
     if (!fc.active && !takeOver(ctx, fovAt, now)) {
       return;
     }
@@ -258,7 +333,7 @@ game.patch.hook(
     }
     const dt = Math.min(Math.max((now - last) / 1000, 0), 0.1);
     last = now;
-    const input = readInput(dt);
+    const input = ours ? readInput(dt) : REST;
     if (input.pressed & B.PLUS) fly(false);
     adjustSpeed(input, dt);
     if (input.pressed & B.A) {

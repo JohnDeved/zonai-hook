@@ -161,6 +161,9 @@ From a terminal: `tools/zn panel open`.
 - `freecam` is switched off: switch it on in the panel (a switched-off free camera does not take off).
 - `freecam` is out: the panel's line says why; `its install said no` means upstream's runtime does not give it the
   head-look camera it flies.
+- The note `Free camera: not now, ...` (and `freecam: no take-off: ...` in the log): a menu has the game. It says
+  which: `no gameplay camera update` (the pause menu, the map, a load), `the pause menu is up`, or `the input is not
+  the game's` (upstream's settings panel). Close it and try again; the menu keeps the controller meanwhile.
 
 ## Bow fuse problems
 
