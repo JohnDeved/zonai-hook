@@ -245,6 +245,23 @@ Checked live in a research session (`game.query.<Name>(..., "player")`, each run
 | on the ground | `PhysicsCctIsOnGround()` | 1 |
 | the clock | `seq.query.GetCurrentTime()` | one minute of the game's a second (20 in 20 s): a day is 24 minutes |
 
+His action has two slots (`game::bsa::ActionSlots`: Main 0, Sub 1, SP 2, SP2 3, SP3 4, the enum's names at
+main+0x3637a40, read by main+0x197b324). Slot 0 (Main) is his body's: walking, climbing (`Climb`, `ClimbLadder`,
+`WaterfallClimbing`), throwing (`Throw`, `ThrowWeapon`). Slot 1 (Sub) is his hands': `UseBow` aiming, `Scope`,
+`UseSpecialPower`, `ThrowMaterial`, `Drawn`, `Sheathed`. Player.pack's `AI/Player.scheduler.*` set the Main verbs and
+`AI/Player.sub.scheduler.*` the Sub ones (`ExecuteBSASetActionVerb` with `ActionSlot` Main or Sub). `BSAGetActionVerb`'s
+run (main+0x25e9b78) reads the actor's BSA component (its components at +0x228, the BSA at +0x158) and the slot at
++0x1f0 + slot * 8. It takes the slot below 5, or slot 0 for any other value, and answers `None` for an empty slot.
+`BSAGetActionVerbStatus` and `BSAIsActionSlotInterrupt` bound it the same way. Slot 1 is static only so far: not checked
+live.
+
+Every ability is the Sub slot's `UseSpecialPower`: `AI/Player.sub.action.specialpower.module` picks the power
+(`SelectorPlayerSpecialPower`: `UltraHand`, `OneTouchBond` (Fuse), `ReverseRecorder` (Recall), `CeilingClipper`
+(Ascend), `SheikahCamera`, `AutoBuilder`, `Amiibo`) in native code, so the verb does not tell them apart; no documented
+query names the power in use (the `SpecialPower` queries ask about the actor held, rewound or built). The paraglider
+open is the Main slot's `ParasailGlide` (seen live above); the other airborne actions, `Fall`, `Glide` and `AirDive`,
+are not it (`AI/Player.scheduler.*`: each can lead to `ParasailGlide`; which of them is skydiving is not checked live).
+
 `PhysicsCctSetSpeedRate` on the player reads back (`PhysicsCctGetSpeedRate`) and stays set, but does not slow him (10.7
 m against 9.6 m walked in 2 s at 1 and 0.3). `EventTriggerPlayerSetStickScaleFrame({ Frame, Scale })` does: it scales
 the stick for `Frame` frames, then wears off (5.4 m walked in 2 s at 0.7, 9.8 m without it).

@@ -1,9 +1,9 @@
 /* follow_cam: the third-person camera in four places (docs/using.md): shoulder (0.38x, 0.55 m right), close (0.6x),
    the game's own (the default), far (1.5x), eased. A hook before freecam's (lookat_camera_update_site) moves the game's
    eye after its collision, rays checking out and sideways; the game's camera for events, lock-on, the Purah Pad, Link's
-   special actions (follow_cam_bow off: bow aiming framed), climbing (eased, 0.5 s past it); a menu holds it.
-   follow_cam_select: Select held 0.4 s cycles, the right stick steps; a short Select stays the game's. Tests:
-   tests/follow_cam_test.c, tests/follow_cam_frame_test.c. */
+   special actions (follow_cam_bow off: bow aiming framed), eased for a climb, the paraglider, an ability; a menu holds
+   it. follow_cam_select: Select held 0.4 s cycles, the right stick steps (sideways: the place's field of view,
+   follow_cam_fov.h). Tests: tests/follow_cam*_test.c. */
 #include <zonai/game.h>
 #include <zonai/sdk.h>
 #include <zonai/vec.h>
@@ -23,25 +23,27 @@ enum {
     MODES = 4,         /* a press: the next (stock, far, shoulder, center, stock...) */
     STYLES = 5,        /* sizes: the game's controller reads (on_pad's style), a line, Link's actions (VERB_WORDS) */
     LINE = 160,
-    CLIMB_FROM = 14, /* VERB_WORDS from here: climbing; from KEEP_FROM its moves after (they never start a climb) */
-    KEEP_FROM = 17,
-    VERBS = 21,
+    ABILITY = 3,     /* VERB_WORDS' UseSpecialPower: his abilities (Ultrahand, Fuse...), yielded to as YIELD_FROM's */
+    SUB_TO = 4,      /* VERB_WORDS up to here: the Sub slot's (SUB_SLOT): his scope, bow, abilities */
+    YIELD_FROM = 14, /* VERB_WORDS from here: a climb, the paraglider; from KEEP_FROM a climb's moves (no start) */
+    KEEP_FROM = 18,
+    VERBS = 22,
 };
 
 static const char *const MODE_NAMES[MODES] = {"stock", "far", "shoulder", "center"};
 static const char *const MODE_TITLES[MODES] =
     {"the game's own", "farther back", "close, over the shoulder", "close, centred"};
+#include "follow_cam_fov.h" /* the right stick's steps and each place's field of view (MODE_*) */
 /* Link's actions with a camera of their own (ActionVerb, docs/reference/enums.md): their values looked up by name;
-   climbing and its moves (his own main actions, Player.pack's AI/Player.scheduler.*) */
+   climbing, the paraglider and a climb's moves (his own main actions, Player.pack's AI/Player.scheduler.*) */
 static const char VERB_WORDS[] =
-    "Throw ThrowWeapon ThrowMaterial Scope TakingPhoto Observe UseBow DrawnBow UseTool UseSpecialPower "
-    "InterruptSpecialPower Manipulate RideTelescopeBase Talk Climb ClimbLadder WaterfallClimbing WallJump WallSlip "
-    "Clamber DashUp";
+    "Scope UseBow DrawnBow UseSpecialPower Throw ThrowWeapon ThrowMaterial TakingPhoto Observe UseTool "
+    "InterruptSpecialPower Manipulate RideTelescopeBase Talk Climb ClimbLadder WaterfallClimbing ParasailGlide "
+    "WallJump WallSlip Clamber DashUp";
 static char verb_names[VERBS][24]; /* VERB_WORDS' words */
 /* ZNNpad.buttons' bits by name, bit i the i-th word (as tools/zn pad names them) */
 static const char BUTTON_WORDS[] = "a b x y lstick rstick l r zl zr plus minus left up right down";
-static const uint64_t HOLD_BIT = 1ULL << 63; /* "hold": holding Select (Minus), not a chord */
-static const uint64_t DEFAULT_BIND = HOLD_BIT;
+static const uint64_t HOLD_BIT = 1ULL << 63; /* "hold": holding Select (Minus), not a chord (the default) */
 static const uint64_t TAKEN = ZN_BUTTON_PLUS | ZN_BUTTON_MINUS;         /* stowed_gear's chord, the menus */
 static const uint64_t UPSTREAM = ZN_BUTTON_STICK_L | ZN_BUTTON_STICK_R; /* upstream's settings */
 static const uint64_t WAIT_NS = ZN_MS(80);       /* a binding's buttons: pressed within this of the first */
@@ -50,16 +52,15 @@ static const uint64_t OWED_NS = ZN_MS(70);       /* a tap given to the game late
 static const uint64_t PRESS_GAP_NS = ZN_MS(250); /* one cycle for one press (each style's reads see it) */
 static const uint64_t STALE_NS = ZN_MS(500);     /* the camera's numbers older than this: no rays */
 static const double GUARD_SECS = 0.15;           /* back to the game's camera when something special starts */
-static const uint64_t CLIMB_NS = ZN_MS(500);     /* climbing's hold after its last move (a mantle, letting go) */
-static const double MARGIN = 0.4;                /* metres kept from a hit */
-static const double RISE = 2.0;                  /* a clear ray lets the offset out this much a second (of all of it) */
-static const int32_t STICK_PUSH = 21000, STICK_FREE = 9000; /* right stick past this: a step; within this: free */
-static const uint64_t RIGHT_STICK_BITS = 0xfULL << 20;      /* its directions as buttons (left, up, right, down) */
-static const double CHEST_M = 1.3, FIRST_M = 1.0;           /* Link's chest above his feet; the eye this near: zoom */
-static const int NEAR_ORDER[MODES] = {MODE_SHOULDER, MODE_CENTER, MODE_STOCK, MODE_FAR}; /* nearest first */
+static const uint64_t YIELD_NS = ZN_MS(500); /* a yield's hold after its last move (a mantle, landing, letting go) */
+static const double MARGIN = 0.4;            /* metres kept from a hit */
+static const double RISE = 2.0;              /* a clear ray lets the offset out this much a second (of all of it) */
+static const uint64_t RIGHT_STICK_BITS = 0xfULL << 20; /* its directions as buttons (left, up, right, down) */
+static const double CHEST_M = 1.3, FIRST_M = 1.0;      /* Link's chest above his feet; the eye this near: zoom */
 static const double MAX_RAY_M = 30;           /* a ray longer than this, or not finite, is never cast: a wall */
 static const double NEAR_M = 0.3, FAR_M = 80; /* the game's eye this near its look-at point or this far: left alone */
 static const int EYE_AT_REGS[6] = {1, 2, 0, 3, 4, 5}; /* eye x y z in d1 d2 d0, look-at x y z in d3 d4 d5 */
+static const int SUB_SLOT = 1; /* game::bsa::ActionSlots Sub: Main, Sub, SP, SP2, SP3 (main+0x3637a40; docs/game.md) */
 /* the queries with a camera of the game's own: the node, its bool output, what it is */
 static const char *const SPECIAL_QUERIES[][3] = {
     {"QueryIsPlayingMainEvent", "IsPlayingMainEvent", "an event"},
@@ -68,9 +69,9 @@ static const char *const SPECIAL_QUERIES[][3] = {
     {"SeqQueryIsUsingCameraPointer", "IsUsing", "the camera pointer"},
 };
 
-/* a place relative to the game's camera: the eye's distance from the look-at point x scale, both shift m right */
+/* a place on the game's camera: the eye's distance from the look-at point x scale, both shift m right, +fov degrees */
 typedef struct {
-    double scale, shift;
+    double scale, shift, fov;
 } Look;
 
 /* the game's eye and look-at point; the eye's distance scaled from pivot (the look-at point, or Link's chest) */
@@ -78,7 +79,7 @@ typedef struct {
     ZNVec3 eye, at, pivot;
 } Sight;
 
-/* Kept memory ("follow_cam.1"; a new layout needs a new key): the mode, the ease, the camera's numbers. */
+/* Kept memory ("follow_cam.2"; a new layout needs a new key): the mode, the ease, the camera's numbers. */
 typedef struct {
     Look from, to; /* the ease: from a look at t0 to another over secs */
     uint64_t t0;
@@ -88,10 +89,9 @@ typedef struct {
     double clear_out, clear_side; /* the frame's rays: how much of the outward, the sideways offset is clear (0..1) */
     double used_out, used_side;   /* what the camera's thread applies: down at once, up at RISE */
     uint64_t used_at;
-    double native, placed; /* unused (the layout kept: a reload keeps the memory) */
-    uint64_t calls;        /* unused */
-    os_unfair_lock lock;   /* all of the above between the frame and the camera's thread */
-    _Atomic int mode;      /* MODE_* */
+    FovView view;        /* the field of view shown (the camera's thread; follow_cam_fov.h) */
+    os_unfair_lock lock; /* all of the above between the frame and the camera's thread */
+    _Atomic int mode;    /* MODE_* */
 } Kept;
 
 /* a chord in one style's reads: buttons before; waiting for the rest; pressed, kept; a tap owed till; first down */
@@ -99,7 +99,7 @@ typedef struct {
     uint64_t last, waiting, held, owed, first, owed_until;
 } Bind;
 
-static const Look STOCK = {1, 0}; /* the game's own place */
+static const Look STOCK = {1, 0, 0}; /* the game's own place */
 static Kept *kept;
 static uint32_t *on, *on_select; /* the switches follow_cam, follow_cam_select */
 static const SDK *sdk;
@@ -111,7 +111,8 @@ static _Atomic int menu_open, stopping, landed;
 static _Atomic uint64_t bind_mask, pressed_at, stepped_at, file_at, told_at;
 static _Atomic int cam_special; /* the frame's: the camera is the game's or held (a menu): the stick stays the game's */
 static const char *guard_why = "", *guard_logged = ""; /* why the camera is the game's now, as logged (the frame's) */
-static uint64_t climb_until;                           /* the frame's: climbing held till then */
+static uint64_t yield_until;                           /* the frame's: the game's camera held till then */
+static const char *yield_why = verb_names[YIELD_FROM]; /* the frame's: the action that started the yield */
 static uint64_t file_stamp = 1; /* follow_cam.txt's time when last read (the frame's; 0: none, 1: not read yet) */
 static Bind binds[STYLES];
 
@@ -152,21 +153,29 @@ static int word_at(const char *list, int i, char *out, size_t n) {
     return len > 0;
 }
 
-/* the look of a place (MODE_*) */
+/* the look of a place (MODE_*), with its field of view */
 static Look preset(int mode) {
-    const Look looks[MODES] = {STOCK, {*v_far, 0}, {*v_near, *v_shoulder}, {*v_close, 0}};
-    return mode > MODE_STOCK && mode < MODES ? looks[mode] : STOCK;
+    const Look looks[MODES] = {STOCK, {*v_far, 0, 0}, {*v_near, *v_shoulder, 0}, {*v_close, 0, 0}};
+    Look l = mode > MODE_STOCK && mode < MODES ? looks[mode] : STOCK;
+    l.fov = fov_deg(mode);
+    return l;
 }
 
 static int same_look(Look a, Look b) {
-    return fabs(a.scale - b.scale) < 1e-6 && fabs(a.shift - b.shift) < 1e-6;
+    return fabs(a.scale - b.scale) < 1e-6 && fabs(a.shift - b.shift) < 1e-6 && fabs(a.fov - b.fov) < 1e-6;
+}
+
+/* 1 when a look moves the game's eye (its field of view aside) */
+static int placed(Look l) {
+    return !same_look((Look){l.scale, l.shift, 0}, STOCK);
 }
 
 /* the look t of the way from a to b, eased (smoothstep) */
 static Look blend(Look a, Look b, double t) {
     const double x = zn_clamp(t, 0, 1);
     const double s = x * x * (3 - (2 * x));
-    return (Look){a.scale + ((b.scale - a.scale) * s), a.shift + ((b.shift - a.shift) * s)};
+    const Look d = {b.scale - a.scale, b.shift - a.shift, b.fov - a.fov};
+    return (Look){a.scale + (d.scale * s), a.shift + (d.shift * s), a.fov + (d.fov * s)};
 }
 
 /* the ease's look at now (the lock held) */
@@ -189,11 +198,11 @@ static void ease_to(Look to, double secs, uint64_t now) {
     }
 }
 
-/* 1 when the look now is the game's own and the ease is over */
+/* 1 when the look now is the game's own, the ease over and the game's field of view back */
 static int at_stock(uint64_t now) {
     int stock = 0;
     ZN_LOCKED(&kept->lock) {
-        stock = same_look(look_now(now), STOCK) && same_look(kept->to, STOCK);
+        stock = same_look(look_now(now), STOCK) && same_look(kept->to, STOCK) && kept->view.wrote == 0;
     }
     return stock;
 }
@@ -298,6 +307,7 @@ static void camera(ZNContext *c) {
         return;
     }
     const uint64_t now = zn_now_ns();
+    const uint64_t fov_at = c->x[19] ? c->x[19] + CONTROLLER_FOV : 0;   /* the controller's field of view */
     const ZNVec3 eye = zn_v3(zn_q_d(c, 1), zn_q_d(c, 2), zn_q_d(c, 0)); /* ZNVec3: the memory of a double[3] */
     const ZNVec3 at = zn_v3(zn_q_d(c, 3), zn_q_d(c, 4), zn_q_d(c, 5));
     double p2[6] = {eye.x, eye.y, eye.z, at.x, at.y, at.z}; /* the game's own unless placed */
@@ -313,8 +323,10 @@ static void camera(ZNContext *c) {
         kept->used_side = follow(kept->used_side, kept->clear_side, fmin(dt, 0.1));
         pivot_w = zn_clamp(pivot_w + ((lock_keep ? 1 : -1) * fmin(dt, 0.1) / GUARD_SECS), 0, 1);
         const Sight g = {eye, at, zn_v3_lerp(at, link_chest, pivot_w)};
-        moved = !same_look(l, STOCK) && place(&g, l, kept->used_out, kept->used_side, p2, p2 + 3);
+        moved = placed(l) && place(&g, l, kept->used_out, kept->used_side, p2, p2 + 3);
+        const FovSeen fov_seen = fov_begin(&kept->view, fov_at, l.fov, fmin(dt, 0.1)); /* the bow's goes on from it */
         moved = bow_blend(c, &g, moved, fmin(dt, 0.1), p2);
+        fov_end(&kept->view, fov_at, fov_seen);
     }
     if (moved) {
         write_camera(c, cam, p2);
@@ -343,7 +355,18 @@ static int ask(const char *node, const char *output, int slot, uint64_t owner) {
     return v;
 }
 
-/* Link's action with a camera of its own ("" none): the special ones' values by name once the SDK's enums are there */
+/* VERB_WORDS' name for an ActionVerb value among the first n ("" none) */
+static const char *verb_in(int verb, int n) {
+    for (int i = 0; i < n; i++) {
+        if (verb >= 0 && verb == verbs[i]) {
+            return verb_names[i];
+        }
+    }
+    return "";
+}
+
+/* Link's action with a camera of its own ("" none), the special ones' values by name once the SDK's enums are there:
+   his main action's (slot 0); only an ordinary one asks the Sub slot, for his bow or scope */
 static const char *action_why(uint64_t player) {
     int n = 0;
     for (int i = 0; !verbs_known && i < VERBS; i++) {
@@ -352,13 +375,11 @@ static const char *action_why(uint64_t player) {
         n += sdk->enums_value("ActionVerb", verb_names[i], &verbs[i]) != 0;
     }
     verbs_known = verbs_known || n == VERBS;
-    const int verb = verbs_known ? ask("QueryBSAGetActionVerb", "ActionVerb", 0, player) : -1;
-    for (int i = 0; i < VERBS; i++) {
-        if (verb >= 0 && verb == verbs[i]) {
-            return verb_names[i];
-        }
-    }
-    return verb < 0 ? "Link's action unknown" : "";
+    const int verb = verbs_known ? ask("QueryBSAGetActionVerb", "ActionVerb", 0, player) : -1; /* Main */
+    const char *why = verb_in(verb, VERBS);
+    const int sub = verb >= 0 && !why[0] ? ask("QueryBSAGetActionVerb", "ActionVerb", SUB_SLOT, player) : 0;
+    why = why[0] ? why : verb_in(sub, SUB_TO);
+    return verb < 0 || sub < 0 ? "Link's action unknown" : why; /* no answer: the game's camera */
 }
 
 /* why the camera is the game's now ("" none); *locked: lock-on with follow_cam_lockon off (kept, not special) */
@@ -420,7 +441,7 @@ static void collision(uint64_t now, int rays) {
         seen = kept->seen_at;
         l = look_now(now);
     }
-    if (!rays || !seen || now - seen >= STALE_NS || same_look(l, STOCK)) {
+    if (!rays || !seen || now - seen >= STALE_NS || !placed(l)) {
         return;
     }
     const ZNVec3 v = zn_v3_sub(zn_v3(eye[0], eye[1], eye[2]), a);
@@ -514,7 +535,7 @@ static void bind_name(uint64_t mask, char *out, size_t n) {
 /* the file's "cycle = ..." line into *mask (# starts a comment; no such line: the default): 1, or 0 and why */
 static int bind_file(FILE *f, uint64_t *mask, char *why, size_t n) {
     char line[LINE];
-    *mask = DEFAULT_BIND;
+    *mask = HOLD_BIT;
     while (fgets(line, (int)sizeof line, f)) {
         char *rest = line;
         (void)strsep(&rest, "#"); /* a comment cut off */
@@ -540,7 +561,7 @@ static void bind_reread(void) {
         return;
     }
     file_stamp = stamp;
-    uint64_t mask = DEFAULT_BIND;
+    uint64_t mask = HOLD_BIT;
     FILE *f = present ? fopen(path, "r") : NULL;
     const int from_file = f != NULL;
     const int good = !from_file || bind_file(f, &mask, why, sizeof why);
@@ -582,8 +603,11 @@ static int bind_read(Bind *b, uint64_t held, uint64_t want, uint64_t now) {
 
 /* the place now mode (MODE_*), noted on screen with what changed it */
 static void go_to(int mode, const char *by) {
+    const char *title = MODE_TITLES[mode];
+    char view[LINE];
     atomic_store(&kept->mode, mode);
-    ZN_NOTE(0, "Camera: %s (%s)%s", MODE_TITLES[mode], by, *on ? "" : "; follow_cam is switched off");
+    fov_text(fov_deg(mode), view, sizeof view);
+    ZN_NOTE(0, "Camera: %s%s (%s)%s", title, view, by, *on ? "" : "; follow_cam is switched off");
 }
 
 /* a "hold Select" read (active: the binding live): 1 when a hold came, once a hold */
@@ -654,28 +678,7 @@ static int bind_step(int style, uint64_t buttons, uint64_t now, uint64_t *hide, 
     return pressed;
 }
 
-/* the right stick in a finished hold: -1 nearer (up), 1 farther (down), 0 none; only *armed (seen free since) */
-static int stick_step(int *armed, int32_t rx, int32_t ry) {
-    const int64_t y = ry < 0 ? -(int64_t)ry : ry;
-    const int64_t x = rx < 0 ? -(int64_t)rx : rx;
-    if (!*armed || y < STICK_PUSH || y <= x) {
-        *armed = *armed || y <= STICK_FREE;
-        return 0;
-    }
-    *armed = 0;
-    return ry > 0 ? -1 : 1;
-}
-
-/* the place one step nearer (-1) or farther (1) in NEAR_ORDER, the ends stopping it */
-static int step_mode(int mode, int dir) {
-    int i = 0;
-    while (i < MODES - 1 && NEAR_ORDER[i] != mode) {
-        i++;
-    }
-    return NEAR_ORDER[(int)zn_clamp(i + dir, 0, MODES - 1)];
-}
-
-/* a finished Select hold, the camera ours: the right stick steps the place and is kept from the game */
+/* a finished Select hold, the camera ours: the right stick steps (stick_step) and is kept from the game */
 static int stick_take(int style, int n, ZNNpad *o) {
     int dir = 0;
     int take = 0;
@@ -707,8 +710,13 @@ static void pad(int style, int n, ZNNpad *o) {
         go_to((atomic_load(&kept->mode) + 1) % MODES, atomic_load(&bind_mask) == HOLD_BIT ? "Select held" : "chord");
     }
     const int dir = stick_take(style, n, o);
+    const int mode = atomic_load(&kept->mode);
     if (dir && zn_every(&stepped_at, PRESS_GAP_NS)) {
-        go_to(step_mode(atomic_load(&kept->mode), dir), "right stick");
+        if (dir == -STICK_LR || dir == STICK_LR) {
+            fov_step(mode, dir / STICK_LR, MODE_TITLES[mode], zn_now_ns());
+        } else {
+            go_to(step_mode(mode, dir), "right stick");
+        }
     }
 }
 
@@ -742,17 +750,19 @@ static const char *link_place(int locked, int bow, const char *why, int *keep) {
     return (locked || bow) && !known ? "Link's place unknown" : why;
 }
 
-/* climbing (a wall, hanging, traversing, a ladder, a waterfall) the game's camera; its moves after (a jump off, a slip,
-   a clamber, a dash up) only keep it, as do CLIMB_NS more: "Climb", or why ("" for those moves alone: not special) */
-static const char *climb_hold(const char *why, uint64_t now) {
+/* the game's camera, eased (a yield): a climb (a wall, a ledge, a ladder, a waterfall), the paraglider open, an ability
+   (UseSpecialPower); a climb's moves after (a jump off, a slip, a clamber, a dash up) and YIELD_NS more only keep it:
+   the action that started it, or why ("" for those moves alone) */
+static const char *yield_hold(const char *why, uint64_t now) {
     const uintptr_t w = (uintptr_t)why;
-    const int climb = w >= (uintptr_t)verb_names[CLIMB_FROM] && w <= (uintptr_t)verb_names[VERBS - 1];
-    const int held = (climb && w < (uintptr_t)verb_names[KEEP_FROM]) || ((climb || !why[0]) && now < climb_until);
-    if (!held) {
-        return climb ? "" : why;
+    const int moves = w >= (uintptr_t)verb_names[YIELD_FROM] && w <= (uintptr_t)verb_names[VERBS - 1];
+    const int starts = (moves && w < (uintptr_t)verb_names[KEEP_FROM]) || why == verb_names[ABILITY];
+    if (!starts && !((moves || !why[0]) && now < yield_until)) {
+        return moves ? "" : why;
     }
-    climb_until = climb ? now + CLIMB_NS : climb_until;
-    return verb_names[CLIMB_FROM]; /* "Climb" for all of it */
+    yield_until = starts || moves ? now + YIELD_NS : yield_until;
+    yield_why = starts ? why : yield_why;
+    return yield_why;
 }
 
 /* ordinary bow aiming (UseBow, DrawnBow) framed: the shoulder place, follow_cam_bow off (bow_place: zoom native) */
@@ -766,7 +776,8 @@ static const char *frame_guard(int stop, int mode, uint64_t now, int *keep, int 
     int locked = 0;
     int bow = 0;
     const char *why = "";
-    *held = !stop && *on && mode != MODE_STOCK && atomic_load(&menu_open);
+    const int ours = mode != MODE_STOCK || fov_deg(MODE_STOCK) != 0; /* the game's own place: with its own view */
+    *held = !stop && *on && ours && atomic_load(&menu_open);
     if (*held) {
         *keep = lock_keep;
         return why;
@@ -775,22 +786,22 @@ static const char *frame_guard(int stop, int mode, uint64_t now, int *keep, int 
         why = "unloading";
     } else if (!*on) {
         why = "switched off";
-    } else if (mode != MODE_STOCK) {
-        why = climb_hold(special(sdk->player_actor(), &locked), now);
+    } else if (ours) {
+        why = yield_hold(special(sdk->player_actor(), &locked), now);
         bow = bow_frame(mode, why);
     }
     why = bow ? "" : why;
     return link_place(locked && !why[0], bow, why, keep);
 }
 
-/* the look to ease toward and how fast (special_now 2, climbing: eased as a place is): 0 for none (a menu: held) */
+/* the look to ease toward and how fast (special_now 2, a yield: eased as a place is): 0 for none (a menu: held) */
 static int frame_plan(int held, int special_now, int keep, int mode, Look *to, double *secs) {
     if (held) {
         return 0;
     }
     *to = special_now ? STOCK : preset(mode);
     to->shift = keep ? 0 : to->shift; /* locked on: the game's framing of the enemy, no shoulder */
-    *secs = special_now == 1 || keep ? GUARD_SECS : *v_ease; /* climbing (2) and back: the place's ease */
+    *secs = special_now == 1 || keep ? GUARD_SECS : *v_ease; /* a yield (2) and back: the place's ease */
     return 1;
 }
 
@@ -806,7 +817,7 @@ static void frame(void) {
         bind_reread();
     }
     guard_why = frame_guard(stop, mode, now, &keep, &held);
-    const int special_now = guard_why == verb_names[CLIMB_FROM] ? 2 : guard_why[0] != 0; /* 2: climbing, eased */
+    const int special_now = guard_why == yield_why ? 2 : guard_why[0] != 0; /* 2: a yield, eased */
     atomic_store(&cam_special, special_now || held);
     const char *who = keep ? "lock-on, the distance kept" : "";
     who = atomic_load(&bow_want) ? "aiming in the shoulder framing" : who;
@@ -815,26 +826,14 @@ static void frame(void) {
     if (frame_plan(held, special_now, keep, mode, &to, &secs)) {
         ease_to(to, secs, now);
     }
-    collision(now, special_now != 1 && !held && !atomic_load(&bow_want)); /* climbing: rays while it eases */
+    collision(now, special_now != 1 && !held && !atomic_load(&bow_want)); /* a yield: rays while it eases */
     atomic_store(&landed, stop && at_stock(now));
 }
 
-/* "follow_cam status": the place and why (as the log has it), the binding and whether it is live */
-static void status(void) {
-    char name[LINE];
-    const char *now_why = guard_logged[0] ? guard_logged : "nothing special";
-    const char *idle = select_idle_now(zn_now_ns());
-    bind_name(atomic_load(&bind_mask), name, sizeof name);
-    ZN_LOG("%s, %s: %s", *on ? "on" : "off", MODE_NAMES[atomic_load(&kept->mode) % MODES], now_why);
-    ZN_LOG("binding %s: %s", name, idle[0] ? idle : "live");
-}
-
-/* "follow_cam": the next place (twice from stock: the shoulder); "follow_cam status" */
+/* "follow_cam": the next place (twice from stock: the shoulder; the log has the camera's state) */
 static void command(const char *line) {
     if (strcmp(line, "follow_cam") == 0) {
         go_to((atomic_load(&kept->mode) + 1) % MODES, "command");
-    } else if (strcmp(line, "follow_cam status") == 0) {
-        status();
     }
 }
 
@@ -842,21 +841,25 @@ static const ZNSite SITES[] = {
     ZN_HOOK("lookat_camera_update_site", camera), /* the gameplay camera's eye and look-at point, freecam's place */
 };
 
-/* order 9: before freecam's hook at the same place, so its camera wins while it flies */
-ZN_MOD(follow_cam, 9, "follow_cam", "Camera places: close shoulder, close, the game's, far", "Follow camera", NULL) {
-    int fresh = 0;
-    uint8_t *vr = h->upstream("g_vr_cam");
-    kept = h->keep_fresh("follow_cam.1", sizeof(Kept), &fresh);
-    on = h->sw("follow_cam");
+/* the places' live values (the panel), each one's field of view too: 1 when all are there */
+static int places(const ZNHost *h) {
     v_close = h->value("follow_cam.close", "Close: the distance (x the game's)", 0.3, 1, 0.6);
     v_near = h->value("follow_cam.shoulder_close", "Over the shoulder: the distance (x the game's)", 0.25, 1, 0.38);
     v_far = h->value("follow_cam.far", "Farther: the distance (x the game's)", 1, 2.5, 1.5);
     v_shoulder = h->value("follow_cam.shoulder", "Over the shoulder: right (m; - left)", -1.5, 1.5, 0.55);
     v_ease = h->value("follow_cam.ease", "Ease between places (s)", 0.1, 2, 0.45);
+    return v_close && v_far && v_shoulder && v_near && v_ease && fov_values(h);
+}
+
+/* order 9: before freecam's hook at the same place, so its camera wins while it flies */
+ZN_MOD(follow_cam, 9, "follow_cam", "Camera places: close shoulder, close, the game's, far", "Follow camera", NULL) {
+    int fresh = 0;
+    uint8_t *vr = h->upstream("g_vr_cam");
+    kept = h->keep_fresh("follow_cam.2", sizeof(Kept), &fresh);
+    on = h->sw("follow_cam");
     sdk = sdk_use(h);
     nodes = sdk_nodes(h);
-    if (!ZN_HAS(h, keep_fresh) || !vr || !kept || !v_close || !v_far || !v_shoulder || !v_near || !v_ease || !sdk
-        || !nodes) {
+    if (!ZN_HAS(h, keep_fresh) || !vr || !kept || !places(h) || !sdk || !nodes) {
         return 0;
     }
     if (fresh) { /* zeroed: its lock as OS_UNFAIR_LOCK_INIT */
@@ -866,7 +869,7 @@ ZN_MOD(follow_cam, 9, "follow_cam", "Camera places: close shoulder, close, the g
     const char *lock_title = "Lock-on: the game's camera (off: keep your distance)";
     lock_native = ZN_HAS(h, add_switch) ? h->add_switch("follow_cam_lockon", lock_title) : NULL;
     bow_native = ZN_HAS(h, add_switch) ? h->add_switch("follow_cam_bow", "Bow aiming: the game's (off: framed)") : NULL;
-    atomic_store(&bind_mask, DEFAULT_BIND);
+    atomic_store(&bind_mask, HOLD_BIT);
     if (!ZN_SITES(SITES)) {
         return 0;
     }

@@ -20,8 +20,9 @@ $(OUT)/libzonai.dylib: $(LOADER) $(wildcard src/loader/*.h src/loader/*/*.h src/
 	@mkdir -p $(OUT)
 	xcrun clang $(CFLAGS) -g -fobjc-arc -fvisibility=hidden -dynamiclib -install_name @rpath/libzonai.dylib $(LOADER) \
 	  -framework Foundation -framework AppKit -framework GameController -o $@ && codesign -s - -f $@ 2>/dev/null
-# a library: its file and the shared code; no -g, so the same source gives the same build (the loader skips an unchanged one)
-$(OUT)/mods/%.dylib: mods/%.c $(LIB) $(API) Makefile
+# a library: its file (and the parts it includes, mods/*.h) and the shared code; no -g, so the same source gives the same
+# build (the loader skips an unchanged one)
+$(OUT)/mods/%.dylib: mods/%.c $(wildcard mods/*.h) $(LIB) $(API) Makefile
 	@mkdir -p $(OUT)/mods
 	xcrun clang $(CFLAGS) -DZN_LIB='"$*"' -fvisibility=hidden -dynamiclib -Wl,-dead_strip -install_name @rpath/$*.dylib $< $(LIB) $(MOD_LDFLAGS) -o $@ && codesign -s - -f $@ 2>/dev/null
 # the SDK: the game's natives and script nodes for the other libraries (the surface "sdk"; include/zonai/sdk.h)
@@ -95,7 +96,7 @@ SRC_sdk_test := src/sdk/nodes.c src/sdk/calls.c src/sdk/store.c src/sdk/enums.c 
 SRC_pouch_test := src/sdk/pouch.c src/sdk/store.c src/sdk/enums.c
 test: $(TESTS)
 	@for t in $(TESTS); do echo "== $$t"; $$t || exit 1; done
-$(OUT)/tests/%: tests/%.c $(wildcard src/hook/*) $(API) $(wildcard src/loader/dev/watchpoint.*) $(wildcard src/sdk/*) Makefile
+$(OUT)/tests/%: tests/%.c $(wildcard src/hook/*) $(API) $(wildcard src/loader/dev/watchpoint.*) $(wildcard src/sdk/*) $(wildcard mods/*.[ch]) Makefile
 	@mkdir -p $(OUT)/tests
 	xcrun clang $(CFLAGS) -g $(SAN_$*) $< $(SRC_$*) -o $@
 
@@ -104,7 +105,7 @@ LLVM := $(shell brew --prefix llvm 2>/dev/null)/bin
 VENV := .venv/bin
 SDK := $(shell xcrun --show-sdk-path)
 PY := tools/zn.py $(wildcard tools/zonai/*.py tools/zonai/check/*.py) tools/re/romfs.py $(wildcard tools/gen/*.py)
-STYLED := $(wildcard include/zonai/*.h src/*/*.[chm] src/*/*/*.[chm] mods/*.c tests/*.c tests/mods/*.c)
+STYLED := $(wildcard include/zonai/*.h src/*/*.[chm] src/*/*/*.[chm] mods/*.[ch] tests/*.c tests/mods/*.c)
 CODE := $(filter %.c %.m,$(STYLED))
 # mypy: --strict, unreachable code, and the optional error codes
 MYPY := --strict --python-version 3.9 --warn-unreachable $(addprefix --enable-error-code=,ignore-without-code \

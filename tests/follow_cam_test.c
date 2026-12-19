@@ -34,7 +34,7 @@ static void test_parse(void) {
     expect(!bind_parse("rstick++down", &m, why, sizeof why), "an empty name refused");
     bind_name(chord, name, sizeof name);
     expect(strcmp(name, "rstick+down") == 0, "a chord's name");
-    bind_name(DEFAULT_BIND, name, sizeof name);
+    bind_name(HOLD_BIT, name, sizeof name);
     expect(strncmp(name, "hold Select", 11) == 0, "the default: hold Select");
 }
 
@@ -187,6 +187,34 @@ static void test_verbs(void) {
     expect(lock_on == 0, "Link's lock-on stance (ZL, a raised shield) not special: the camera's lock-on flag decides");
     expect(bow == 2 && ability == 2, "the bow, abilities and the scope still special");
     expect(strcmp(SPECIAL_QUERIES[1][0], "QueryGenericIsGameCameraLockOn") == 0, "lock-on: the camera's own flag");
+    char sub[4][24];
+    for (int i = 0; i < 4; i++) {
+        (void)word_at(VERB_WORDS, i, sub[i], sizeof sub[i]);
+    }
+    expect(SUB_TO == 4 && strcmp(sub[0], "Scope") == 0 && strcmp(sub[1], "UseBow") == 0, "the Sub slot's: scope, bow");
+    expect(strcmp(sub[2], "DrawnBow") == 0 && SUB_SLOT == 1, "and the Sub slot is 1 (Main 0, Sub 1, SP...)");
+    expect(
+        ABILITY == 3 && strcmp(sub[ABILITY], "UseSpecialPower") == 0,
+        "his abilities: the Sub slot's UseSpecialPower"
+    );
+}
+
+/* an ActionVerb value's name among the first n of VERB_WORDS: the Sub slot's only its bow and scope */
+static void test_verb_in(void) {
+    for (int i = 0; i < VERBS; i++) {
+        (void)word_at(VERB_WORDS, i, verb_names[i], sizeof verb_names[i]);
+        verbs[i] = 1000 + i;
+    }
+    expect(strcmp(verb_in(1001, VERBS), "UseBow") == 0 && strcmp(verb_in(1001, SUB_TO), "UseBow") == 0, "the bow");
+    expect(strcmp(verb_in(1000, SUB_TO), "Scope") == 0, "the scope");
+    expect(strcmp(verb_in(1004, VERBS), "Throw") == 0 && verb_in(1004, SUB_TO)[0] == 0, "a throw: Main's, not Sub's");
+    expect(strcmp(verb_in(1003, SUB_TO), "UseSpecialPower") == 0, "an ability in the Sub slot: named (a yield)");
+    expect(verb_in(1006, SUB_TO)[0] == 0, "a material thrown (ThrowMaterial, Sub): not one of the Sub slot's taken");
+    expect(verb_in(57, VERBS)[0] == 0 && verb_in(-1, VERBS)[0] == 0 && verb_in(0, SUB_TO)[0] == 0, "Drawn, none: ''");
+    for (int i = 0; i < VERBS; i++) {
+        verbs[i] = -1;
+    }
+    expect(verb_in(-1, VERBS)[0] == 0, "values not known: nothing matches -1");
 }
 
 /* every action named is one of the game's (docs/reference/enums.md, made from its data): a name not there would leave
@@ -221,8 +249,7 @@ static void test_verbs_documented(void) {
     expect(found == VERBS, "each of Link's actions named is in the game's ActionVerb");
 }
 
-/* climbing: Climb, ClimbLadder, WaterfallClimbing start the game's camera; WallJump, WallSlip, Clamber, DashUp only
-   keep it (alone, as a clamber onto a ledge while walking: not special); CLIMB_NS after the last of them it ends */
+/* VERB_WORDS' own name (its pointer, as action_why answers), or "" for an ordinary action (Walk, Fall, Glide...) */
 static const char *verb_named(const char *name) {
     for (int i = 0; i < VERBS; i++) {
         (void)word_at(VERB_WORDS, i, verb_names[i], sizeof verb_names[i]);
@@ -235,35 +262,65 @@ static const char *verb_named(const char *name) {
     return "";
 }
 
+/* climbing: Climb, ClimbLadder, WaterfallClimbing start a yield (the game's camera); WallJump, WallSlip, Clamber,
+   DashUp only keep it (alone, as a clamber onto a ledge while walking: not special); YIELD_NS after the last it ends */
 static void test_climb_hold(void) {
     const uint64_t s = ZN_S(1);
     const uint64_t ms = ZN_MS(1);
     const char *climb = verb_named("Climb");
-    climb_until = 0;
-    expect(climb_hold("", 10 * s)[0] == 0 && climb_hold(verb_named("Walk"), 10 * s)[0] == 0, "walking: nothing");
-    expect(climb_hold(verb_named("Clamber"), 10 * s)[0] == 0, "a clamber onto a ledge while walking: not special");
-    expect(climb_hold(verb_named("DashUp"), 10 * s)[0] == 0, "a dash up a slope: not special");
-    expect(climb_hold(verb_named("WallSlip"), 10 * s)[0] == 0 && climb_until == 0, "a slip down a wall: nothing kept");
-    expect(climb_hold(climb, 11 * s) == climb, "climbing a wall: the game's camera");
+    yield_until = 0;
+    expect(yield_hold("", 10 * s)[0] == 0 && yield_hold(verb_named("Walk"), 10 * s)[0] == 0, "walking: nothing");
+    expect(yield_hold(verb_named("Clamber"), 10 * s)[0] == 0, "a clamber onto a ledge while walking: not special");
+    expect(yield_hold(verb_named("DashUp"), 10 * s)[0] == 0, "a dash up a slope: not special");
+    expect(yield_hold(verb_named("WallSlip"), 10 * s)[0] == 0 && yield_until == 0, "a slip down a wall: nothing kept");
+    expect(yield_hold(climb, 11 * s) == climb, "climbing a wall: the game's camera");
     for (int i = 1; i <= 30; i++) {
         expect(
-            climb_hold(climb, (11 * s) + ((uint64_t)i * 33 * ms)) == climb,
+            yield_hold(climb, (11 * s) + ((uint64_t)i * 33 * ms)) == climb,
             "each frame of the climb: the same reason"
         );
     }
     const uint64_t t = (11 * s) + (990 * ms); /* 30 frames */
-    expect(climb_hold(verb_named("WallJump"), t + (100 * ms)) == climb, "a jump off the wall: still the climb's");
-    expect(climb_hold(verb_named("Clamber"), t + (200 * ms)) == climb, "a clamber in the climb: still the climb's");
-    expect(climb_hold("", t + (600 * ms)) == climb, "mantled, standing: held 0.5 s after the last climbing move");
-    expect(climb_hold("", t + (701 * ms))[0] == 0, "then the place again");
-    expect(climb_hold(verb_named("Clamber"), t + (800 * ms))[0] == 0, "a clamber after: not a climb again");
-    expect(climb_hold(verb_named("ClimbLadder"), 20 * s) == climb, "a ladder: the climb's");
-    expect(climb_hold(verb_named("WaterfallClimbing"), 30 * s) == climb, "up a waterfall: the climb's");
-    expect(strcmp(climb_hold("an event", (30 * s) + ms), "an event") == 0, "an event while climbing: the event's");
-    expect(strcmp(climb_hold("Link's action unknown", (30 * s) + ms), "Link's action unknown") == 0, "unknown: as is");
+    expect(yield_hold(verb_named("WallJump"), t + (100 * ms)) == climb, "a jump off the wall: still the climb's");
+    expect(yield_hold(verb_named("Clamber"), t + (200 * ms)) == climb, "a clamber in the climb: still the climb's");
+    expect(yield_hold("", t + (600 * ms)) == climb, "mantled, standing: held 0.5 s after the last climbing move");
+    expect(yield_hold("", t + (701 * ms))[0] == 0, "then the place again");
+    expect(yield_hold(verb_named("Clamber"), t + (800 * ms))[0] == 0, "a clamber after: not a climb again");
+    const char *ladder = verb_named("ClimbLadder");
+    const char *falls = verb_named("WaterfallClimbing");
+    expect(yield_hold(ladder, 20 * s) == ladder && yield_hold(falls, 30 * s) == falls, "a ladder, a waterfall: yields");
+    expect(strcmp(yield_hold("an event", (30 * s) + ms), "an event") == 0, "an event while climbing: the event's");
+    expect(strcmp(yield_hold("Link's action unknown", (30 * s) + ms), "Link's action unknown") == 0, "unknown: as is");
     const char *thrown = verb_named("Throw");
-    expect(climb_hold(thrown, 40 * s) == thrown && climb_hold(verb_named("UseBow"), 40 * s)[0] == 'U', "others as is");
-    climb_until = 0;
+    expect(yield_hold(thrown, 40 * s) == thrown && yield_hold(verb_named("UseBow"), 40 * s)[0] == 'U', "others as is");
+    yield_until = 0;
+}
+
+/* the paraglider open (ParasailGlide) and an ability (UseSpecialPower: Ultrahand, Fuse...) yield as a climb does: held
+   while they last and YIELD_NS after; ordinary falling, skydiving and diving (Fall, Glide, AirDive: not VERB_WORDS,
+   answered "") never start one; a glide into a climb and back one yield */
+static void test_glide_ability_hold(void) {
+    const uint64_t s = ZN_S(1);
+    const uint64_t ms = ZN_MS(1);
+    const char *glide = verb_named("ParasailGlide");
+    const char *power = verb_named("UseSpecialPower");
+    yield_until = 0;
+    expect(glide[0] && power[0] && verb_named("Fall")[0] == 0 && verb_named("AirDive")[0] == 0, "named; falls not");
+    expect(yield_hold("", 10 * s)[0] == 0, "falling, skydiving, diving (ordinary): the place");
+    expect(yield_hold(glide, 11 * s) == glide, "the paraglider open: the game's camera");
+    expect(yield_hold(glide, (11 * s) + (500 * ms)) == glide, "held while it is open");
+    expect(yield_hold("", (11 * s) + (800 * ms)) == glide, "closed (falling): held 0.5 s");
+    expect(yield_hold(glide, (11 * s) + (900 * ms)) == glide, "opened again: no hand-back between");
+    expect(yield_hold(verb_named("Climb"), 12 * s) == verb_named("Climb"), "onto a wall: the climb's, one yield");
+    expect(yield_hold("", (12 * s) + (400 * ms))[0] != 0, "landed: still held");
+    expect(yield_hold("", (12 * s) + (501 * ms))[0] == 0, "then the place");
+    expect(yield_hold(power, 20 * s) == power, "Ultrahand or Fuse in use: the game's camera");
+    for (int i = 1; i <= 60; i++) {
+        expect(yield_hold(power, (20 * s) + ((uint64_t)i * 33 * ms)) == power, "each frame of it: the same reason");
+    }
+    const uint64_t t = (20 * s) + (1980 * ms); /* 60 frames */
+    expect(yield_hold("", t + (499 * ms)) == power && yield_hold("", t + (501 * ms))[0] == 0, "let go: 0.5 s, back");
+    yield_until = 0;
 }
 
 /* the camera on a climb: eased to the game's (the place's ease, not the 0.15 s guard), held (one ease, not one a
@@ -314,12 +371,12 @@ static void test_ease(void) {
     kept = &k;
     k.from = k.to = STOCK;
     const uint64_t s = ZN_S(1);
-    ease_to((Look){0.6, 0.55}, 1, 10 * s);
+    ease_to((Look){0.6, 0.55, 0}, 1, 10 * s);
     const Look mid = look_now((10 * s) + (s / 2));
     expect(fabs(mid.scale - 0.8) < 1e-9 && fabs(mid.shift - 0.275) < 1e-9, "half way: the middle");
-    ease_to((Look){1.5, 0}, 1, (10 * s) + (s / 2));
+    ease_to((Look){1.5, 0, 0}, 1, (10 * s) + (s / 2));
     expect(same_look(look_now((10 * s) + (s / 2)), mid), "a new ease starts where the camera is");
-    expect(same_look(look_now(12 * s), (Look){1.5, 0}), "and ends at its look");
+    expect(same_look(look_now(12 * s), (Look){1.5, 0, 0}), "and ends at its look");
     expect(!at_stock(12 * s), "not stock");
     ease_to(STOCK, 0.15, 12 * s);
     expect(at_stock(13 * s), "back to stock");
@@ -331,11 +388,14 @@ static void test_place(void) {
     const Sight near_eye = {zn_v3(0, 2, -0.1), zn_v3(0, 2, 0), zn_v3(0, 2, 0)};
     double e[3];
     double a[3];
-    expect(place(&g, (Look){0.5, 0}, 1, 1, e, a) && fabs(e[2] + 2) < 1e-9 && fabs(a[2]) < 1e-9, "closer, on the line");
-    expect(place(&g, (Look){1.5, 0}, 0.5, 1, e, a) && fabs(e[2] + 5) < 1e-9, "farther, half of it clear");
-    expect(place(&g, (Look){1, 1}, 1, 1, e, a) && fabs(e[0] + 1) < 1e-9 && fabs(a[0] + 1) < 1e-9, "shifted");
-    expect(place(&g, (Look){1, 1}, 1, 0, e, a) && fabs(e[0]) < 1e-9, "a wall at the side: not shifted");
-    expect(!place(&near_eye, (Look){0.5, 0}, 1, 1, e, a), "too near: the game's");
+    expect(
+        place(&g, (Look){0.5, 0, 0}, 1, 1, e, a) && fabs(e[2] + 2) < 1e-9 && fabs(a[2]) < 1e-9,
+        "closer, on the line"
+    );
+    expect(place(&g, (Look){1.5, 0, 0}, 0.5, 1, e, a) && fabs(e[2] + 5) < 1e-9, "farther, half of it clear");
+    expect(place(&g, (Look){1, 1, 0}, 1, 1, e, a) && fabs(e[0] + 1) < 1e-9 && fabs(a[0] + 1) < 1e-9, "shifted");
+    expect(place(&g, (Look){1, 1, 0}, 1, 0, e, a) && fabs(e[0]) < 1e-9, "a wall at the side: not shifted");
+    expect(!place(&near_eye, (Look){0.5, 0, 0}, 1, 1, e, a), "too near: the game's");
     expect(follow(1, 0, 0.01) == 0 && fabs(follow(0, 1, 0.1) - 0.2) < 1e-9, "a wall at once, clear slowly");
 }
 
@@ -345,11 +405,11 @@ static void test_lock_on(void) {
     const Sight g = {zn_v3(0, 3.3, -6), zn_v3(0, 2, 10), zn_v3(0, 3.3, 0)}; /* behind Link, aiming 10 m past him */
     double e[3] = {0, 0, 0};
     double a[3] = {0, 0, 0};
-    expect(place(&g, (Look){0.6, 0}, 1, 1, e, a) && fabs(e[2] + 3.6) < 1e-9, "the eye 0.6x of its way from Link");
+    expect(place(&g, (Look){0.6, 0, 0}, 1, 1, e, a) && fabs(e[2] + 3.6) < 1e-9, "the eye 0.6x of its way from Link");
     expect(fabs(a[2] - 10) < 1e-9 && fabs(a[1] - 2) < 1e-9, "still aiming where the game aims");
     expect(e[2] < 0, "the camera stays behind Link, not toward the enemy");
     const Sight old = {zn_v3(0, 3.3, -6), zn_v3(0, 2, 10), zn_v3(0, 2, 10)}; /* scaled from the look-at point instead */
-    expect(place(&old, (Look){0.6, 0}, 1, 1, e, a) && e[2] > 0, "scaled from the look-at point: in front of Link");
+    expect(place(&old, (Look){0.6, 0, 0}, 1, 1, e, a) && e[2] > 0, "scaled from the look-at point: in front of Link");
 }
 
 /* a menu (inventory, quick-select) holds the camera as it is; closed, nothing eases again (the regression: the game's
@@ -416,7 +476,7 @@ static void test_stick_step(void) {
     expect(stick_step(&armed, 0, 5000) == 0 && armed, "near the middle: armed again");
     expect(stick_step(&armed, 0, -25000) == 1, "down: a step farther");
     (void)stick_step(&armed, 0, 0);
-    expect(stick_step(&armed, 30000, 25000) == 0 && armed, "mostly sideways: no step");
+    expect(stick_step(&armed, 30000, 25000) == 0 && armed, "a diagonal: no step (sideways: follow_cam_fov_test.c)");
     expect(step_mode(MODE_STOCK, -1) == MODE_CENTER && step_mode(MODE_CENTER, -1) == MODE_SHOULDER, "nearer in order");
     expect(step_mode(MODE_SHOULDER, -1) == MODE_SHOULDER, "the nearest end stops");
     expect(step_mode(MODE_STOCK, 1) == MODE_FAR && step_mode(MODE_FAR, 1) == MODE_FAR, "farther, the far end stops");
@@ -465,7 +525,7 @@ static void test_collision_gate(void) {
     kept = &k;
     v_far = &far_x;
     const uint64_t now = ZN_S(100);
-    k.from = k.to = (Look){1.5, 0};
+    k.from = k.to = (Look){1.5, 0, 0};
     const double eye[3] = {0, 2, -6};
     memcpy(k.eye, eye, sizeof eye);
     k.seen_at = now;
@@ -481,7 +541,7 @@ static void test_collision_gate(void) {
     collision(now, 1);
     expect(k.clear_out == 0 && k.clear_side == 0, "a NaN from the camera: no ray, a wall (no offset)");
     k.eye[0] = 0;
-    k.from = k.to = (Look){0.6, 0};
+    k.from = k.to = (Look){0.6, 0, 0};
     collision(now, 1);
     expect(k.clear_out == 1 && k.clear_side == 1, "close, centred: no ray needed, clear");
     kept = NULL;
@@ -509,10 +569,11 @@ static void test_throw_hand_over(void) {
     host.log = fake_log;
     zn_host = &host;
     kept = &k;
-    expect(word_at(VERB_WORDS, 0, verb_names[0], sizeof verb_names[0]) && strcmp(verb_names[0], "Throw") == 0, "Throw");
+    const char *thrown = verb_named("Throw");
+    expect(strcmp(thrown, "Throw") == 0, "Throw");
     guard_logged = "";
     logged[0] = 0;
-    hand_over(verb_names[0], 1, MODE_SHOULDER);
+    hand_over(thrown, 1, MODE_SHOULDER);
     expect(strstr(logged, "camera: the game's for Throw") != NULL, "handed over and logged, no game query");
     zn_host = NULL;
     kept = NULL;
@@ -721,8 +782,10 @@ int main(void) {
     test_select_idle();
     test_presets();
     test_verbs();
+    test_verb_in();
     test_verbs_documented();
     test_climb_hold();
+    test_glide_ability_hold();
     test_climb_ease();
     test_ease();
     test_place();
