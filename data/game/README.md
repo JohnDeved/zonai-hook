@@ -20,6 +20,7 @@ by hand: a second run writes the same files. `make docs` makes [the references](
 | `rumbles.txt` | the controller's rumble patterns: `<rumble> <file> <gain>` | `tools/gen/catalogs.py` |
 | `challenges.txt` | the quests: `<challenge> <asked by> <where> <step> ...` | `tools/gen/catalogs.py` |
 | `durability.txt` | each weapon's, bow's and shield's durability new (its LifeParameters' MaxLife): `<item> <hits>` | `tools/gen/catalogs.py` |
+| `sheaths.txt` | each weapon's and bow's scabbards and quivers: the actors of category Sheath its WeaponParam or BowParam names, its parents' too (SheathName, ReplaceSheathName, ReplaceSheathNameBindZ, QuiverName): `<item> <sheath> ...` | `tools/gen/catalogs.py` |
 | `food.txt` | what eating or drinking an item from the pause menu gives: `<item> <quarter hearts> <use> <effect> <level> <seconds>` (a dish's are its own) | `tools/gen/catalogs.py` |
 | `tips.txt` | the loading screen's tips: `<tip> <shown when>` | `tools/gen/catalogs.py` |
 | `event_actions.txt` | what the event flowcharts' actors do and ask: `<actor> <action\|query> <name> <uses> <param>:<type> ...` | `tools/gen/catalogs.py` (`tools/re/romfs.py`'s `Evfl`) |

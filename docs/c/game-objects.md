@@ -53,6 +53,10 @@ enum {
     EQUIP_USER_OWNER = 0x18, /* the actor @equipment_nocked_arrow+0x10 */
     EQUIP_USER_SLOTS = 0x20, /* ActorLinks by DynamicEquipmentSlot (game_enums.h) */
     EQUIP_USER_SLOT_SIZE = 0x18,
+    /* its static equipment's ActorLinks after them (scabbards, the quiver, armour: the game's StaticEquipmentSlot,
+       not in game_enums.h; seen live: a weapon's scabbard 3, the quiver 6; stowed_gear matches names, any slot) */
+    EQUIP_USER_STATIC_SLOTS = 0xe0, /* @equipment_static_equipped+0x38 */
+    EQUIP_USER_STATIC_COUNT = 12,   /* (cmp #0xc at equipment_static_equipped+0x44) */
 };
 ```
 
@@ -376,6 +380,12 @@ the actor in an EquipmentUser's slot, or 0
 
 ```c
 static inline uint64_t game_equipped(uint64_t user, enum DynamicEquipmentSlot slot);
+```
+
+the ActorLink of an EquipmentUser's static slot (0 .. EQUIP_USER_STATIC_COUNT - 1), or 0: game_link_actor's
+
+```c
+static inline uint64_t game_static_link(uint64_t user, int slot);
 ```
 
 ## Layouts' panes

@@ -7,6 +7,10 @@ Writes, each sorted and one entry a line (data/game/, kept in git; make game-dat
                  the name from ActorMsg/PouchContent)
   durability.txt "<item> <hits>"                         a weapon's, bow's or shield's durability, new (its
                  LifeParameters' MaxLife): mods/durability.c's most (a fused weapon has 25 more, DurabilityUp its value)
+  sheaths.txt    "<item> <sheath> ..."                    the scabbards and quivers a weapon or bow names: each actor of
+                 category Sheath its WeaponParam or BowParam names (its $parent's fields too: SheathName,
+                 ReplaceSheathName, ReplaceSheathNameBindZ, QuiverName), its parents' fields first: the ones
+                 mods/stowed_gear.c fades with their weapon (each found in the player's static equipment by its name)
   food.txt       "<item> <quarter hearts> <use> <effect> <level> <seconds>"   what eating or drinking an item from the
                  pause menu gives (PouchActorInfo: a material it can use, or a dish, whose own values are its place's)
   messages.txt   "<file> <label>"                         every message's file (msg.text's) and label, no text
@@ -135,6 +139,51 @@ def leaf(path: object) -> str:
     return re.sub(r"\..*$", "", str(path or "").rsplit("/", 1)[-1])
 
 
+SHEATH_PARAM = re.compile(r"Component/(WeaponParam|BowParam)/([^/]+)\.game__component__\1\.bgyml")
+
+
+def pack_params(rom: romfs.Rom, name: str) -> dict[str, dict[str, romfs.Byml]]:
+    """An actor's pack's WeaponParam and BowParam files by name (its own and its parents': the pack holds the chain)."""
+    path = f"Pack/Actor/{name}.pack.zs"
+    pack = rom.read(path) if path in rom.files else b""
+    params: dict[str, dict[str, romfs.Byml]] = {}
+    for member, (lo, hi) in romfs.sarc_members(pack).items() if pack[:4] == b"SARC" else ():
+        hit = SHEATH_PARAM.fullmatch(member)
+        doc = romfs.Byml8(pack[lo:hi]).document() if hit and pack[lo : lo + 2] in {b"YB", b"BY"} else None
+        if hit and isinstance(doc, dict):
+            params[hit.group(2)] = doc
+    return params
+
+
+def param_fields(params: dict[str, dict[str, romfs.Byml]], name: str) -> dict[str, str]:
+    """A param's text fields as file names, its own over its $parent's (an empty one replaces its parent's)."""
+    chain: list[str] = []
+    at = name
+    while at in params and at not in chain:
+        chain.append(at)
+        at = leaf(params[at].get("$parent"))
+    fields: dict[str, str] = {}
+    for param in reversed(chain):  # the base first: the actor's own fields last
+        fields |= {k: leaf(v) for k, v in params[param].items() if isinstance(v, str) and k != "$parent"}
+    return fields
+
+
+def sheaths(rom: romfs.Rom) -> list[str]:
+    """Each weapon's and bow's scabbards and quivers: the Sheath actors its WeaponParam or BowParam names.
+
+    A field whose value is an actor of category Sheath counts, whatever its name; "" (no scabbard) replaces a parent's.
+    """
+    category = {str(r.get("ActorName") or r.get("__RowId")): word(r.get("Category")) for r in table(rom, ACTORS)}
+    out = []
+    for r in table(rom, ITEMS):
+        name = str(r["__RowId"])
+        fields = param_fields(pack_params(rom, name), name) if word(r.get("PouchCategory")) in {"Weapon", "Bow"} else {}
+        named = [v for v in fields.values() if category.get(v) == "Sheath"]
+        if named:
+            out.append(f"{name} {' '.join(dict.fromkeys(named))}")
+    return sorted(out)
+
+
 def events(rom: romfs.Rom) -> list[str]:
     """Every named event: its kind, flowchart and entry, and whether it is resident."""
     doc = romfs.Byml8(rom.read(RESIDENT)).document() if RESIDENT in rom.files else {}
@@ -232,6 +281,7 @@ def main() -> None:
         "items.txt": items(rom, msgs.get(POUCH_NAMES.removesuffix(".msbt"), {})),
         "food.txt": food(rom),
         "durability.txt": durability(rom),
+        "sheaths.txt": sheaths(rom),
         "messages.txt": [f"{f} {label}" for f in sorted(msgs) for label in sorted(msgs[f])],
         "locations.txt": locations(rom),
         "events.txt": events(rom),

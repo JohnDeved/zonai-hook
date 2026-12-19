@@ -8,11 +8,10 @@
    slot is the game's again (OneShotEquipmentUserRequestResetVisible) and it fades in over stowed_gear.draw; the toggle
    and the switch going off give everything back the same way, an unload at once (ZN_STOP waits a frame for it). A faded
    actor that leaves its slot (dropped, swapped, a load) gets its look back while its handle (ActorLink object and id)
-   says it is still there. The quiver (Weapon_Quiver_001: an actor of its own, in no slot) follows the bow: the bow's
-   alpha each frame, made invisible (OneShotModelSetVisible) while the bow's slot is, back with it; found by name
-   (sdk->actor_find, again each frame it is touched: one gone from the actor index is left alone), and only within 3 m
-   of Link (checked once for each quiver). The nocked arrow and his outfit are never touched. Shield surfing is the
-   shield in use, though the game has it sheathed: before it hides the shield, it asks
+   says it is still there. A weapon's scabbard and the bow's quiver follow it (alpha; OneShotModelSetVisible): the
+   player's static ActorLink (game.h, any slot) whose actor's name <data>/zonai/sheaths.txt gives the gear (Eightfold
+   Blade: Weapon_Sheath_041, 111, 115); none, or two, and it stays; no distance asked. The nocked arrow and his outfit
+   are never touched. Shield surfing is the shield in use, though the game has it sheathed: before it hides it, it asks
    QueryIsEquipmentUserPlayerShieldSurfing, QueryEquipmentUserShieldSurf and QueryBSAIsActionVerbAttribute(Surf) as the
    player; any yes, or any that does not answer, and the shield stays (or comes back at the draw's speed), till 0.75 s
    after the last yes (the dismount); the weapon and bow on his back stay hidden meanwhile. The first install in a
@@ -25,8 +24,8 @@
    its menu opens). The chord itself never reaches the game, and a button the game has seen never makes one. The command
    "stowed_gear" toggles too; "stowed_gear show", "hide", "status", "only <weapon|bow|shield|all>" (the slots it hides)
    and "fades <on|off>" (off: at once) set the rest, kept across reloads. Only the SDK's documented surfaces: its script
-   nodes, its natives and game.h's readers; no patch of the game's code. The parts without the game build alone as a
-   test: cc -DSTOWED_GEAR_TEST mods/stowed_gear.c src/lib/module.c. */
+   nodes, its natives and game.h's readers; no patch of the game's code. The parts without the game:
+   tests/stowed_gear_test.c (make test). */
 #include <zonai/game.h>
 #include <zonai/sdk.h>
 #include <zonai/vec.h>
@@ -42,12 +41,16 @@
 
 enum {
     SLOTS = 3,
-    SLOT_BOW = 1,       /* the bow's place in SLOT_IDS: the quiver follows it */
-    SLOT_SHIELD = 2,    /* the shield's: shield surfing keeps it */
+    SLOT_SHIELD = 2,    /* the shield's place in SLOT_IDS: shield surfing keeps it */
     STATE_SHEATHED = 2, /* EquipmentState (docs/reference/enums.md): EquipedSheathed, on Link's back */
     STYLES = 5,         /* the game's controller reads (on_pad's style: its GetNpadStates imports) */
     BUTTONS = 16,       /* ZN_BUTTON_A .. ZN_BUTTON_DOWN */
     LINE = 160,
+    NAME = 48,           /* an actor's name (the longest scabbard's: 22) */
+    SHEATH_TEXT = 32768, /* sheaths.txt, at most (7.6 KB) */
+    PICK_NONE = -1,      /* sheath_pick: no static slot holds one of them */
+    PICK_MANY = -2,      /* more than one does: none is taken */
+    PICK_UNNAMED = -3,   /* sheaths.txt names none for the gear */
 };
 
 /* the nodes it runs (docs/reference/nodes: Equipment.md, more-M.md) */
@@ -123,15 +126,19 @@ typedef struct {
     Slot slot[SLOTS];
 } Kept;
 
-/* The quiver as this mod left it (kept memory of its own, "stowed_gear.quiver.1": Kept's layout stays). */
+/* a slot's scabbard (the bow's: its quiver) as this mod left it (kept memory of its own: "stowed_gear.sheath.1") */
 typedef struct {
-    uint64_t actor; /* the quiver this mod changed (0: none) */
-    float faded;    /* the look it gave it: the bow's */
-    int model_off;  /* made invisible */
-} Quiver;
+    uint64_t obj; /* its handle: ActorLink object (0: none changed) and id */
+    uint32_t id;
+    float faded;   /* the look it gave it: its slot's */
+    int model_off; /* made invisible */
+} Sheath;
 
-static const char QUIVER_NAME[] = "Weapon_Quiver_001";
-static const float QUIVER_NEAR_M = 3; /* Link's quiver: this near him */
+/* where a slot's scabbard was looked for last: for which gear (handle), the one found (0: none), when */
+typedef struct {
+    uint64_t gear_obj, obj, at;
+    uint32_t gear_id, id;
+} SheathScan;
 
 /* a style's chord: the buttons it keeps from the game and gives it late */
 typedef struct {
@@ -152,11 +159,14 @@ typedef struct {
 } Frame;
 
 static Kept *kept;
-static Quiver *quiver;
-static uint64_t quiver_checked; /* the last quiver found, and whether it is Link's (checked once) */
-static int quiver_links;
-static uint64_t surf_until; /* the shield kept till then: shield surfing (the frame's) */
-static int surf_seen;       /* the guards' last answer, for status */
+static Sheath *sheaths;               /* SLOTS of them */
+static SheathScan scans[SLOTS];       /* the frame's */
+static char sheath_text[SHEATH_TEXT]; /* sheaths.txt ("": none, no scabbard touched), the frame's */
+static uint64_t sheath_stamp;         /* its time and size when read */
+static int sheath_seen[SLOTS];        /* each slot's last sheath_pick (for status, a line when it changes) */
+static char sheath_gear[SLOTS][NAME]; /* and its gear's name */
+static uint64_t surf_until;           /* the shield kept till then: shield surfing (the frame's) */
+static int surf_seen;                 /* the guards' last answer, for status */
 static uint32_t *on;
 static const SDK *sdk;
 static const ZNNodes *nodes;
@@ -357,6 +367,71 @@ static void chord_file_read(void) {
     atomic_store(&chord_mask, mask);
     chord_name(mask, name, sizeof name);
     ZN_LOG("toggle: %s (%s)", name, from_file ? "stowed_gear.txt" : "the default");
+}
+
+/* ---- the scabbards: <data>/zonai/sheaths.txt (data/game/sheaths.txt, tools/gen/catalogs.py) ---- */
+/* the line of text whose first word is item ("<item> <sheath> ..."): its start, its length into *len; NULL for none */
+static const char *sheath_line(const char *text, const char *item, size_t *len) {
+    const size_t n = strlen(item);
+    const char *at = n ? text : NULL;
+    while (at && !(strncmp(at, item, n) == 0 && at[n] == ' ')) {
+        at = strchr(at, '\n');
+        at = at ? at + 1 : NULL;
+    }
+    *len = at ? strcspn(at, "\r\n") : 0;
+    return at;
+}
+
+/* 1 when name is one of a line's (len < LINE * 4 chars) scabbards: a word after its first */
+static int sheath_named(const char *line, size_t len, const char *name) {
+    char words[LINE * 4];
+    char *save = NULL;
+    memcpy(words, line, len);
+    words[len] = 0;
+    (void)strtok_r(words, " ", &save); /* the item */
+    for (const char *w = strtok_r(NULL, " ", &save); w; w = strtok_r(NULL, " ", &save)) {
+        if (strcmp(w, name) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* which of n names (static slots' actors) item's line names: its index, PICK_NONE, PICK_MANY (two), PICK_UNNAMED */
+static int sheath_pick(const char *text, const char *item, char names[][NAME], int n) {
+    size_t len = 0;
+    const char *line = sheath_line(text, item, &len);
+    int found = line && len < (size_t)LINE * 4 ? PICK_NONE : PICK_UNNAMED;
+    for (int k = 0; found != PICK_UNNAMED && k < n; k++) {
+        if (names[k][0] && sheath_named(line, len, names[k])) {
+            if (found != PICK_NONE) {
+                return PICK_MANY;
+            }
+            found = k;
+        }
+    }
+    return found;
+}
+
+/* sheaths.txt read again when it changed (the frame's, once a second): none, or too long, and none is touched */
+static void sheath_file_read(void) {
+    char path[PATH_MAX];
+    struct stat st;
+    zn_host->data_path("sheaths.txt", path, sizeof path);
+    const uint64_t stamp = stat(path, &st) == 0 ? ((uint64_t)st.st_mtimespec.tv_sec * 1000000000ULL)
+                                                      + (uint64_t)st.st_mtimespec.tv_nsec + (uint64_t)st.st_size
+                                                : 0;
+    if (stamp == sheath_stamp) {
+        return;
+    }
+    sheath_stamp = stamp;
+    FILE *f = stamp ? fopen(path, "r") : NULL;
+    const size_t n = f ? fread(sheath_text, 1, sizeof sheath_text, f) : 0;
+    sheath_text[n < sizeof sheath_text ? n : 0] = 0;
+    if (f) {
+        (void)fclose(f);
+    }
+    ZN_LOG("sheaths.txt: %zu bytes%s", strlen(sheath_text), sheath_text[0] ? "" : ": none, no scabbard is touched");
 }
 
 /* ---- the game's nodes (sdk_nodes), on the game's main thread ---- */
@@ -583,66 +658,105 @@ static int slot_frame(const Frame *f, int i) {
 }
 
 static int slots_changed(void) {
-    if (quiver->actor) {
-        return 1;
-    }
     for (int i = 0; i < SLOTS; i++) {
-        if (kept->slot[i].obj || kept->slot[i].slot_off) {
+        if (kept->slot[i].obj || kept->slot[i].slot_off || sheaths[i].obj) {
             return 1;
         }
     }
     return 0;
 }
 
-/* 1 when the quiver is Link's: within QUIVER_NEAR_M of him (checked once for each quiver found) */
-static int quiver_is_links(uint64_t q) {
-    float at[3];
-    float him[3];
-    if (q == quiver_checked) {
-        return quiver_links;
+/* ---- the scabbards in the player's static equipment ---- */
+/* the static slot whose actor's name sheaths.txt gives slot i's gear: its handle (0: none, or two); a line on change */
+static void sheath_find(const Frame *f, int i, uint64_t gear, uint64_t *obj, uint32_t *id) {
+    char item[NAME] = "";
+    char names[EQUIP_USER_STATIC_COUNT][NAME] = {{0}};
+    uint64_t objs[EQUIP_USER_STATIC_COUNT];
+    uint32_t ids[EQUIP_USER_STATIC_COUNT];
+    game_actor_name(gear, item, sizeof item);
+    for (int k = 0; k < EQUIP_USER_STATIC_COUNT; k++) {
+        const uint64_t link = game_static_link(f->user, k);
+        objs[k] = game_u64(link + LINK_OBJECT);
+        ids[k] = game_u32(link + LINK_ID);
+        const uint64_t actor = handle_actor(objs[k], ids[k]);
+        if (actor) {
+            game_actor_name(actor, names[k], NAME);
+        }
     }
-    quiver_checked = q;
-    quiver_links = 0;
-    if (sdk->actor_pos(q, at) && sdk->player_pos(him)) {
-        const ZNVec3 a = zn_v3((double)at[0], (double)at[1], (double)at[2]);
-        const double d = zn_v3_len(zn_v3_sub(a, zn_v3((double)him[0], (double)him[1], (double)him[2])));
-        quiver_links = d <= (double)QUIVER_NEAR_M;
-        ZN_LOG("quiver %#llx, %.1f m from Link: %s", (unsigned long long)q, d, quiver_links ? "his" : "left alone");
-    }
-    return quiver_links;
-}
-
-/* the quiver q given the bow's look: visible first when the bow's slot is back, the alpha, invisible after it */
-static void quiver_look(uint64_t q, const Slot *bow) {
-    if (!bow->slot_off && quiver->model_off && node_oneshot(CALL_SHOW_MODEL, q, NULL, 1)) {
-        quiver->model_off = 0;
-    }
-    if (bow->faded > 0 || quiver->faded > 0) {
-        (void)node_oneshot(CALL_ALPHA, q, NULL, alpha_of(bow->faded));
-    }
-    quiver->faded = bow->faded;
-    if (bow->slot_off && !quiver->model_off) {
-        quiver->model_off = node_oneshot(CALL_SHOW_MODEL, q, NULL, 0);
+    const int pick = sheath_pick(sheath_text, item, names, EQUIP_USER_STATIC_COUNT);
+    *obj = pick >= 0 ? objs[pick] : 0;
+    *id = pick >= 0 ? ids[pick] : 0;
+    if (pick != sheath_seen[i] || strcmp(item, sheath_gear[i]) != 0) {
+        sheath_seen[i] = pick;
+        (void)snprintf(sheath_gear[i], NAME, "%s", item);
+        static const char *const why[] = {"none of its found", "two of its: none followed", "none named (sheaths.txt)"};
+        ZN_LOG("%s %s: scabbard %s", SLOT_NAMES[i], item, pick >= 0 ? names[pick] : why[-pick - 1]);
     }
 }
 
-/* The quiver after the slots this frame: the bow's look (its alpha, invisible while the bow's slot is), the game's
-   again with the bow. Touched only while the actor index still has it: 1 while this mod has it changed. */
-static int quiver_frame(void) {
-    const Slot *bow = &kept->slot[SLOT_BOW];
-    if (!quiver->actor && bow->faded <= 0 && !bow->slot_off) {
+/* slot i's scabbard (handle, actor): looked for again when the gear's handle changes and every ASK_AGAIN_NS */
+static uint64_t
+sheath_of(const Frame *f, int i, uint64_t gear, uint64_t gear_obj, uint32_t gear_id, uint64_t *obj, uint32_t *id) {
+    SheathScan *sc = &scans[i];
+    if (!sc->at || sc->gear_obj != gear_obj || sc->gear_id != gear_id || f->now - sc->at >= ASK_AGAIN_NS) {
+        *sc = (SheathScan){.gear_obj = gear_obj, .gear_id = gear_id, .at = f->now};
+        sheath_find(f, i, gear, &sc->obj, &sc->id);
+    }
+    *obj = sc->obj;
+    *id = sc->id;
+    return handle_actor(sc->obj, sc->id);
+}
+
+/* a scabbard this mod changed given its look back while its handle says it is still there; then none changed */
+static void sheath_back(Sheath *c) {
+    const uint64_t old = handle_actor(c->obj, c->id);
+    if (old && c->faded > 0) {
+        (void)node_oneshot(CALL_ALPHA, old, NULL, 1);
+    }
+    if (old && c->model_off) {
+        (void)node_oneshot(CALL_SHOW_MODEL, old, NULL, 1);
+    }
+    memset(c, 0, sizeof *c);
+}
+
+/* the scabbard given its slot's look: visible first when the slot is back, the alpha, invisible after the slot */
+static void sheath_look(uint64_t actor, Sheath *c, const Slot *s) {
+    if (!s->slot_off && c->model_off && node_oneshot(CALL_SHOW_MODEL, actor, NULL, 1)) {
+        c->model_off = 0;
+    }
+    if (s->faded > 0 || c->faded > 0) {
+        (void)node_oneshot(CALL_ALPHA, actor, NULL, alpha_of(s->faded));
+    }
+    c->faded = s->faded;
+    if (s->slot_off && !c->model_off) {
+        c->model_off = node_oneshot(CALL_SHOW_MODEL, actor, NULL, 0);
+    }
+}
+
+/* slot i's scabbard after its slot: its look; one changed no longer the slot's gets its look back. 1 while changed */
+static int sheath_frame(const Frame *f, int i) {
+    const Slot *s = &kept->slot[i];
+    Sheath *c = &sheaths[i];
+    uint64_t gear_obj = 0;
+    uint32_t gear_id = 0;
+    uint64_t obj = 0;
+    uint32_t id = 0;
+    if (!c->obj && s->faded <= 0 && !s->slot_off) {
         return 0;
     }
-    const uint64_t q = sdk->actor_find(QUIVER_NAME);
-    if (q != quiver->actor) { /* none changed yet, or the one changed is gone from the index: not touched again */
-        memset(quiver, 0, sizeof *quiver);
+    const uint64_t gear = slot_actor(f->user, i, &gear_obj, &gear_id);
+    const uint64_t actor = gear ? sheath_of(f, i, gear, gear_obj, gear_id, &obj, &id) : 0;
+    if (c->obj && (!actor || c->obj != obj || c->id != id)) {
+        sheath_back(c);
     }
-    if (!q || !quiver_is_links(q)) {
+    if (!actor) {
         return 0;
     }
-    quiver_look(q, bow);
-    quiver->actor = (quiver->faded > 0 || quiver->model_off) ? q : 0;
-    return quiver->actor != 0;
+    sheath_look(actor, c, s);
+    const int changed = c->faded > 0 || c->model_off;
+    c->obj = changed ? obj : 0;
+    c->id = changed ? id : 0;
+    return changed;
 }
 
 /* the game's main thread, once a frame: nothing to read while nothing is hidden or to give back */
@@ -651,6 +765,7 @@ static void frame(void) {
     const int stop = atomic_load(&stopping);
     if (zn_every(&file_at, ZN_S(1))) {
         chord_file_read();
+        sheath_file_read();
     }
     const int hide = !stop && *on && !atomic_load(&kept->shown) && start >= hold_until;
     const double dt = zn_dt(&kept->last, start, 0.1);
@@ -670,7 +785,9 @@ static void frame(void) {
         for (int i = 0; i < SLOTS; i++) {
             changed |= slot_frame(&f, i);
         }
-        changed |= quiver_frame();
+        for (int i = 0; i < SLOTS; i++) {
+            changed |= sheath_frame(&f, i);
+        }
     }
     if (stop) {
         atomic_store(&landed, !changed);
@@ -694,23 +811,20 @@ static void status(void) {
         name,
         frames ? (double)atomic_load(&cost_ns) / (double)frames / 1e3 : 0.0
     );
-    for (int i = 0; i < SLOTS; i++) {
+    for (int i = 0; i < SLOTS; i++) { /* its scabbard's pick: a static slot, -1 none found, -2 two, -3 none named */
         const Slot *s = &kept->slot[i];
         ZN_LOG(
-            "%s: state %d, alpha %.2f, slot %s",
+            "%s: state %d, alpha %.2f, slot %s; scabbard: pick %d, alpha %.2f, model %s",
             SLOT_NAMES[i],
             s->state,
             (double)alpha_of(s->faded),
-            s->slot_off ? "invisible" : "the game's"
+            s->slot_off ? "invisible" : "the game's",
+            sheath_seen[i],
+            (double)alpha_of(sheaths[i].faded),
+            sheaths[i].model_off ? "invisible" : "the game's"
         );
     }
     ZN_LOG("Shield surf guard: %s at its last look", surf_seen ? "surfing (or no answer): shield kept" : "not surfing");
-    ZN_LOG(
-        "Quiver: %s, alpha %.2f, model %s",
-        quiver->actor ? "followed" : "the game's",
-        (double)alpha_of(quiver->faded),
-        quiver->model_off ? "invisible" : "the game's"
-    );
 }
 
 /* "only <weapon|bow|shield|all>": the slots it hides */
@@ -754,16 +868,20 @@ static void command(const char *line) {
 ZN_MOD(stowed_gear, 70, "stowed_gear", "Hide stowed weapons, shields and bows", "Stowed gear", NULL) {
     int fresh = 0;
     kept = h->keep_fresh("stowed_gear.1", sizeof(Kept), &fresh);
-    quiver = h->keep("stowed_gear.quiver.1", sizeof(Quiver));
+    sheaths = h->keep("stowed_gear.sheath.1", sizeof(Sheath) * SLOTS);
     on = h->sw("stowed_gear");
     v_fade = h->value("stowed_gear.fade", "Fade out once stowed, and on the toggle (s)", 0, 1, 0.25);
     v_draw = h->value("stowed_gear.draw", "Fade in as it is drawn (s)", 0, 0.5, 0.06);
     v_wait = h->value("stowed_gear.wait", "Wait once stowed (s)", 0, 2, 0.1);
     sdk = sdk_use(h);
     nodes = sdk_nodes(h);
-    if (!ZN_HAS(h, keep_fresh) || !kept || !quiver || !v_fade || !v_draw || !v_wait || !sdk || !nodes) {
+    if (!ZN_HAS(h, keep_fresh) || !kept || !sheaths || !v_fade || !v_draw || !v_wait || !sdk || !nodes) {
         return 0;
     }
+    for (int i = 0; i < SLOTS; i++) {
+        sheath_seen[i] = PICK_NONE;
+    }
+    sheath_stamp = ~0ULL; /* read at the first frame, even when there is none */
     hold_until = fresh ? zn_now_ns() + FIRST_WAIT_NS : 0;
     atomic_store(&chord_mask, DEFAULT_CHORD);
     h->on_frame(frame);
@@ -780,83 +898,3 @@ ZN_STOP {
     atomic_store(&stopping, 1);
     return atomic_load(&landed);
 }
-
-#ifdef STOWED_GEAR_TEST
-/* the parts without the game: the chord's file, the chord on the controller's reads, the fade */
-static int failures;
-
-static void expect(int ok, const char *what) {
-    if (!ok) {
-        (void)fprintf(stderr, "FAIL %s\n", what);
-        failures++;
-    }
-}
-
-static void test_parse(void) {
-    uint64_t m = 0;
-    char why[LINE];
-    char name[LINE];
-    expect(chord_parse(" Minus + plus\n", &m, why, sizeof why) && m == DEFAULT_CHORD, "minus+plus");
-    expect(chord_parse("zl+down", &m, why, sizeof why) && m == (ZN_BUTTON_ZL | ZN_BUTTON_DOWN), "zl+down");
-    expect(chord_parse("none", &m, why, sizeof why) && m == 0, "none");
-    expect(!chord_parse("plus", &m, why, sizeof why), "one button refused");
-    expect(!chord_parse("lstick+rstick", &m, why, sizeof why), "L3 + R3 refused");
-    expect(!chord_parse("minus+start", &m, why, sizeof why), "an unknown button refused");
-    expect(!chord_parse("minus++plus", &m, why, sizeof why), "an empty name refused");
-    expect(!chord_parse("", &m, why, sizeof why), "nothing refused");
-    chord_name(DEFAULT_CHORD, name, sizeof name);
-    expect(strcmp(name, "plus+minus") == 0, "the default's name");
-}
-
-static void test_chord(void) {
-    Chord c = {0};
-    const uint64_t m = DEFAULT_CHORD;
-    const uint64_t ms = ZN_MS(1);
-    expect(!chord_step(&c, ZN_BUTTON_MINUS, m, 0) && c.pending == ZN_BUTTON_MINUS, "the first kept back");
-    expect(chord_step(&c, m, m, 30 * ms) && c.swallow == m && !c.pending, "both: the chord");
-    expect(!chord_step(&c, ZN_BUTTON_PLUS, m, 60 * ms) && c.swallow == ZN_BUTTON_PLUS, "kept till let go");
-    expect(!chord_step(&c, 0, m, 90 * ms) && !c.swallow && !c.replay, "let go");
-    expect(!chord_step(&c, ZN_BUTTON_PLUS, m, 200 * ms) && c.pending == ZN_BUTTON_PLUS, "a tap kept back");
-    expect(!chord_step(&c, 0, m, 220 * ms) && c.replay == ZN_BUTTON_PLUS && !c.pending, "the tap replayed");
-    expect(!chord_step(&c, 0, m, 300 * ms) && !c.replay, "the replay over");
-}
-
-static void test_chord_late(void) {
-    Chord c = {0};
-    const uint64_t m = DEFAULT_CHORD;
-    const uint64_t ms = ZN_MS(1);
-    (void)chord_step(&c, ZN_BUTTON_MINUS, m, 400 * ms);
-    expect(!chord_step(&c, ZN_BUTTON_MINUS, m, 490 * ms) && !c.pending && !c.swallow, "held alone: the game's");
-    expect(!chord_step(&c, m, m, 500 * ms) && c.pending == ZN_BUTTON_PLUS, "the second after the game had the first");
-    expect(!chord_step(&c, m, m, 600 * ms) && !c.pending && !c.swallow, "no chord: both the game's");
-    expect(!chord_step(&c, m, 0, 700 * ms) && !c.pending && !c.swallow, "no chord set: nothing kept");
-}
-
-static void test_surf(void) {
-    uint64_t until = 0;
-    const uint64_t ms = ZN_MS(1);
-    expect(!surf_keeps(0, 1000 * ms, &until), "no surf: not kept");
-    expect(surf_keeps(1, 2000 * ms, &until), "surfing: kept");
-    expect(surf_keeps(0, 2700 * ms, &until), "the dismount's grace: kept");
-    expect(!surf_keeps(0, 2750 * ms, &until), "after the grace: not kept");
-    expect(surf_keeps(1, 3000 * ms, &until) && surf_keeps(0, 3500 * ms, &until), "a new surf: kept again");
-}
-
-static void test_fade(void) {
-    expect(fade_step(0, 1, 0.125, 0.25) == 0.5F, "half way out");
-    expect(fade_step(0.5F, 1, 1, 0.25) == 1, "at most gone");
-    expect(fade_step(1, 0, 0.01, 0) == 0, "back at once");
-    expect(fade_step(1, 0, 0.03, 0.06) == 0.5F, "half way in");
-    expect(alpha_of(0) == 1 && alpha_of(1) == 0 && alpha_of(0.5F) == 0.5F, "the alpha's ends and middle");
-}
-
-int main(void) {
-    test_parse();
-    test_chord();
-    test_chord_late();
-    test_surf();
-    test_fade();
-    (void)printf("stowed_gear: %s\n", failures ? "failed" : "all passed");
-    return failures != 0;
-}
-#endif

@@ -83,14 +83,16 @@ def write_nodes(app: Path, dest: Path) -> None:
 
 
 def write_gamedata(dest: Path) -> None:
-    """Game data's schema for scripts and tools/zn call gd.*, and the durability catalog beside it: the repository's.
+    """Game data's schema for scripts and tools/zn call gd.*, and the mods' catalogs beside it: the repository's.
 
-    The schema: data/game/gamedata.txt (tools/gen/gdschema.py). The catalog: each weapon's, bow's and shield's
-    durability new, for mods/durability.c (data/game/durability.txt, tools/gen/catalogs.py).
+    The schema: data/game/gamedata.txt (tools/gen/gdschema.py). The catalogs (tools/gen/catalogs.py): each weapon's,
+    bow's and shield's durability new, for mods/durability.c (data/game/durability.txt); each weapon's and bow's
+    scabbards and quivers, for mods/stowed_gear.c (data/game/sheaths.txt).
     """
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / "data/game/gamedata.txt", dest)
-    shutil.copyfile(ROOT / "data/game/durability.txt", dest.parent / "durability.txt")
+    for catalog in ("durability.txt", "sheaths.txt"):
+        shutil.copyfile(ROOT / "data/game" / catalog, dest.parent / catalog)
 
 
 def write_enums(app: Path, dest: Path) -> bool:

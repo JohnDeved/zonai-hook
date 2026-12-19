@@ -48,6 +48,7 @@ main+0xcbffa0 equipment_user_of  # (actor): [actor+0x228]+0x230
 main+0x4daa94 equipment_arrow_attachment  # (equipUser): the nocked arrow (+0xde == 1 in the child list) -> [arrow+0x228]+0x440 -> +0x130 link
 main+0x20afab4 pouch_use  # (mgr, index, category): the menu pick of the item at index (category 7 or 5); while aiming: the arrow attach request
 main+0x4dae80 equipment_nocked_arrow  # (equipUser): the nocked arrow's handle (+8 object, +0x10 id)
+main+0x6c2fb0 equipment_static_equipped  # (equipUser, slot): 1 while its static slot's ActorLink (+0xe0 + slot * 0x18, slot < 12) leads to a live actor; QueryEquipmentUserCheckIsEquippedStatic's
 main+0x1d1fdf8 arrow_material_check  # bl pouch_can_remove_by_name(mgr, &name, 1, 0, 1) in the arrow's attach: enough for one
 main+0x1d1fa58 arrow_material_take  # bl pouch_remove_by_name(mgr, &name, 1, 1, 11, 0): the arrow's material taken (reason 11)
 main+0x1d1fe48 arrow_material_give_back  # an unshot arrow's material back to the pouch (another material picked)
