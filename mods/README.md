@@ -46,7 +46,12 @@ The SDK (`sdk`) and the scripts library (`scripts`) are libraries too, built fro
 - A cell's icon: the cell setup (main+0x20932dc) loads a fused item's captured icon (its info +0x29 set: the
   overlay path, icon/<Category>_%03d.png) or the item's own, UI/Tex/Icon/<actor>.bntx (main+0x2108258), both through
   a resource binder: res_load (main+0x214ea8: binder, {path, size}, a load argument {vtable main+0x371ff98, 2, 2, 1,
-  tag, path, 0}) and res_get (main+0xa30e24: the resource once loaded; a texture's TextureInfo at +0x38). A fused
+  tag, path, 0}) and res_get (main+0xa30e24: the resource once loaded; a texture's TextureInfo at +0x38). That
+  res_load only finds an icon the game has loaded; any other it refuses at once (status 8), and the cell's frame
+  (pause_item_overlay_frame, main+0x21079f0) then loads it in full (res_load_full, main+0x215360: a kind-1 argument
+  {vtable, 1, 2, 1, tag, flags, the UI's icon heap +0x30, "" +0x60}) and binds it once loaded (res_loaded
+  main+0x288efec, res_bind main+0x217134); res_get answers only a bound binder. The SDK's icon.texture does the same
+  on the game's main thread, so a fused material's icon loads before any menu shows it. A fused
   bow's cell keeps the bow's own icon (its fused flag left alone: a captured icon written by a mod never drew), and
   the mod loads the material's icon the same way into a binder of its own and puts it on the cell's P_HeartMark_00
   (a food's heart, hidden for bows; the material's texture block +0x18, its first TextureInfo * at +8), placed and

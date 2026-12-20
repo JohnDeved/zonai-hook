@@ -405,6 +405,7 @@ ZN_MOD(sdk, 1, "sdk", "SDK: natives and script nodes for the mods (off: the scri
     h->on_frame(world_frame); /* the player first: the next two use it */
     h->on_frame(loads_frame);
     h->on_frame(pouch_frame);
+    h->on_frame(icons_frame);
     h->on_request("call", answer_call);
     h->on_request("enums", answer_enums);
     h->on_request("natives", answer_natives);

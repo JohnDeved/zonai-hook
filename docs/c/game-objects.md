@@ -185,7 +185,12 @@ enum {
     RES_LOAD_ARG_SIZE = 0x28, /* res_load's argument: {vtable, u8 2, 2, 1, tag, path, 0} */
     RES_TEXTURE = 0x38,       /* a loaded texture's TextureInfo in its resource (main+0x71154c returns res + 0x38) */
     TEXTURE_READY = 0x30,     /* the TextureInfo's vtable: bit 0 of its answer, ready to draw */
-    TEX_MAP_TEXTURE = 0x08,   /* in a material's texture block: its first map's TextureInfo * */
+    RES_LOAD_FULL_ARG_SIZE = 0x68, /* res_load_full's argument (pause_item_overlay_frame builds it on its stack) */
+    RES_LOAD_FULL_VTABLE = 0x10,   /* the argument's vtable in its class (res_load_full_arg_class) */
+    UI_ICON_HEAP = 0xb50,          /* in the UI object (ui_icon_heap_owner): the heap the item cells' icons load into */
+    RES_REQUESTED = 0x02,          /* a binder's first byte: a request held (res_load, res_load_full set it) */
+    RES_BOUND = 0x08,              /* a binder's first byte: its resource bound (res_bind; res_get answers only then) */
+    TEX_MAP_TEXTURE = 0x08,        /* in a material's texture block: its first map's TextureInfo * */
 };
 ```
 

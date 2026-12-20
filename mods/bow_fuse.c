@@ -54,6 +54,7 @@ static const uint64_t FOLLOW_NS = ZN_MS(4);   /* the nocked arrow looked at ever
 static const uint64_t SETTLE_NS = ZN_MS(400); /* the bow's material picked this long after the arrow is nocked */
 static const uint64_t FUSE_WAIT_NS = ZN_S(1); /* ZL's fuse waits this long for a material picked in the menu */
 static const uint64_t STALE_NS = ZN_MS(200);  /* past the wait by this much unseen (not aiming): no fuse */
+static const uint64_t WANT_NS = ZN_MS(250);   /* the fused materials' icons asked for this often */
 
 typedef struct {
     char material[NAME]; /* "" for none */
@@ -102,7 +103,7 @@ static os_unfair_lock names =
     OS_UNFAIR_LOCK_INIT; /* material and attached: the pouch hooks read them on other threads */
 static char noted_none[NAME];
 static unsigned picks;
-static _Atomic uint64_t attached_ns, aiming_ns, fuse_from, fuse_until, last_follow;
+static _Atomic uint64_t attached_ns, aiming_ns, fuse_from, fuse_until, last_follow, last_want;
 static char before_pick[NAME]; /* the arrow's material as ZL was let go (names): the menu's pick is the next one */
 static _Atomic int status_pending, zl_was, menu; /* menu: ZL held while aiming, the material menu up for it */
 
@@ -512,8 +513,9 @@ static void at_bow_pass(ZNContext *c) {
 }
 
 /* ---- a fused bow's cell: the bow's own icon, the material's in its top right corner ----
-   The material's icon is the game's, as a texture from the SDK (icon.texture: loaded as a cell loads its item's; a
-   cell may wait a frame or two for it the first time). It is drawn
+   The material's icon is the game's, as a texture from the SDK (icon.texture: loaded as a cell loads its item's, a few
+   frames after it is first asked for; want_icons asks for every fused bow's as a save's fuses come back, so the first
+   picker or inventory already has them; a cell waits for one still loading). It is drawn
    by the cell's P_HeartMark_00 (a food's heart; hidden for a bow, and no animation drives it), its texture, colours,
    place and size the badge's; before the cell is set up for anything else, the pane's own again (the game then sets it
    up as it would). The icon's corner sparkle (P_Effect_00) was tried first: its animation keeps it hidden. */
@@ -751,9 +753,24 @@ static void guide_hint(void) {
     game.ui_align_again(screen, game.ui_layout_pane(game_u64(screen + GUIDE_LAYOUT), "A_Align_00"));
 }
 
+/* every WANT_NS: each fused bow's material icon asked for, so the SDK loads it (and keeps it) before a cell shows it:
+   the fuses a save brings back, a new fuse */
+static void want_icons(void) {
+    if (!*on || !zn_every(&last_want, WANT_NS)) {
+        return;
+    }
+    for (int i = 0; i < BOWS; i++) {
+        Fuse f;
+        if (fuse_of(i, &f)) {
+            (void)sdk->icon_texture(f.material);
+        }
+    }
+}
+
 /* each frame: the guide's hint, the cells' material icons */
 static void frame(void) {
     guide_hint();
+    want_icons();
     badges_frame();
 }
 

@@ -220,6 +220,134 @@ static void load(void) {
     );
 }
 
+/* ---- twins: bows of one kind (one name, the same life when new), a tag on one kept on that bow ---- */
+enum {
+    TWINS = 4, /* a step's bows at most */
+};
+
+/* a story's step: the bows read the frame after it, the tags then. A step with a story's name starts one: its bows
+   read twice, then the tags set where it expects them (Fire, then Ice) and read the frame after */
+typedef struct {
+    const char *story; /* NULL: the story goes on */
+    const char *what;
+    Fake bows[TWINS]; /* {NULL}: the pouch's end */
+    int equip;
+    int fire, ice; /* where the tags "Fire" and "Ice" are after it (-1: dropped or none) */
+} Step;
+
+#define TWIN(life)  {"Bow_Twin", (life)}
+#define OTHER(life) {"Bow_Other", (life)}
+
+static const Step STORIES[] = {
+    {"the fused first, shot", "set", {TWIN(20), TWIN(20)}, 0, 0, -1},
+    {NULL, "shot: the twin has the life it had", {TWIN(19), TWIN(20)}, 0, 0, -1},
+    {NULL, "shot again", {TWIN(18), TWIN(20)}, 0, 0, -1},
+    {"the fused second, shot", "set", {TWIN(20), TWIN(20)}, 1, 1, -1},
+    {NULL, "shot", {TWIN(20), TWIN(19)}, 1, 1, -1},
+    {"the fused among two unfused, shot", "set", {TWIN(20), TWIN(20), TWIN(20)}, 1, 1, -1},
+    {NULL, "shot", {TWIN(20), TWIN(19), TWIN(20)}, 1, 1, -1},
+    {"the fused wearing past the twin's life", "set", {TWIN(12), TWIN(10)}, 0, 0, -1},
+    {NULL, "shot to 11", {TWIN(11), TWIN(10)}, 0, 0, -1},
+    {NULL, "shot to 10, the twin's", {TWIN(10), TWIN(10)}, 0, 0, -1},
+    {NULL, "shot to 9", {TWIN(9), TWIN(10)}, 0, 0, -1},
+    {"the fused second wearing past the first's life", "set", {TWIN(10), TWIN(12)}, 1, 1, -1},
+    {NULL, "shot to 11", {TWIN(10), TWIN(11)}, 1, 1, -1},
+    {NULL, "shot to 10", {TWIN(10), TWIN(10)}, 1, 1, -1},
+    {NULL, "shot to 9", {TWIN(10), TWIN(9)}, 1, 1, -1},
+    {"two fuses, Fire first", "set", {TWIN(20), TWIN(20)}, 0, 0, 1},
+    {NULL, "Fire's shot", {TWIN(19), TWIN(20)}, 0, 0, 1},
+    {NULL, "Ice's equipped", {TWIN(19), TWIN(20)}, 1, 0, 1},
+    {NULL, "Ice's shot to Fire's life", {TWIN(19), TWIN(19)}, 1, 0, 1},
+    {NULL, "Ice's shot again", {TWIN(19), TWIN(18)}, 1, 0, 1},
+    {"two fuses, Fire second", "set", {TWIN(20), TWIN(20)}, 1, 1, 0},
+    {NULL, "Fire's shot", {TWIN(20), TWIN(19)}, 1, 1, 0},
+    {NULL, "Ice's equipped", {TWIN(20), TWIN(19)}, 0, 1, 0},
+    {NULL, "Ice's shot to Fire's life", {TWIN(19), TWIN(19)}, 0, 1, 0},
+    {"an unfused twin equipped on purpose", "set", {TWIN(20), TWIN(20)}, 0, 0, -1},
+    {NULL, "the twin equipped: the fuse stays on its bow", {TWIN(20), TWIN(20)}, 1, 0, -1},
+    {NULL, "the twin shot", {TWIN(20), TWIN(19)}, 1, 0, -1},
+    {NULL, "the fused equipped again", {TWIN(20), TWIN(19)}, 0, 0, -1},
+    {NULL, "the fused shot to the twin's life", {TWIN(19), TWIN(19)}, 0, 0, -1},
+    {"the fused first breaks", "set", {TWIN(1), TWIN(20)}, 0, 0, -1},
+    {NULL, "broken: the fuse gone, not on the twin", {TWIN(20)}, -1, -1, -1},
+    {"the fused second breaks", "set", {TWIN(20), TWIN(1)}, 1, 1, -1},
+    {NULL, "broken: the fuse gone, not on the twin", {TWIN(20)}, -1, -1, -1},
+    {"the unfused twin breaks", "set", {TWIN(20), TWIN(1)}, 1, 0, -1},
+    {NULL, "broken: the fuse kept", {TWIN(20)}, -1, 0, -1},
+    {"a bow before the twins breaks, the fused first", "set", {OTHER(1), TWIN(20), TWIN(20)}, 0, 1, -1},
+    {NULL, "the twins moved up", {TWIN(20), TWIN(20)}, -1, 0, -1},
+    {"a bow before the twins breaks, the fused second", "set", {OTHER(1), TWIN(20), TWIN(20)}, 0, 2, -1},
+    {NULL, "the twins moved up", {TWIN(20), TWIN(20)}, -1, 1, -1},
+    {"sorted, the fused twin after the other", "set", {TWIN(20), OTHER(30), TWIN(20)}, 2, 2, -1},
+    {NULL, "the other first: the twins in their order", {OTHER(30), TWIN(20), TWIN(20)}, 2, 2, -1},
+    {"sorted, the twins first, unequipped", "set", {OTHER(30), TWIN(20), TWIN(20)}, 0, 2, -1},
+    {NULL, "the twins first, in their order", {TWIN(20), TWIN(20), OTHER(30)}, 2, 1, -1},
+};
+
+static int step_bows(const Step *s) {
+    int n = 0;
+    while (n < TWINS && s->bows[n].name) {
+        n++;
+    }
+    return n;
+}
+
+/* a story's start: no tags (none stored), its bows read twice (nothing changed the second time), its tags set */
+static void story_start(const Step *s) {
+    char key[32];
+    pouch_load_started();
+    for (int i = 0; i < TWINS; i++) {
+        snprintf(key, sizeof key, "tag.1.%d.twin", i);
+        (void)sdk_store_set("sdk", key, "");
+    }
+    set_pouch(POUCH_CATEGORY_BOW, s->bows, step_bows(s), s->equip);
+    frame(POUCH_CATEGORY_BOW);
+    frame(POUCH_CATEGORY_BOW);
+    check(s->story, s->fire < 0 || sdk_pouch_tag_set(POUCH_CATEGORY_BOW, s->fire, "twin", "Fire"));
+    check(s->story, s->ice < 0 || sdk_pouch_tag_set(POUCH_CATEGORY_BOW, s->ice, "twin", "Ice"));
+}
+
+/* each step's bows read (the frame after the change), the tags where it says */
+static void twins(void) {
+    const char *story = "";
+    char what[160];
+    for (size_t k = 0; k < sizeof STORIES / sizeof STORIES[0]; k++) {
+        const Step *s = &STORIES[k];
+        if (s->story) {
+            story = s->story;
+            story_start(s);
+        }
+        set_pouch(POUCH_CATEGORY_BOW, s->bows, step_bows(s), s->equip);
+        frame(POUCH_CATEGORY_BOW);
+        const int fire = sdk_pouch_tag_index(POUCH_CATEGORY_BOW, "twin", "Fire");
+        const int ice = sdk_pouch_tag_index(POUCH_CATEGORY_BOW, "twin", "Ice");
+        snprintf(what, sizeof what, "twins, %s: %s (Fire at %d, Ice at %d)", story, s->what, fire, ice);
+        check(what, fire == s->fire && ice == s->ice);
+    }
+}
+
+/* a save loaded with a fuse on one of two twins: back on that one, and kept there as it is shot */
+static void twins_loaded(void) {
+    const int bow = POUCH_CATEGORY_BOW;
+    for (int place = 0; place < 2; place++) {
+        const Step full = {"loaded", "set", {TWIN(20), TWIN(20)}, place, place, -1};
+        Fake shot[] = {TWIN(20), TWIN(20)};
+        story_start(&full);
+        frame(bow);
+        pouch_load_started();
+        loading = 1;
+        frame(bow);
+        loading = 0;
+        pouch_loaded();
+        frame(bow);
+        check("twins, loaded: the tag back on its twin", sdk_pouch_tag_index(bow, "twin", "Fire") == place);
+        shot[place].life = 19;
+        set_pouch(bow, shot, 2, place);
+        frame(bow);
+        check("twins, loaded: its twin shot, the tag stays", sdk_pouch_tag_index(bow, "twin", "Fire") == place);
+    }
+}
+
 int main(void) {
     static ZNHost h;
     snprintf(dir, sizeof dir, "/tmp/pouch_test.%d", (int)getpid());
@@ -249,6 +377,8 @@ int main(void) {
     empty_read();
     counted();
     load();
+    twins();
+    twins_loaded();
     (void)remove(path);
     (void)rmdir(dir);
     (void)printf("%s\n", fails ? "FAILED" : "all passed");

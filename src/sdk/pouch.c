@@ -4,11 +4,13 @@
    moves the mods' tags with their items:
      "pouch_tag"   a tagged item moved (to: its new place) or gone (to: -1, the tag dropped)
    A tag is a mod's short text on one item (pouch.tag_set): bow_fuse's fuse on a bow. It follows its item as the pouch
-   is sorted, used and equipped (the same item: the same kind and life; else the equipped one if it was, its life used;
-   else the only one of its kind with no more life), and is kept in the per-save store ("sdk", "tag.<category>.<place>.
-   <mod>"). While a save loads (loads.c) nothing is read or moved; at game_loaded the slot's tags are taken from the
-   store (those whose place still holds their kind of item). Reads and moves run on the game's main thread (on_frame);
-   tag_set, tag_get and tag_index on any thread (the tags under a lock). */
+   is sorted, used and equipped (a weapon's, bow's or shield's: lined up with the last read in the pouch's order, every
+   item claiming its own, so of two alike the shot one keeps its tag; what that leaves out, and a count's item: the same
+   item, the same kind and life; else the equipped one if it was, its life used; else the only one of its kind with no
+   more life), and is kept in the per-save store ("sdk", "tag.<category>.<place>.<mod>"). While a save loads (loads.c)
+   nothing is read or moved; at game_loaded the slot's tags are taken from the store (those whose place still holds
+   their kind of item). Reads and moves run on the game's main thread (on_frame); tag_set, tag_get and tag_index on any
+   thread (the tags under a lock). */
 #include "sdk_int.h"
 
 #include <os/lock.h>
@@ -20,7 +22,8 @@
 enum {
     CATS = 12,                               /* PouchCategory's members */
     PLACES = GD_SIZE_POUCH_MATERIAL_CONTENT, /* a category's places at most */
-    TAGS = 64,                               /* tags at most, all mods */
+    LIVES = 32, /* a category with lives' places lined up at most (the weapons' and shields' 20, the bows' 14) */
+    TAGS = 64,  /* tags at most, all mods */
     MOD = 32,
     TAG_VALUE = SDK_NAME,
     JSON = 384,
@@ -137,8 +140,8 @@ static int only_used_one(const Item *was, const Seen *now, const int *taken) {
     return count == 1 ? only : -1;
 }
 
-/* where an item went: the same one, else the equipped one if it was (its life used), else the only one of its kind
-   with no more life; -1 when it is gone */
+/* where an item went that the order did not show (aligned, below): the same one, else the equipped one if it was (its
+   life used), else the only one of its kind with no more life; -1 when it is gone */
 static int follow(const Item *was, int was_equipped, const Seen *now, const int *taken, int life) {
     const int same = same_item(was, now, taken, life);
     const int e = now->equip;
@@ -254,28 +257,138 @@ static int tagged(int c) {
     return any;
 }
 
+/* ---- a category with lives: the items before a read aligned with it in their order ----
+   Using, wearing out, breaking, adding and equipping keep the items' order, so every item before is lined up with
+   one now in that order: the most items kept (the same kind, no more life), then the most with their life, the
+   equipped one still equipped, the most at their own place. Each untagged item keeps its own: two bows of one kind,
+   one tagged and shot, the tag stays on the shot one (by kind and life alone it went to the other, at the life the
+   shot one had). A sort does not keep the order: what the alignment leaves out is followed as before (follow). */
+typedef struct {
+    Item at[LIVES];
+    int known[LIVES]; /* 0: nothing known of the place (no read before it, no tag on it) */
+    int n, equip;
+} Before;
+
+enum {
+    SAME = 1,        /* at its own place (at most LIVES of them) */
+    EQUIP = 1 << 7,  /* the equipped one still equipped */
+    EXACT = 1 << 8,  /* its life the same */
+    MATCH = 1 << 15, /* an item kept: outweighs every other part */
+};
+
+static Before before;                  /* the main thread's (move_tags) */
+static int best[LIVES + 1][LIVES + 1]; /* best[i][j]: the best alignment of before's i.. with now's j.. */
+
+/* the items before this read (the lock held): the last read's, each tagged place's as its tag saw it last (a tag set
+   since that read); 0 when a place is past LIVES */
+static int before_locked(int c, const Seen *was) {
+    memset(&before, 0, sizeof before);
+    before.n = was->known ? was->n : 0;
+    before.equip = was->known ? was->equip : -1;
+    if (before.n > LIVES) {
+        return 0;
+    }
+    for (int i = 0; i < before.n; i++) {
+        before.at[i] = was->at[i];
+        before.known[i] = 1;
+    }
+    for (int k = 0; k < TAGS; k++) {
+        const Tag *t = &tags->t[k];
+        if (t->index < 0 || t->category != c) {
+            continue;
+        }
+        if (t->index >= LIVES) {
+            return 0;
+        }
+        before.at[t->index] = t->item;
+        before.known[t->index] = 1;
+        before.n = t->index >= before.n ? t->index + 1 : before.n;
+        before.equip = t->equipped ? t->index : before.equip;
+    }
+    return 1;
+}
+
+/* before's item i as now's j: its worth, -1 when it cannot be (another kind, more life) */
+static int pair_worth(const Seen *now, int i, int j) {
+    const Item *a = &before.at[i];
+    const Item *b = &now->at[j];
+    if (!before.known[i] || !same_kind(a, b) || b->life > a->life) {
+        return -1;
+    }
+    return MATCH + (b->life == a->life ? EXACT : 0) + (i == before.equip && j == now->equip ? EQUIP : 0)
+         + (i == j ? SAME : 0);
+}
+
+/* best[i][j]: before's item i as now's j (if it can be) and the best after both, or the better with one left out */
+static void best_at(const Seen *now, int i, int j) {
+    const int pair = i < before.n && j < now->n ? pair_worth(now, i, j) : -1;
+    const int skip_one = i < before.n ? best[i + 1][j] : 0;
+    const int skip_now = j < now->n ? best[i][j + 1] : 0;
+    const int skip = skip_one > skip_now ? skip_one : skip_now;
+    best[i][j] = pair >= 0 && pair + best[i + 1][j + 1] > skip ? pair + best[i + 1][j + 1] : skip;
+}
+
+/* before's items lined up with now's: to[i] its place now (to: -1 for each place, here or not) */
+static void align(const Seen *now, int *to) {
+    for (int i = before.n; i >= 0; i--) {
+        for (int j = now->n; j >= 0; j--) {
+            best_at(now, i, j);
+        }
+    }
+    int i = 0;
+    int j = 0;
+    while (i < before.n && j < now->n) {
+        const int pair = pair_worth(now, i, j);
+        if (pair >= 0 && best[i][j] == pair + best[i + 1][j + 1]) {
+            to[i++] = j++;
+        } else if (best[i][j] == best[i + 1][j]) {
+            i++;
+        } else {
+            j++;
+        }
+    }
+}
+
+/* the places before lined up with now's (the lock held; a category with lives): to[place], -1 for none (each, when
+   it is not lined up: too many places), their places now taken */
+static void aligned_locked(int c, const Seen *was, const Seen *now, int *to, int *taken) {
+    for (int i = 0; i < PLACES; i++) {
+        to[i] = -1;
+    }
+    if (!has_life(c) || now->n > LIVES || !before_locked(c, was)) {
+        return;
+    }
+    align(now, to);
+    for (int i = 0; i < before.n; i++) {
+        taken[to[i] >= 0 ? to[i] : 0] |= to[i] >= 0;
+    }
+}
+
 /* where each place's tags go (the lock held): dest[place], -2 for a place without tags */
-static void dests_locked(int c, const Seen *now, int *dest) {
+static void dests_locked(int c, const Seen *was, const Seen *now, int *dest) {
     int taken[PLACES] = {0};
+    int to[PLACES];
+    aligned_locked(c, was, now, to, taken);
     for (int i = 0; i < PLACES; i++) {
         dest[i] = -2;
     }
     for (int k = 0; k < TAGS; k++) {
         const Tag *t = &tags->t[k];
         if (t->index >= 0 && t->index < PLACES && t->category == c && dest[t->index] == -2) {
-            /* every tag on one item goes where the first went */
-            const int to = follow(&t->item, t->equipped, now, taken, has_life(c));
-            dest[t->index] = to;
-            taken[to >= 0 ? to : 0] |= to >= 0;
+            /* every tag on one item goes where the first went: where it lined up, else followed */
+            const int at = to[t->index];
+            const int go = at >= 0 ? at : follow(&t->item, t->equipped, now, taken, has_life(c));
+            dest[t->index] = go;
+            taken[go >= 0 ? go : 0] |= go >= 0;
         }
     }
 }
 
 /* each tag of category c to its item's new place (the lock held): the moves into m, how many */
-static int moves_locked(int c, const Seen *now, Move *m) {
+static int moves_locked(int c, const Seen *was, const Seen *now, Move *m) {
     int dest[PLACES];
     int n = 0;
-    dests_locked(c, now, dest);
+    dests_locked(c, was, now, dest);
     for (int k = 0; k < TAGS; k++) {
         const Tag *t = &tags->t[k];
         if (t->index < 0 || t->index >= PLACES || t->category != c || dest[t->index] == t->index) {
@@ -305,11 +418,11 @@ static void apply_locked(int c, const Seen *now, const Move *m, int n) {
     }
 }
 
-static void move_tags(int c, const Seen *now) {
+static void move_tags(int c, const Seen *was, const Seen *now) {
     Move m[TAGS];
     Tag moved[TAGS];
     os_unfair_lock_lock(&tags->lock);
-    const int n = moves_locked(c, now, m);
+    const int n = moves_locked(c, was, now, m);
     for (int j = 0; j < n; j++) { /* the stored keys of the old places, before the new ones are written */
         moved[j] = (Tag){c, m[j].from, 0, "", "", {{0}, 0, 0, 0}};
         snprintf(moved[j].mod, MOD, "%s", m[j].mod);
@@ -351,7 +464,7 @@ static void look_at(int c, uint64_t now_ns) {
         changes(c, was, &fresh);
     }
     if (tagged(c)) {
-        move_tags(c, &fresh);
+        move_tags(c, was, &fresh);
     }
     *was = fresh;
 }

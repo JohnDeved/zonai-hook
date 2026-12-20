@@ -78,6 +78,12 @@ main+0x214ea8 res_load  # (binder, &{char *path, int size}, load arg, int *statu
 main+0xa30e24 res_get  # (binder): its resource once loaded, else 0 (a texture's TextureInfo at +0x38, ready when its vtable +0x30 says 1)
 main+0x52b904 res_unload  # (binder): its resource let go (a reference dropped)
 main+0x371ff98 res_load_arg_vtable  # a load argument's vtable: {vtable, u8 2, 2, 1, tag, path, 0} as pause_item_overlay_icon builds it
+main+0x215360 res_load_full  # (binder, &{char *path, int size}, full load arg, int *status or 0): a resource loaded through a binder, as pause_item_overlay_frame asks a cell's icon res_load found no loaded one of (its kind-2 status 8)
+main+0x288efec res_loaded  # (binder): 1 when its requested resource has loaded and is not bound yet
+main+0x217134 res_bind  # (binder, 0): a loaded resource bound to its binder (status 1, flags bit 3): 1 when bound; pause_item_overlay_frame each frame before res_get
+main+0x395ec98 res_load_full_arg_class  # *: a full load argument's class, its vtable at +0x10: {vtable, u8 1, 2, 1, tag, flags +0x18, heap +0x30, "" +0x60}
+main+0x395db78 res_empty_text  # *: "" (a full load argument's path: the path object's then)
+main+0x395ea40 ui_icon_heap_owner  # **: the UI object whose +0xb50 is the heap the item cells' icons load into (main+0x96d83c returns it)
 main+0x2176be0 pause_item_details  # (menu): title (fused name), pane; skips an unchanged item while menu+0x6a8 is set
 main+0x2113fc0 pause_item_details_pane  # "<item> + <material>" (T_GripName_00, T_AttachmentName_00) for weapons, shields
 main+0x21782b4 pause_item_actions  # the item menu's actions by category (br x10 at +0x58); weapons/shields: action 25

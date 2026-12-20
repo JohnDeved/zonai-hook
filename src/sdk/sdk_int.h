@@ -36,6 +36,7 @@ int gd_field(const char *path, void **data, GDEntry *e, uint32_t *hash);
 
 /* ---- icons.c: captured icons (icon.compose, icon.drop); menu.c: the pause menu's details drawn again ---- */
 int icons_init(const ZNHost *h);
+void icons_frame(void); /* once a frame: icon.texture's loads asked for and bound, as the pause menu's cells do */
 void menu_init(const ZNHost *h);
 void menu_closed(void); /* events.c: the menu closed (its object let go) */
 

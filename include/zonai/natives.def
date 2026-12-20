@@ -159,4 +159,5 @@ NATIVE(player, set_stamina, int, (float stamina), "i:f",
 NATIVE(icon, texture, uint64_t, (const char *actor), "p:s",
        "an item's icon as a texture to draw (a ui2d TextureInfo for a picture pane's material): the game's own, "
        "UI/Tex/Icon/<actor>.bntx, loaded as the pause menu's cells load theirs and kept loaded; 0 until it has loaded "
-       "(ask again a frame on) (the game's main thread)")
+       "(ask again a frame on: one the game has not loaded is loaded in full, as a cell loads its own, a few frames "
+       "on) (any thread: the loads run at the game's next frames)")
