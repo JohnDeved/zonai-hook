@@ -546,6 +546,120 @@ static void test_fov_yield_hook(void) {
     }
 }
 
+/* lines posted to the loader (a "value" command would change a saved field of view) */
+static int posted;
+
+static void fake_post(const char *line) {
+    (void)line;
+    posted++;
+}
+
+/* a raised shield's actions as the game's own ActionVerb values (docs/reference/enums.md; the fake's VERB_WORDS are
+   1000 + i): LockOnWait 65, LockOnMove 66, Strafe 3, Strafe2 275 (the ZL stance), GuardKeep 248, InterruptGuard 160,
+   InterruptGuardJustRepelled 164, InterruptGuardBreak 162, Parry 120 */
+static const int RAISED[] = {65, 66, 3, 275, 248, 160, 164, 162, 120};
+
+/* one frame with these values in the Main and Sub slots */
+static void act(int main_verb, int sub_verb) {
+    fake_verb = main_verb;
+    fake_sub = sub_verb;
+    frame();
+}
+
+/* shield surfing through the frame, as a climb: a raised shield in either slot keeps the place (no ease, nothing handed
+   over); a surf eases to the game's distance and field of view at the place's ease, the stick the game's, held
+   through a jump on the shield (one ease), eased back after its 0.5 s to the place chosen with its saved degrees
+   (nothing posted); a raised shield after a surf holds the game's camera only that 0.5 s; only the six nodes asked */
+static void test_surf_frames(void) {
+    double fovs[MODES] = {0, 0, 10, 0}; /* the shoulder +10 */
+    fake_game();
+    game_host.post = fake_post;
+    posted = asks = 0;
+    for (int i = 0; i < MODES; i++) {
+        v_fov[i] = &fovs[i];
+    }
+    play("Walk");
+    const uint64_t walking = game_kept.t0;
+    for (size_t i = 0; i < sizeof RAISED / sizeof RAISED[0]; i++) {
+        act(RAISED[i], 57);
+        act(1, RAISED[i]);
+    }
+    expect(same_look(game_kept.to, preset(MODE_SHOULDER)) && game_kept.t0 == walking, "blocking: the place, no ease");
+    expect(guard_why[0] == 0 && !atomic_load(&cam_special) && strstr(logged, "camera:") == NULL, "nothing handed over");
+    play("Surf");
+    expect(same_look(game_kept.to, STOCK) && game_kept.secs == PANEL[2], "a surf: the game's framing, at the ease");
+    expect(game_kept.to.fov == 0, "its field of view the game's");
+    expect(atomic_load(&cam_special) && strstr(logged, "camera: the game's for Surf") != NULL, "logged, the stick");
+    const uint64_t t0 = game_kept.t0;
+    play("Surf");
+    play("Jump"); /* off a bump: ordinary a moment */
+    play("Fall");
+    play("Surf");
+    act(RAISED[5], 57); /* landed off it with a blow guarded */
+    expect(game_kept.t0 == t0 && same_look(game_kept.to, STOCK), "held: one ease, a jump the surf's");
+    expect(strstr(logged, "back to") == NULL, "no hand-back while held");
+    yield_until = 1; /* its 0.5 s gone */
+    act(RAISED[5], 57);
+    expect(same_look(game_kept.to, preset(MODE_SHOULDER)) && game_kept.secs == PANEL[2], "eased back to the shoulder");
+    expect(game_kept.to.fov == 10 && fovs[MODE_SHOULDER] == 10 && posted == 0, "with its +10, the saved value kept");
+    expect(strstr(logged, "camera: back to shoulder") != NULL && !atomic_load(&cam_special), "logged, the stick back");
+    expect(atomic_load(&game_kept.mode) == MODE_SHOULDER, "the place chosen never changed");
+    int allowed = 0;
+    for (int i = 0; i < asks; i++) {
+        int ok = strcmp(asked[i], "QueryBSAGetActionVerb") == 0 || strcmp(asked[i], "QueryPhysicsRayCastEntity") == 0;
+        for (size_t j = 0; j < sizeof SPECIAL_QUERIES / sizeof SPECIAL_QUERIES[0]; j++) {
+            ok |= strcmp(asked[i], SPECIAL_QUERIES[j][0]) == 0;
+        }
+        allowed += ok;
+    }
+    expect(asks > 0 && allowed == asks, "no node but the six (the surf: Link's action, read already)");
+    game_host.post = NULL;
+    for (int i = 0; i < MODES; i++) {
+        v_fov[i] = NULL;
+    }
+}
+
+/* The hook through a shield surf, the shoulder's +10 on the game's 50: half way in half of each; then the game's eye
+   and its own 50 exactly, nothing written, its own view while surfing (58) left as it wrote it; off the shield the
+   shoulder's distance and +10 on the game's own eased back in, the saved +10 unchanged */
+static void test_surf_hook(void) {
+    double fovs[MODES] = {0, 0, 10, 0};
+    const float own = (float)(50 * DEG);
+    const float surfing = (float)(58 * DEG);
+    fake_game();
+    for (int i = 0; i < MODES; i++) {
+        v_fov[i] = &fovs[i];
+    }
+    atomic_store(&hook_word, (uint64_t)(uintptr_t)hook_cam);
+    game_cam = &hook_word;
+    ZNContext c = {0};
+    c.x[19] = (uint64_t)(uintptr_t)hook_ctl;
+    c.x[20] = (uint64_t)(uintptr_t)hook_cam;
+    memcpy(hook_ctl + CONTROLLER_FOV, &own, sizeof own);
+    play("Walk");
+    const int placed_eye = !hook_run(&c, 1, 5);
+    expect(placed_eye && fabs((double)ctl_fov() - (60 * DEG)) < 5e-5, "walking: the shoulder's eye and +10");
+    play("Surf");
+    expect(!hook_run(&c, 0.5, 1), "on the shield, half way: the eye still partly the shoulder's");
+    expect(ctl_fov() > (float)(51 * DEG) && ctl_fov() < (float)(59 * DEG), "and half of the +10");
+    expect(hook_run(&c, 1, 2) && fov_is(ctl_fov(), own), "eased: the game's eye and its own 50 exactly");
+    memcpy(hook_ctl + CONTROLLER_FOV, &surfing, sizeof surfing); /* the game's own view while it surfs */
+    play("Surf");
+    expect(hook_run(&c, 1, 3) && fov_is(ctl_fov(), surfing), "the game's eye, its own 58 as it wrote it");
+    expect(game_kept.view.wrote == 0, "nothing of ours written");
+    memcpy(hook_ctl + CONTROLLER_FOV, &own, sizeof own); /* its 50 again */
+    yield_until = 1;
+    play("Walk");
+    expect(!hook_run(&c, 0.5, 1), "off it, half way: the eye going back to the shoulder");
+    expect(ctl_fov() > (float)(51 * DEG) && ctl_fov() < (float)(59 * DEG), "and half of the +10 again");
+    (void)hook_run(&c, 1, 5);
+    expect(fabs((double)ctl_fov() - (60 * DEG)) < 5e-5 && fovs[MODE_SHOULDER] == 10, "back: +10 on 50, saved kept");
+    game_cam = NULL;
+    for (int i = 0; i < MODES; i++) {
+        v_fov[i] = NULL;
+    }
+}
+
 int main(void) {
     test_play_frames();
     test_climb_frames();
@@ -556,6 +670,8 @@ int main(void) {
     test_fov_frames();
     test_fov_yields();
     test_fov_yield_hook();
+    test_surf_frames();
+    test_surf_hook();
     zn_host = NULL;
     (void)printf("%s\n", failed ? "failed" : "all passed");
     return failed != 0;

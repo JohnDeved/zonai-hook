@@ -217,13 +217,9 @@ static void test_verb_in(void) {
     expect(verb_in(-1, VERBS)[0] == 0, "values not known: nothing matches -1");
 }
 
-/* every action named is one of the game's (docs/reference/enums.md, made from its data): a name not there would leave
-   all of Link's actions unknown in play (the camera then the game's) */
-static void test_verbs_documented(void) {
+/* the game's ActionVerb members (docs/reference/enums.md, made from its data) into line (n bytes): 1, or 0 not read */
+static int action_verbs(char *line, size_t n) {
     char path[512];
-    char line[8192] = "";
-    char word[32];
-    char want[40];
     (void)snprintf(
         path,
         sizeof path,
@@ -234,13 +230,23 @@ static void test_verbs_documented(void) {
     FILE *f = fopen(path, "r");
     int in = 0;
     int got = 0;
-    while (!got && f && fgets(line, (int)sizeof line, f)) {
+    while (!got && f && fgets(line, (int)n, f)) {
         got = in && line[0] == '`'; /* the section's values */
         in = in || strcmp(line, "## ActionVerb\n") == 0;
     }
     if (f) {
         (void)fclose(f);
     }
+    return got;
+}
+
+/* every action named is one of the game's (docs/reference/enums.md, made from its data): a name not there would leave
+   all of Link's actions unknown in play (the camera then the game's) */
+static void test_verbs_documented(void) {
+    char line[8192] = "";
+    char word[32];
+    char want[40];
+    const int got = action_verbs(line, sizeof line);
     int found = 0;
     for (int i = 0; got && word_at(VERB_WORDS, i, word, sizeof word); i++) {
         (void)snprintf(want, sizeof want, "`%s` =", word);
@@ -320,6 +326,58 @@ static void test_glide_ability_hold(void) {
     }
     const uint64_t t = (20 * s) + (1980 * ms); /* 60 frames */
     expect(yield_hold("", t + (499 * ms)) == power && yield_hold("", t + (501 * ms))[0] == 0, "let go: 0.5 s, back");
+    yield_until = 0;
+}
+
+/* a raised shield's actions (Player.pack: the ZL stance's AI/Player.scheduler.lockonwait and lockonmove, a blow
+   guarded, a perfect guard, a guard broken, a parry): none sets Surf */
+static const char *const BLOCKING[] = {
+    "LockOnWait",
+    "LockOnMove",
+    "LockOnFrontMove",
+    "LockOnBackMove",
+    "Strafe",
+    "Strafe2",
+    "GuardKeep",
+    "InterruptGuard",
+    "InterruptGuardJustRepelled",
+    "InterruptGuardBreak",
+    "Parry",
+};
+
+/* shield surfing (Surf, AI/Player.scheduler.shieldsurf's Main verb) yields as a climb does: from its first frame, the
+   same reason each frame, held through a jump or a fall on the shield (ordinary: "") and YIELD_NS after the last, then
+   the place; a raised shield's actions are the game's (docs/reference/enums.md) but not VERB_WORDS: they start none,
+   and after a surf keep it no longer than walking would */
+static void test_surf_hold(void) {
+    const uint64_t s = ZN_S(1);
+    const uint64_t ms = ZN_MS(1);
+    const char *surf = verb_named("Surf");
+    char line[8192] = "";
+    char want[40];
+    const int got = action_verbs(line, sizeof line);
+    yield_until = 0;
+    expect(surf[0] != 0 && verb_named("Wakeboarding")[0] == 0, "Surf named (not Wakeboarding)");
+    expect(yield_hold(surf, 10 * s) == surf, "on the shield: the game's camera");
+    for (int i = 1; i <= 60; i++) {
+        expect(yield_hold(surf, (10 * s) + ((uint64_t)i * 33 * ms)) == surf, "each frame of the surf: the same reason");
+    }
+    const uint64_t t = (10 * s) + (1980 * ms); /* 60 frames */
+    expect(yield_hold("", t + (300 * ms)) == surf, "a jump or a fall off the slope (ordinary): still the surf's");
+    expect(yield_hold(surf, t + (400 * ms)) == surf, "back on the shield: no hand-back between");
+    expect(yield_hold("", t + (899 * ms)) == surf, "off the shield: held 0.5 s after the last");
+    expect(yield_hold("", t + (901 * ms))[0] == 0, "then the place again");
+    for (size_t i = 0; i < sizeof BLOCKING / sizeof BLOCKING[0]; i++) {
+        (void)snprintf(want, sizeof want, "`%s` =", BLOCKING[i]);
+        expect(got && strstr(line, want) != NULL, "a raised shield's action: one of the game's ActionVerb");
+        expect(verb_named(BLOCKING[i])[0] == 0, "and not one with a camera of its own");
+        expect(yield_hold(verb_named(BLOCKING[i]), (20 * s) + (i * ms))[0] == 0, "blocking: the place");
+    }
+    expect(yield_until == t + (900 * ms), "blocking moved no yield on");
+    expect(yield_hold(surf, 30 * s) == surf, "a surf");
+    const char *raised = verb_named(BLOCKING[7]);
+    expect(yield_hold(raised, (30 * s) + (100 * ms)) == surf, "then a blow guarded: the surf's 0.5 s");
+    expect(yield_hold(raised, (30 * s) + (501 * ms))[0] == 0, "and no longer");
     yield_until = 0;
 }
 
@@ -786,6 +844,7 @@ int main(void) {
     test_verbs_documented();
     test_climb_hold();
     test_glide_ability_hold();
+    test_surf_hold();
     test_climb_ease();
     test_ease();
     test_place();

@@ -1,9 +1,9 @@
 /* follow_cam: the third-person camera in four places (docs/using.md): shoulder (0.38x, 0.55 m right), close (0.6x),
    the game's own (the default), far (1.5x), eased. A hook before freecam's (lookat_camera_update_site) moves the game's
    eye after its collision, rays checking out and sideways; the game's camera for events, lock-on, the Purah Pad, Link's
-   special actions (follow_cam_bow off: bow aiming framed), eased for a climb, the paraglider, an ability; a menu holds
-   it. follow_cam_select: Select held 0.4 s cycles, the right stick steps (sideways: the place's field of view,
-   follow_cam_fov.h). Tests: tests/follow_cam*_test.c. */
+   special actions (follow_cam_bow off: bow aiming framed), eased for a climb, the paraglider, a shield surf, an
+   ability; a menu holds it. follow_cam_select: Select held 0.4 s cycles, the right stick steps (sideways: the place's
+   field of view, follow_cam_fov.h). Tests: tests/follow_cam*_test.c. */
 #include <zonai/game.h>
 #include <zonai/sdk.h>
 #include <zonai/vec.h>
@@ -25,9 +25,9 @@ enum {
     LINE = 160,
     ABILITY = 3,     /* VERB_WORDS' UseSpecialPower: his abilities (Ultrahand, Fuse...), yielded to as YIELD_FROM's */
     SUB_TO = 4,      /* VERB_WORDS up to here: the Sub slot's (SUB_SLOT): his scope, bow, abilities */
-    YIELD_FROM = 14, /* VERB_WORDS from here: a climb, the paraglider; from KEEP_FROM a climb's moves (no start) */
-    KEEP_FROM = 18,
-    VERBS = 22,
+    YIELD_FROM = 14, /* VERB_WORDS from here: a climb, the paraglider, a shield surf; from KEEP_FROM a climb's moves */
+    KEEP_FROM = 19,
+    VERBS = 23,
 };
 
 static const char *const MODE_NAMES[MODES] = {"stock", "far", "shoulder", "center"};
@@ -35,10 +35,12 @@ static const char *const MODE_TITLES[MODES] =
     {"the game's own", "farther back", "close, over the shoulder", "close, centred"};
 #include "follow_cam_fov.h" /* the right stick's steps and each place's field of view (MODE_*) */
 /* Link's actions with a camera of their own (ActionVerb, docs/reference/enums.md): their values looked up by name;
-   climbing, the paraglider and a climb's moves (his own main actions, Player.pack's AI/Player.scheduler.*) */
+   climbing, the paraglider, shield surfing (Surf: AI/Player.scheduler.shieldsurf's, the one verb with the Surf
+   attribute; a raised shield's are others) and a climb's moves (his own main actions, Player.pack's
+   AI/Player.scheduler.*) */
 static const char VERB_WORDS[] =
     "Scope UseBow DrawnBow UseSpecialPower Throw ThrowWeapon ThrowMaterial TakingPhoto Observe UseTool "
-    "InterruptSpecialPower Manipulate RideTelescopeBase Talk Climb ClimbLadder WaterfallClimbing ParasailGlide "
+    "InterruptSpecialPower Manipulate RideTelescopeBase Talk Climb ClimbLadder WaterfallClimbing ParasailGlide Surf "
     "WallJump WallSlip Clamber DashUp";
 static char verb_names[VERBS][24]; /* VERB_WORDS' words */
 /* ZNNpad.buttons' bits by name, bit i the i-th word (as tools/zn pad names them) */
@@ -750,9 +752,9 @@ static const char *link_place(int locked, int bow, const char *why, int *keep) {
     return (locked || bow) && !known ? "Link's place unknown" : why;
 }
 
-/* the game's camera, eased (a yield): a climb (a wall, a ledge, a ladder, a waterfall), the paraglider open, an ability
-   (UseSpecialPower); a climb's moves after (a jump off, a slip, a clamber, a dash up) and YIELD_NS more only keep it:
-   the action that started it, or why ("" for those moves alone) */
+/* the game's camera, eased (a yield): a climb (a wall, a ledge, a ladder, a waterfall), the paraglider open, a shield
+   surf, an ability (UseSpecialPower); a climb's moves after (a jump off, a slip, a clamber, a dash up) and YIELD_NS
+   more only keep it: the action that started it, or why ("" for those moves alone) */
 static const char *yield_hold(const char *why, uint64_t now) {
     const uintptr_t w = (uintptr_t)why;
     const int moves = w >= (uintptr_t)verb_names[YIELD_FROM] && w <= (uintptr_t)verb_names[VERBS - 1];
