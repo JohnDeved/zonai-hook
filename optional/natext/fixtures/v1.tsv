@@ -1,0 +1,9 @@
+zonai-resources	1
+# menu text, English (US)
+language	USen
+msg	LayoutMsg/CtrlGuide_00	0000	Confirm v1
+msg	ActorMsg/PouchContent	Animal_Insect_AA_Name	Hot Butterfly v1
+mod	campfire	label	Rest Here v1
+language	JPja
+msg	LayoutMsg/CtrlGuide_00	0000	決定 v1
+end	4

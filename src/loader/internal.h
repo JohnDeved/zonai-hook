@@ -448,6 +448,13 @@ void timers_drop_stale(void); /* at a commit: those of generations no longer in 
 void h_hud(const char *owner, const char *key, const char *spec);
 void hud_drop_stale(void); /* at a commit: the rows of libraries no longer in */
 void hud_say(void);        /* the command "hud": its rows in the log */
+void h_blips(const char *owner, const ZNMark *marks, int n);
+void h_marks(const char *owner, const ZNMarkSet *set);
+void renderer_command(const char *action); /* reload | rollback | good | status | startup */
+void runtime_command(const char *action);  /* the marks' runtime: the same */
+void renderer_frame(void);
+void marks_drop_stale(void); /* at a commit: the marks of libraries no longer in */
+void marks_say(void);        /* the command "marks": each mark in the log */
 
 /* takers.m */
 int h_take_pad(const char *key, int on);

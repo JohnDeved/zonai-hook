@@ -92,6 +92,7 @@ void work_drop_stale(void) {
 void runner(ZNContext *c) {
     (void)c;
     atomic_fetch_add_explicit(&frames, 1, memory_order_relaxed);
+    renderer_frame();
     Handlers *h = hs();
     for (int k = 0; k < h->n[H_FRAME]; k++) {
         ((FrameFn)h->fn[H_FRAME][k])();

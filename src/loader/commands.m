@@ -281,6 +281,11 @@ static void run_hud(const char *rest) {
     hud_say();
 }
 
+static void run_marks(const char *rest) {
+    (void)rest;
+    marks_say();
+}
+
 static void run_mark(const char *rest) {
     say("mark %s", rest);
 }
@@ -328,6 +333,9 @@ static const struct {
         "the Zonai Hook panel driven as by the pad",
     },
     {"hud", 0, run_hud, "", "the HUD's rows, a line each in the log: its label, value, text"},
+    {"renderer", 1, renderer_command, "reload | rollback | good | status", "map renderer generation"},
+    {"runtime", 1, runtime_command, "reload | rollback | good | status", "marks runtime generation"},
+    {"marks", 0, run_marks, "", "the marks over the game (the SDK's map blips), each a line in the log"},
     {"mark", 1, run_mark, "<text>", "a line in the log (the checks' phases)"},
     {"dev-hooks", 0, run_dev_hooks, "", "the socket's traces applied (the socket's own)"},
 };

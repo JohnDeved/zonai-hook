@@ -696,3 +696,41 @@ int pouch_init(const ZNHost *h) {
     h->on_request("tags", answer_tags);
     return 1;
 }
+
+/* Unlike pouch.list, leave room for every line, even at the last slot of a full material pouch. */
+int sdk_pouch_material_page(int first, int *next, char *rows) {
+    enum { PAGE = SDK_TEXT / (SDK_NAME + 16) };
+    *next = -1;
+    rows[0] = 0;
+    if (sdk_loading() || first < 0 || first >= PLACES) {
+        return 0;
+    }
+    const int size = sdk_gd_size("Pouch.Material.Content");
+    if (size <= first || size > PLACES) {
+        return 0;
+    }
+    const int end = size < first + PAGE ? size : first + PAGE;
+    size_t used = 0;
+    for (int i = first; i < end; i++) {
+        Item item;
+        if (!read_item(POUCH_CATEGORY_MATERIAL, i, &item) || item.life <= 0) {
+            continue;
+        }
+        const int n = snprintf(rows + used, SDK_TEXT - used, "%d %s %d\n", i, item.name, item.life);
+        if (n < 0 || (size_t)n >= SDK_TEXT - used) {
+            rows[0] = 0;
+            return 0;
+        }
+        used += (size_t)n;
+    }
+    *next = end < size ? end : -1;
+    return !sdk_loading();
+}
+
+/* Older SDK v1 clients have a three-int entry here. Keep all following offsets stable. */
+int sdk_reserved_legacy(int category, int index, int value) {
+    (void)category;
+    (void)index;
+    (void)value;
+    return 0;
+}

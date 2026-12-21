@@ -5,7 +5,8 @@
    (game_data_struct_field) or an array item (game_data_item_at); the last part the value's name. A path with no struct
    root is a top-level value's full name. Each part is murmur3-hashed as the game's names are. Reads go through the
    game's own readers: any thread. A write is queued: readers see it once the game's frame commits it (checked live:
-   a flag set in a handler reads its old value at once, the new one a frame on). */
+   a flag set in a handler reads its old value at once, the new one a frame on). gd_enum_top and gd_uint_top read a
+   top-level enum or UInt by its name's hash for the SDK's own files (quests.c). */
 #include "sdk_int.h"
 
 #include <stdlib.h>
@@ -40,6 +41,7 @@ typedef struct {
     F(game_data_bool_top, uint64_t, (void *data, void *out, uint32_t hash))                                 \
     F(game_data_float_top, uint64_t, (void *data, void *out, uint32_t hash))                                \
     F(game_data_enum_top, uint64_t, (void *data, void *out, uint32_t hash))                                 \
+    F(game_data_uint_top, uint64_t, (void *data, void *out, uint32_t hash))                                 \
     F(game_data_string_top, uint64_t, (void *data, void *out, uint32_t hash))                               \
     F(game_data_vec3_top, uint64_t, (void *data, void *out, uint32_t hash))                                 \
     F(game_data_set_int, void, (void *data, int32_t v, const GDEntry *e, uint32_t hash))                    \
@@ -185,6 +187,21 @@ int sdk_gd_get_enum(const char *path, char *out) {
     uint32_t v = 0;
     out[0] = 0;
     return get(path, gd.game_data_enum, gd.game_data_enum_top, NULL, &v) && gd_enum_member(0, v, out, SDK_NAME);
+}
+
+/* a top-level 32-bit value by its name's hash through the getter get: 1 when there is one (out 0 when not) */
+static int top_u32(GDGetTopFn get, uint32_t hash, uint32_t *out) {
+    void *data = game_data();
+    *out = 0;
+    return data && get && (get(data, out, hash) & 1);
+}
+
+int gd_enum_top(uint32_t hash, uint32_t *out) {
+    return top_u32(gd.game_data_enum_top, hash, out);
+}
+
+int gd_uint_top(uint32_t hash, uint32_t *out) {
+    return top_u32(gd.game_data_uint_top, hash, out);
 }
 
 int sdk_gd_get_vec3(const char *path, float *xyz) {

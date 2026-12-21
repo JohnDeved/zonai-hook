@@ -102,6 +102,26 @@ static inline int sdk_store_scanf(const SDK *sdk, const char *key, const char *f
     return n > 0 ? n : 0;
 }
 
+/* The full map's cursor (map.cursor, map.state; src/sdk/map.c), read only: its layer, and the map's state. The cursor
+   is valid in SDK_MAP_OPEN, SDK_MAP_MENU and SDK_MAP_DIALOG (the map shown, the cursor on it; in the last two the game
+   holds it where it is). */
+enum {
+    SDK_MAP_SKY = 0, /* map.cursor's layer: the map's own (its layer tabs), as its height tiles name them */
+    SDK_MAP_SURFACE = 1,
+    SDK_MAP_DEPTHS = 2,
+};
+
+enum {
+    SDK_MAP_NONE = 0,    /* no map screen (the title, before the first load, sdk.dylib's places missing) */
+    SDK_MAP_OFF = 1,     /* the map's update off: loading, a warp, the map handing over to the Adventure Log or the
+                            Compendium, the screen closing */
+    SDK_MAP_CLOSED = 2,  /* the minimap: playing, the pause menu, the map opening or closing */
+    SDK_MAP_DUNGEON = 3, /* a large dungeon's floor map (the full map's or the minimap's): no world cursor */
+    SDK_MAP_OPEN = 4,    /* the full map open, its cursor the player's to move */
+    SDK_MAP_MENU = 5,    /* the full map open with its stamp box, action window or sensor box up */
+    SDK_MAP_DIALOG = 6,  /* a message dialog over the full map (game data MapData.IsOpenMessageDialog) */
+};
+
 /* Game data fields answered by a library instead of the game: the SDK replaces the game data getters (int, bool,
    float, enum, string, a struct's field) once, and asks each library's fn for its fields first.
      const GDFields *f = sdk_gdfields(h);   f->add(record, -1, GD_HASH_NAME, GD_FIELD_STRING, my_name);

@@ -1,0 +1,9 @@
+zonai-resources	1
+language	USen
+msg	LayoutMsg/CtrlGuide_00	0000	Confirm v2
+msg	ActorMsg/PouchContent	Animal_Insect_AA_Name	Hot Butterfly v2
+msg	StaticMsg/AttachedEquipmentNamingRule	AddAttachment	Two lines\nwith 🦋 v2
+mod	campfire	label	Rest Here v2
+language	JPja
+msg	LayoutMsg/CtrlGuide_00	0000	決定 v2
+end	5

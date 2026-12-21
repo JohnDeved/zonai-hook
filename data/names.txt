@@ -203,3 +203,23 @@ main+0x20ebd00 guide_slot_text  # (guide slot, message): its text, T_Guide_00
 main+0xd3b420 guide_slot_show  # (guide slot, 0): shown (as guide_build shows a filled slot)
 main+0x406760 ui_layout_pane  # (layout wrapper, const char *name): a pane of it by its name
 main+0x679a8c ui_align_again  # (screen, pane): the alignment panes in it laid out again (+0xdd = 1)
+
+# Map and conditional journal tracking (1.4.3)
+main+0x723b58 map_readout_write
+main+0x917ebc map_screen_update
+main+0x917f30 map_screen_state_test
+main+0x917f4c map_update_on_test
+main+0x917fac map_mode_test
+main+0x2154790 map_full_update
+main+0x21551a0 map_cursor_offset
+main+0x21551ec map_panel_test
+main+0x2154ec0 map_height_tile_name
+main+0x2155104 map_height_load
+main+0x2156c8c map_height_sample
+main+0xb9bbc4 res_handle_data
+main+0x3970780 res_handle_data_type
+main+0x918880 map_coord_text
+main+0x919f7c minimap_heading_store
+main+0xb12818 game_data_uint_top
+main+0x3a59c40 g_challenge_mgr
+main+0xcbed80 quest_clear_selected

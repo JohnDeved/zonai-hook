@@ -13,13 +13,14 @@ CFLAGS := -arch arm64 -O2 $(WARN) -mmacosx-version-min=14.0 -Iinclude -Isrc
 OUT ?= build
 API := $(wildcard include/zonai/*)
 LIB := $(wildcard src/lib/*.c)
-LOADER := $(wildcard src/loader/*.[cm] src/loader/*/*.[cm]) src/hook/hook.c src/hook/scan.c
+LOADER := src/renderer/map.m $(wildcard src/loader/*.[cm] src/loader/*/*.[cm]) src/hook/hook.c src/hook/scan.c
 LIBS := $(patsubst mods/%.c,$(OUT)/mods/%.dylib,$(wildcard mods/*.c)) $(OUT)/mods/sdk.dylib $(OUT)/mods/scripts.dylib
-all: $(OUT)/libzonai.dylib $(LIBS) $(OUT)/zn-re
-$(OUT)/libzonai.dylib: $(LOADER) $(wildcard src/loader/*.h src/loader/*/*.h src/hook/*.h) $(API) Makefile
+all: $(OUT)/map.dylib $(OUT)/marks-rt.dylib $(OUT)/libzonai.dylib $(LIBS) $(OUT)/zn-re
+$(OUT)/libzonai.dylib: $(LOADER) src/renderer/map.h src/renderer/mask.h $(wildcard src/loader/*.h src/loader/*/*.h src/hook/*.h) $(API) Makefile
 	@mkdir -p $(OUT)
 	xcrun clang $(CFLAGS) -g -fobjc-arc -fvisibility=hidden -dynamiclib -install_name @rpath/libzonai.dylib $(LOADER) \
-	  -framework Foundation -framework AppKit -framework GameController -o $@ && codesign -s - -f $@ 2>/dev/null
+	  -framework Foundation -framework AppKit -framework GameController -framework QuartzCore -framework Security -o $@ \
+	  && codesign -s - -f $@ 2>/dev/null
 # a library: its file (and the parts it includes, mods/*.h) and the shared code; no -g, so the same source gives the same
 # build (the loader skips an unchanged one)
 $(OUT)/mods/%.dylib: mods/%.c $(wildcard mods/*.h) $(LIB) $(API) Makefile
@@ -81,7 +82,7 @@ ghidra-analyze:
 
 # the tests: the hook relocator under the address and undefined-behaviour sanitizers, a hook swapped while its site
 # runs under the thread sanitizer, the hardware watchpoints (no sanitizer: they take the breakpoint exceptions)
-TESTS := $(patsubst tests/%.c,$(OUT)/tests/%,$(wildcard tests/*.c))
+TESTS := $(filter-out $(OUT)/tests/renderer_sdk_test,$(patsubst tests/%.c,$(OUT)/tests/%,$(wildcard tests/*.c)))
 SAN_hook_test := -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_race_test := -fsanitize=thread
 SAN_sdk_test := -fsanitize=address,undefined -fno-sanitize-recover=all
@@ -90,6 +91,8 @@ SAN_icons_test := -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_stowed_gear_test := -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_freecam_test := -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_camera_handoff_test := -fsanitize=address,undefined -fno-sanitize-recover=all
+SAN_map_test := -fsanitize=address,undefined -fno-sanitize-recover=all
+SAN_shapes_test := -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_zn_test := -fsanitize=thread
 SRC_hook_test := src/hook/hook.c
 SRC_race_test := src/hook/hook.c
@@ -182,3 +185,88 @@ $(OUT)/compile_commands.json: Makefile
 	  printf '%s\n{"directory": "%s", "file": "%s", "command": "clang %s %s -isysroot %s -c %s"}' \
 	    "$$sep" "$(CURDIR)" "$$f" "$(CFLAGS)" "$$x" "$(SDK)" "$$f"; sep=','; done; printf '\n]\n'; } > $@
 .PHONY: all reload docs game-data lint-ts enums test ghidra ghidra-analyze dev-tools format lint lint-format lint-c lint-py lint-sh lint-size lint-templates lint-docs deadcode
+
+MAP_FLAGS := $(CFLAGS) -fobjc-arc -fvisibility=hidden -framework AppKit -framework QuartzCore -framework Foundation
+$(OUT)/map.dylib: src/renderer/map.m src/renderer/map.h src/renderer/mask.h $(API) Makefile
+	@mkdir -p $(@D)
+	xcrun clang $(MAP_FLAGS) -dynamiclib -DMAP_PLUGIN $(MAP_DEFINES) -install_name @rpath/map.dylib $< -o $@
+	codesign -s - -f $@
+
+# the marks' runtime as a plugin (src/loader/rt/marks_rt.m, also built into the loader): <data>/zonai/marks-rt.dylib
+MARKS_RT_SRC := src/loader/rt/marks_rt.m src/loader/ui/marks_rt.h src/renderer/map.h $(API)
+$(OUT)/marks-rt.dylib: $(MARKS_RT_SRC) Makefile
+	@mkdir -p $(@D)
+	xcrun clang $(MAP_FLAGS) -dynamiclib -DMARKS_RT_PLUGIN $(MARKS_RT_DEFINES) -install_name @rpath/marks-rt.dylib $< -o $@
+	codesign -s - -f $@
+
+# a test data dir's runtime-allow.txt (verify.m): the cdhash of each signed image named, a line each
+ALLOW_LIST = for f in $(1); do codesign -dvvv $$f 2>&1 | sed -n 's/^CDHash=//p'; done > "$(2)/runtime-allow.txt"; \
+	chmod 600 "$(2)/runtime-allow.txt"
+
+TEST_SHELL := src/loader/rt/marks_rt.m src/loader/verify.m src/renderer/map.m -framework Security
+.PHONY: renderer-test
+renderer-test: $(OUT)/map.dylib
+	$(MAKE) OUT=$(OUT)/rev2 MAP_DEFINES="-DMAP_REVISION=2 -DMAP_STROKE=4" $(OUT)/rev2/map.dylib
+	$(MAKE) OUT=$(OUT)/bad MAP_DEFINES="-DMAP_ABI=99" $(OUT)/bad/map.dylib
+	xcrun clang $(MAP_FLAGS) tests/renderer_test.m $(TEST_SHELL) -o $(OUT)/renderer-test
+	@set -e; temp=$$(mktemp -d "$(CURDIR)/$(OUT)/test.XXXXXX"); mkdir "$$temp/gen"; \
+	  $(call ALLOW_LIST,$< $(OUT)/rev2/map.dylib $(OUT)/bad/map.dylib,$$temp); \
+	  $(OUT)/renderer-test "$$temp" $< $(OUT)/rev2/map.dylib $(OUT)/bad/map.dylib
+
+# the marks' shell and runtime through the loader's own entry points (tests/marks_runtime_test.m, the real sources),
+# under the thread sanitizer, against signed fixtures: runtimes (v2, v3, a failing check, a refusing prepare, another
+# ABI, another state layout, an unlisted one, a tampered copy of v2) and renderers (rev 3, rev 2, another ABI, one that
+# throws). Each run in a fresh data dir under $(OUT).
+FIX_FLAGS := $(MAP_FLAGS) -g -fsanitize=thread
+RT_FIXTURES := rt-v2:-DMARKS_RT_REVISION=2 rt-v3:-DMARKS_RT_REVISION=3 \
+	rt-checkfail:-DMARKS_RT_REVISION=7\ -DMARKS_RT_CHECK_FAILS rt-refuse:-DMARKS_RT_REVISION=8\ -DMARKS_RT_REFUSE \
+	rt-abi2:-DMARKS_RT_REVISION=5\ -DMARKS_RT_ABI=2 rt-state2:-DMARKS_RT_REVISION=6\ -DMARKS_RT_STATE=2 \
+	rt-unlisted:-DMARKS_RT_REVISION=9
+MAP_FIXTURES := map:-DMAP_REVISION=3 map-v2:-DMAP_REVISION=2 map-bad:-DMAP_ABI=99
+ALLOWED := rt-v2 rt-v3 rt-checkfail rt-refuse rt-abi2 rt-state2 map map-v2 map-bad map-throw
+.PHONY: marks-runtime-test
+marks-runtime-test:
+	@set -e; mkdir -p $(OUT); fix=$$(mktemp -d "$(CURDIR)/$(OUT)/rtfix.XXXXXX"); \
+	  for v in $(RT_FIXTURES); do n=$${v%%:*}; d=$${v#*:}; \
+	    xcrun clang $(FIX_FLAGS) -dynamiclib -DMARKS_RT_PLUGIN $$d -install_name @rpath/marks-rt.dylib \
+	      src/loader/rt/marks_rt.m -o $$fix/$$n.dylib; codesign -s - -f $$fix/$$n.dylib 2>/dev/null; done; \
+	  for v in $(MAP_FIXTURES); do n=$${v%%:*}; d=$${v#*:}; \
+	    xcrun clang $(FIX_FLAGS) -dynamiclib -DMAP_PLUGIN $$d -install_name @rpath/map.dylib src/renderer/map.m \
+	      -o $$fix/$$n.dylib; codesign -s - -f $$fix/$$n.dylib 2>/dev/null; done; \
+	  xcrun clang $(FIX_FLAGS) -dynamiclib -install_name @rpath/map.dylib tests/map_throw_fixture.m \
+	    -o $$fix/map-throw.dylib; codesign -s - -f $$fix/map-throw.dylib 2>/dev/null; \
+	  cp $$fix/rt-v2.dylib $$fix/rt-tampered.dylib; \
+	  python3 -I -c 'import sys; p=sys.argv[1]; b=bytearray(open(p,"rb").read()); b[0x1000]^=0xff; \
+	    open(p,"wb").write(b)' $$fix/rt-tampered.dylib; \
+	  xcrun clang $(FIX_FLAGS) tests/marks_runtime_test.m src/loader/ui/marks.m $(TEST_SHELL) \
+	    -o $$fix/marks-runtime-test; \
+	  data=$$(mktemp -d "$(CURDIR)/$(OUT)/test.XXXXXX"); mkdir "$$data/gen"; \
+	  $(call ALLOW_LIST,$(patsubst %,$$fix/%.dylib,$(ALLOWED)),$$data); \
+	  $$fix/marks-runtime-test "$$data" "$$fix"
+
+# the staged kit (KIT, default $(OUT)/kit-combined) through the new loader's startup path, on a copy of next/zonai
+KIT ?= $(OUT)/kit-combined
+.PHONY: kit-test
+kit-test:
+	xcrun clang $(MAP_FLAGS) tests/kit_test.m src/loader/ui/marks.m $(TEST_SHELL) -o $(OUT)/kit-test
+	@set -e; d=$$(mktemp -d "$(CURDIR)/$(OUT)/kitrun.XXXXXX"); mkdir "$$d/gen"; \
+	  cp -p $(KIT)/next/zonai/map.dylib $(KIT)/next/zonai/runtime-allow.txt "$$d/"; \
+	  (cd $(KIT) && shasum -a 256 -c SHA256SUMS >/dev/null) && $(OUT)/kit-test "$$d"
+
+# The renderer stays pinned. The extended SDK is checked by renderer-sdk-test and the ABI test.
+ROUND_MAP_SHA := cca894684a602764db9834438c991e39b863293678190f6ad6baeda3c439e500
+.PHONY: round-test
+round-test:
+	@set -e; mkdir -p $(OUT); r=$$(mktemp -d "$(CURDIR)/$(OUT)/round.XXXXXX"); \
+	  mkdir -p $$r/round $$r/src/src; cp -R include $$r/src/include; cp -R src/sdk src/lib src/renderer $$r/src/src/; \
+	  cp src/game_build.h $$r/src/src/; \
+	  cp src/renderer/map.m src/renderer/mask.h src/sdk/shapes.c tests/round/Makefile tests/round/round_test.c $$r/round/; \
+	  $(MAKE) -s -C $$r/round map.dylib sdk.dylib >/dev/null 2>&1; $(MAKE) -s -C $$r/round test; \
+	  echo "$(ROUND_MAP_SHA)  $$r/round/map.dylib" | shasum -a 256 -c; \
+	  codesign --verify --strict $$r/round/sdk.dylib
+
+.PHONY: renderer-sdk-test
+renderer-sdk-test: $(OUT)/mods/sdk.dylib
+	xcrun clang -Iinclude tests/renderer_sdk_test.c -o $(OUT)/renderer-sdk-test
+	cp $< $(OUT)/sdk-second.dylib
+	$(OUT)/renderer-sdk-test $< $(OUT)/sdk-second.dylib

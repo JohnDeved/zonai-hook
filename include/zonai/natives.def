@@ -161,3 +161,78 @@ NATIVE(icon, texture, uint64_t, (const char *actor), "p:s",
        "UI/Tex/Icon/<actor>.bntx, loaded as the pause menu's cells load theirs and kept loaded; 0 until it has loaded "
        "(ask again a frame on: one the game has not loaded is loaded in full, as a cell loads its own, a few frames "
        "on) (any thread: the loads run at the game's next frames)")
+NATIVE(map, cursor, int, (float *xyz, int *layer), "i:VI",
+       "where the full map's cursor points (not the player): xyz the world's x (east), y (the height of the map's own "
+       "height tile under it, NaN when the game has none loaded there or the layer has no ground there), z (south), "
+       "as actors' positions (the map's readout shows x, -z, y - 105.5); layer 0 sky, 1 surface, 2 depths (the map's "
+       "tab): 1 while valid (map.state 4, 5 or 6), else 0 (read only: no hook, nothing written) (any thread)")
+NATIVE(map, state, int, (void), "i:",
+       "the full map's state: 0 no map screen, 1 its update off (loading, a warp, handing over to another menu), 2 "
+       "closed (the minimap), 3 a large dungeon's floor map, 4 open, 5 open with its stamp box, action window or "
+       "sensor box up, 6 a message dialog over it (sdk.h's SDK_MAP_*; read only: no hook, nothing written) "
+       "(any thread)")
+NATIVE(map, blip_add, int, (const char *owner, float x, float z, int layer), "i:sffi",
+       "a map blip: a mark of the mod's (owner: its name, 31 bytes) at the world's x, z on a layer (0 sky, 1 surface, "
+       "2 depths), drawn over the full map where the game draws that place while the map shows that layer; kept by "
+       "the SDK only (never saved; not a pin or a stamp of the player's): its id, 0 when 64 are in use or the place "
+       "is off the world (any thread)")
+NATIVE(map, blip_move, int, (int id, float x, float z, int layer), "i:iffi",
+       "a map blip moved to the world's x, z on a layer: 1 when there is that blip (any thread)")
+NATIVE(map, blip_remove, int, (int id), "i:i", "a map blip taken away: 1 when there was that blip (any thread)")
+NATIVE(map, blip_clear, int, (const char *owner), "i:s",
+       "every map blip of owner's taken away: how many (any thread)")
+NATIVE(map, blip_place, int, (int id, float *xyz), "i:iV",
+       "where a map blip is drawn now: xyz its place in the game's UI (x, y: 1920 x 1080, 0, 0 its centre, y up, as "
+       "the map puts its cursor) and the map's zoom scale: 1 while it is drawn (the full map shown on its layer, not "
+       "under a dialog, the place on the screen), else 0 and NaNs (any thread)")
+NATIVE(reserved, legacy, int, (int category, int index, int value), "i:iii",
+       "reserved SDK v1 compatibility slot before map.icon_add; always returns zero")
+NATIVE(map, icon_add, int, (const char *owner, float x, float z, int layer, int rgba), "i:sffii",
+       "a map icon of the mod's (owner: its name, 31 bytes): a dot at the world's x, z on a layer (0 sky, 1 surface, "
+       "2 depths) in a colour 0xRRGGBBAA (0: the SDK's), drawn on the full map and the minimap where the game draws "
+       "that place while it shows that layer; kept by the SDK only (never saved; not a pin or a stamp of the "
+       "player's; through a reload of sdk.dylib): its id, 0 when 64 shapes are in use or the place is off the world "
+       "(any thread)")
+NATIVE(map, icon_move, int, (int id, float x, float z, int layer), "i:iffi",
+       "a map icon moved to the world's x, z on a layer: 1 when there is that icon (any thread)")
+NATIVE(map, poly_add, int, (const char *owner, const char *points, int layer, int fill, int line), "i:ssiii",
+       "a map polygon of the mod's: its corners \"x,z x,z ...\" (the world's, 3 to 32) on a layer, its inside and "
+       "outline 0xRRGGBBAA (0: the SDK's), drawn like an icon (on the minimap cut to it): its id, 0 when 64 shapes "
+       "are in use or the corners are not that (any thread)")
+NATIVE(map, poly_set, int, (int id, const char *points, int layer), "i:isi",
+       "a map polygon's corners and layer set again: 1 when there is that polygon (any thread)")
+NATIVE(map, shape_color, int, (int id, int fill, int line), "i:iii",
+       "a map icon's or polygon's colours (0xRRGGBBAA: its inside, its ring or outline): 1 when there is that shape "
+       "(any thread)")
+NATIVE(map, shape_remove, int, (int id), "i:i", "a map icon or polygon taken away: 1 when there was it (any thread)")
+NATIVE(map, shape_clear, int, (const char *owner), "i:s",
+       "every map icon and polygon of owner's taken away: how many (any thread)")
+NATIVE(map, shape_place, int, (int id, float *xyz), "i:iV",
+       "where a map shape is drawn now: xyz its place (an icon's, a polygon's first corner on the map) in the game's "
+       "UI (1920 x 1080, 0, 0 its centre, y up) and the map it is on (1 the full map, 2 the minimap): 1 while it is "
+       "drawn (its map shown on its layer, not under a dialog, it on the screen or in the minimap), else 0 and NaNs "
+       "(any thread)")
+NATIVE(map, icon_edge, int, (int id, int clamp), "i:ii",
+       "minimap icon behavior: 0 hide outside (default), 1 clamp along its bearing inside the padded edge. "
+       "1 for a current icon and valid mode, 0 otherwise. Does not change polygons or the full map.")
+NATIVE(quest, count, int, (void), "i:",
+       "how many quests the game has (<data>/zonai/quests.txt's, data/game/quests.txt), each one's index for "
+       "quest.item: 0 when the list is unavailable (any thread)")
+NATIVE(quest, item, int, (int index, char *id, char *category, char *step, int *selected), "i:iSSSI",
+       "the quest at index (0 to quest.count - 1) while the journal has it (listed, begun, its text shown, not "
+       "complete): its id (the game's challenge name), category (Main, ImportantMini, Sub, Mini: the journal's tabs "
+       "in order), its step now, and selected (1 the journal's selected quest, 0 not, -1 unknown); 1 when the journal "
+       "has it, read only (any thread)")
+NATIVE(quest, text, int, (const char *id, char *shown, char *tab, char *title, char *objective), "i:sSLLT",
+       "a quest the journal has, in the game's language as the journal shows it: the step whose text it shows "
+       "(its step now, or the last one before with a text of its own), the journal's tab, the quest's title and "
+       "that text (tags left out); 1 when the journal has it and its title was found, read only")
+NATIVE(quest, tracked, int, (char *id, char *shown, char *title, char *objective), "i:SSLT",
+       "the yellow tracking marker, independent of journal focus: 1 for an open quest with localized text, 0 for no "
+       "marker, -1 when unavailable or stale. Outputs empty unless 1. Main thread.")
+NATIVE(quest, clear, int, (const char *expected), "i:s",
+       "clear tracking only for the specified currently tracked open ID, on the game thread. "
+       "1 confirmed, 0 refused, 2 awaiting hash commit, -1 uncertain. Read quest.tracked again, never auto-retry.")
+NATIVE(pouch, material_page, int, (int first, int *next, char *rows), "i:iIT",
+       "material stock from slot first as lines \"index name count\" including stacks after gaps. Continue at next "
+       "until -1 in the same main-thread handler. Returns 0 during a load or for an invalid page")

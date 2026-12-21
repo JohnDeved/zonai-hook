@@ -274,7 +274,32 @@ static int marshal(const Native *nat, Args *a, char *const *words, int nw) {
 static int run_call(Job *j) {
     char copy[1024];
     char *words[16];
-    const int nw = split(rest_of(j->line), copy, sizeof copy, words, 16);
+    int nw = split(rest_of(j->line), copy, sizeof copy, words, 16);
+    /* Polygon points arrive as a quoted list on the developer socket. */
+    if (nw >= 3 && (!strcmp(words[0], "map.poly_add") || !strcmp(words[0], "map.poly_set"))) {
+        const size_t offset = (size_t)(words[2] - copy);
+        char *points = copy + offset;
+        if (*points == '"') {
+            snprintf(points, sizeof copy - offset, "%s", rest_of(j->line) + offset);
+            char *end = strchr(points + 1, '"');
+            if (!end || (end[1] && end[1] != ' ')) {
+                return 0;
+            }
+            *end = 0;
+            words[2] = points + 1;
+            nw = 3;
+            if (end + 1 < copy + strlen(rest_of(j->line))) {
+                char *save = NULL;
+                for (char *w = strtok_r(end + 1, " ", &save); w && nw < 16; w = strtok_r(NULL, " ", &save)) {
+                    words[nw++] = w;
+                }
+            }
+        }
+    }
+    if (nw && !strcmp(words[0], "quest.clear") && (nw != 2 || atomic_load(&j->state) != 0)) {
+        snprintf(j->out, sizeof j->out, "quest.clear needs exactly the currently tracked quest ID");
+        return 0;
+    }
     const Native *nat = nw ? native_named(words[0]) : NULL;
     if (!nat) {
         snprintf(
@@ -301,6 +326,15 @@ static int run_call(Job *j) {
     }
     free(a);
     return 1;
+}
+
+/* ---- quests: the journal's, read only ---- */
+static int run_quests(Job *j) {
+    return quests_journal(j->out, sizeof j->out) >= 0;
+}
+
+static int answer_quests(const char *line, char *out, size_t n) {
+    return on_game(line, run_quests, out, n);
 }
 
 static int answer_call(const char *line, char *out, size_t n) {
@@ -406,6 +440,12 @@ ZN_MOD(sdk, 1, "sdk", "SDK: natives and script nodes for the mods (off: the scri
     h->on_frame(loads_frame);
     h->on_frame(pouch_frame);
     h->on_frame(icons_frame);
+    h->data_path("quests.txt", path, sizeof path);
+    if (quests_load(path) == 285) {
+        h->on_request("quests", answer_quests);
+    } else {
+        ZN_LOG("quest catalog unavailable");
+    }
     h->on_request("call", answer_call);
     h->on_request("enums", answer_enums);
     h->on_request("natives", answer_natives);
@@ -418,7 +458,12 @@ ZN_MOD(sdk, 1, "sdk", "SDK: natives and script nodes for the mods (off: the scri
         ZN_LOG("no captured icons (icon.compose)");
     }
     menu_init(h);
-    if (!fields_init(h)) { /* the rest works without it */
+    map_init(h);
+    shapes_init(h);
+    h->on_frame(shapes_frame);
+    blips_init(h);
+    h->on_frame(blips_frame); /* the map's blips handed to the loader's marks */
+    if (!fields_init(h)) {    /* the rest works without it */
         ZN_LOG("no game data fields (gdfields, gd.fake)");
     }
     return ZN_SITES(SAVE_OPEN);

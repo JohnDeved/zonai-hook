@@ -139,6 +139,49 @@ enum {
     MAP_ICON_SET_FRAME = 0xd0, /* its vtable's frame setter (icon, float) @minimap_icon_frame_load+8 */
 };
 
+/* ---- the map screen (AppMap_00, UIMapScreen; the minimap is the same screen): src/sdk/map.c's map.cursor ---- */
+/* its place in the UI's index (ui_screens): murmur3("AppMap_00") (mov + movk in SeqOneShotSetEnableUpdateMap,
+ * main+0xeb8bb0) */
+#define MAP_SCREEN_HASH 0x69aa084fU
+
+enum {
+    SCREEN_STATE = 0x16e,    /* u8: 3, or 1 / 2 with SCREEN_SUBSTATE negative: no map update @map_screen_state_test */
+    SCREEN_SUBSTATE = 0x16d, /* s8 @map_screen_state_test+0xc */
+    MAP_SCREEN_UPDATE_ON = 0xcae, /* u8: the map's update on (SeqOneShotSetEnableUpdateMap) @map_update_on_test */
+    MAP_SCREEN_DUNGEON = 0x3c0,   /* u8: a large dungeon's floor map shown (its own update) @map_mode_test-8 */
+    MAP_SCREEN_MINIMAP = 0x1a0,   /* the MiniMap animation: frame 0 the full map @map_mode_test */
+    MAP_ANIM_FRAME = 0x20,        /* float: an animation's frame @map_mode_test+8 */
+    MAP_SCREEN_CURSOR = 0x2d0,    /* float x, -z: the cursor in the world @map_cursor_offset */
+    MAP_SCREEN_CENTRE = 0x2d8,    /* float x, -z: the view's centre @map_cursor_offset+8 */
+    MAP_SCREEN_SCALE = 0x2bc,     /* float: the zoom's scale (screen px = world * scale * 3) @map_cursor_offset+0x1c */
+    MAP_SCREEN_LAYOUT = 0x28,     /* its layout (LAYOUT_ROOT: the root pane) @map_coord_text */
+    MAP_SCREEN_HEADING = 0x2ec,   /* float: the minimap's rotation, degrees (0: north up) @minimap_heading_store */
+    MAP_SCREEN_LAYER = 0x2c0, /* int: 0 sky, 1 surface, 2 depths (the tile's "S_" "G_" "U_") @map_height_tile_name */
+    MAP_SCREEN_STAMP_BOX = 0x248,        /* the stamp box's part @map_panel_test */
+    MAP_SCREEN_ACTION_WINDOW = 0x258,    /* the action window's part @map_panel_test+0x10 */
+    MAP_SCREEN_SENSOR_BOX = 0x268,       /* the sensor box's part @map_panel_test+0x20 */
+    MAP_PART_LAYOUT = 0x20,              /* a part's layout @map_panel_test+4 */
+    MAP_LAYOUT_STATE = 0x91,             /* u8: 0 while the part is down @map_panel_test+8 */
+    MAP_SCREEN_HEIGHT = 0x3e0,           /* the height tile's resource binder @map_height_load */
+    MAP_SCREEN_HEIGHT_NAME = 0x408,      /* char *: the tile's name ("G_05-04") @map_height_load+0x14 */
+    MAP_SCREEN_HEIGHT_NAME_SIZE = 0x410, /* int: its buffer's size @map_height_load+0x20 */
+    /* a height tile (UI/Map/HeightMap/<name>.bhtmp, 1000 x 1000 world units): u32 cells a side, then a side's square
+       of {float height, float weight} (weight 0: no ground of the layer there); a cell is 8 bytes (lsl #3) */
+    HEIGHT_TILE_SIDE = 0x0,    /* u32 @map_height_sample+0xc */
+    HEIGHT_TILE_HEIGHT = 0x10, /* the first cell's height @map_height_sample+0xcc */
+    HEIGHT_TILE_WEIGHT = 0x14, /* its weight @map_height_sample+0xc0 */
+    HEIGHT_TILE_CELL = 8,
+    RES_DATA = 0x8, /* in a resource: its file's bytes @map_height_sample */
+    /* a resource binder's request (res_handle_data's fast path; RES_REQUESTED, RES_BOUND: its first byte) */
+    RES_BINDER_UNIT = 0x8,     /* the resource unit @res_handle_data+0x20 */
+    RES_BINDER_PENDING = 0x18, /* with RES_BINDER_MODE 1: nothing to hand out @res_handle_data+8 */
+    RES_BINDER_MODE = 0x10,    /* u32 @res_handle_data+0x10 */
+    RES_UNIT_STATUS = 0xd2,    /* u8: under 2, or 6, for a usable unit @res_handle_data+0x28 */
+    RES_UNIT_STATE = 0xc,      /* u32: RES_UNIT_LOADED once its resource is there @res_handle_data+0x68 */
+    RES_UNIT_LOADED = 0xe,     /* (cmp w10, #0xe at res_handle_data+0x6c) */
+    RES_UNIT_RESOURCE = 0x28,  /* the resource @res_handle_data+0x70 */
+};
+
 /* ---- the pause menu ---- */
 enum {
     PAUSE_DETAIL_CACHED =

@@ -243,6 +243,34 @@ def steps_of(row: dict[str, romfs.Byml]) -> str:
     return " ".join(word(s.get("Name")) for s in steps if isinstance(s, dict)) if isinstance(steps, list) else ""
 
 
+QUEST_TEXTS = "ChallengeMsg/Info_"  # a quest's journal texts: its Name, and a label per step that has one
+QUEST_CATEGORY = "Mini"  # a Challenge row without a Category (its table leaves the default out): the side quests
+
+
+def quest_steps(row: dict[str, romfs.Byml], texts: dict[str, str]) -> list[str]:
+    """A quest's steps as "<step>:t" (the journal shows a text of its own there) or "<step>:-" (it keeps an earlier)."""
+    steps = row.get("Steps")
+    out = []
+    for s in steps if isinstance(steps, list) else []:
+        if isinstance(s, dict):
+            name = word(s.get("Name"))
+            out.append(f"{name}:{'-' if s.get('IsNotChangeAdventureLog') is True or name not in texts else 't'}")
+    return out
+
+
+def quests(rom: romfs.Rom, msgs: dict[str, dict[str, str]]) -> list[str]:
+    """The journal's view of each quest: its category, whether the journal lists it, its steps and their texts."""
+    out = []
+    for r in table(rom, CHALLENGES):
+        name = leaf(r.get("__RowId"))
+        texts = msgs.get(QUEST_TEXTS + name, {})
+        listed = r.get("IsListAdventureLog") is not False and "Name" in texts
+        out.append(
+            f"{name} {word(r.get('Category') or QUEST_CATEGORY)} {int(listed)} {' '.join(quest_steps(r, texts))}"
+        )
+    return sorted(line.rstrip() for line in out)
+
+
 def tables(rom: romfs.Rom) -> dict[str, list[str]]:
     """The RSDB tables of names: the UI's screens, rumbles, challenges and their steps, loading tips."""
     return {

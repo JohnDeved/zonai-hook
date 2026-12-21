@@ -179,6 +179,28 @@ enum {
 
 typedef void (*ZNSlope)(void *trigger, float start, float end, float lo, float hi);
 
+typedef struct {
+    float x, y;
+    uint32_t rgb;
+} ZNMark;
+
+ /* a mark over the game picture (marks): a dot or a polygon, its points in the game's UI (1920 x 1080, 0, 0 its centre,
+   y up, as its layouts place panes), its colours 0xRRGGBBAA (alpha 0: none) */
+typedef struct {
+    uint32_t fill, line;   /* the dot's or the polygon's inside, its outline */
+    float size;            /* a dot's diameter, an outline's width, in UI units */
+    uint16_t first, count; /* its points in the set's xy (x, y pairs): 1 a dot, 3 or more a polygon */
+} ZNShapeMark;
+
+/* a library's marks at one time (marks) */
+typedef struct {
+    const ZNShapeMark *marks;
+    const float *xy; /* the marks' points, x, y pairs */
+    int n, points;
+    float clip[4]; /* x, y (its centre), width, height in the UI: the marks cut to it (width 0: the whole picture) */
+    float alpha;   /* all of them, 0..1 (the game's own panes' fade) */
+} ZNMarkSet;
+
 typedef struct ZNHost {
     size_t size;                    /* the loader's sizeof(ZNHost): ZN_HAS(h, member) compares with it */
     int abi;                        /* the loader's ZN_ABI */
@@ -296,6 +318,12 @@ typedef struct ZNHost {
        (spec NULL or ""; key NULL: all of owner's). owner: a string literal of the library's (ZN_LIB): its rows go
        with it. Any thread (drawn on the Mac's) */
     void (*hud)(const char *owner, const char *key, const char *spec);
+    /* marks over the game picture (the SDK's map shapes): owner's marks all replaced by the set's (NULL or none: no
+       marks), in the game's UI fitted to the window as the picture is (the UI's 16:9 in it, centred), without
+       animation. owner: a string literal of the library's (ZN_LIB): its marks go with it. Any thread (drawn on the
+       Mac's main thread at its next turn) */
+    void (*marks)(const char *owner, const ZNMark *marks, int n);
+    void (*shape_marks)(const char *owner, const ZNMarkSet *set);
 } ZNHost;
 
 typedef struct {

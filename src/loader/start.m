@@ -124,6 +124,8 @@ static void start_versions(void) {
     }
     save_file(marker, "loading\n");
     (void)atexit(unmark); /* a normal end within the 20 s is no reason (without it: the interposed _exit) */
+    renderer_command("startup");
+    runtime_command("startup");
     load_start(0, NULL);
     dispatch_after(
         dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC),
@@ -191,6 +193,8 @@ static ZNHost host_table(void) {
         h_delay,
         h_cancel_delay,
         h_hud,
+        h_blips,
+        h_marks,
     };
 }
 

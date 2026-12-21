@@ -38,7 +38,31 @@ int gd_field(const char *path, void **data, GDEntry *e, uint32_t *hash);
 int icons_init(const ZNHost *h);
 void icons_frame(void); /* once a frame: icon.texture's loads asked for and bound, as the pause menu's cells do */
 void menu_init(const ZNHost *h);
-void menu_closed(void); /* events.c: the menu closed (its object let go) */
+void map_init(const ZNHost *h); /* map.c: the places map.cursor and map.state read through */
+
+/* map.c: the map drawn now as the screen holds it: map.state's state; while the full map (4 to 6) or the minimap at
+   rest is drawn, which, its layer, the view's centre (x, -z), the zoom's scale (a UI unit a world unit times scale
+   times 3, times the minimap's 0.9), the minimap's heading (degrees, 0 north up; 0 on the full map) and the panes' fade
+ */
+enum {
+    MAP_VIEW_NONE = 0,
+    MAP_VIEW_FULL = 1,
+    MAP_VIEW_MINI = 2,
+};
+
+typedef struct {
+    int state, view, layer;
+    float centre[2];
+    float scale, heading, alpha;
+} MapView;
+
+uint64_t map_screen_now(void);             /* the map screen, from the UI's index (0: none) */
+int map_view(uint64_t screen, MapView *v); /* 1 while the full map or the minimap is drawn */
+void blips_init(const ZNHost *h);
+void blips_frame(void);
+void shapes_init(const ZNHost *h);         /* shapes.c: the map shapes' table (kept across reloads) */
+void shapes_frame(void);                   /* once a frame: the shapes on the drawn map handed to the loader's marks */
+void menu_closed(void);                    /* events.c: the menu closed (its object let go) */
 
 /* ---- fields.c: game data fields answered by the SDK (the "gdfields" surface, gd.fake) ---- */
 int fields_init(const ZNHost *h); /* the getters replaced, the surface provided */
@@ -98,3 +122,8 @@ int call_run(Call *k, uint64_t owner); /* 1 when it ran and did not report a fai
 int call_get_int(const Call *k, const char *param, int *v);
 int call_get_vec3(const Call *k, const char *param, float v[3]);
 void call_end(Call *k);
+
+int gd_enum_top(uint32_t hash, uint32_t *out);
+int gd_uint_top(uint32_t hash, uint32_t *out);
+int quests_load(const char *path);       /* <data>/zonai/quests.txt (tools/gen/catalogs.py): its quests, or -1 */
+int quests_journal(char *out, size_t n); /* the journal now as text (tools/zn quests): its quests, or -1 (why in out) */

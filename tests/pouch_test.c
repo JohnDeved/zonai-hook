@@ -29,7 +29,8 @@ typedef struct {
     int life;
 } Fake;
 
-static Fake pouch[12][8];
+static Fake pouch[12][GD_SIZE_POUCH_MATERIAL_CONTENT];
+static int capacity = 8;
 static int counts[12], equipped[12] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 
 static void set_pouch(int c, const Fake *items, int n, int equip) {
@@ -55,7 +56,7 @@ int sdk_pouch_equipped(int category) {
 }
 
 int sdk_gd_size(const char *path) {
-    return strncmp(path, "Pouch.", 6) == 0 ? 8 : 0;
+    return strncmp(path, "Pouch.", 6) == 0 ? capacity : 0;
 }
 
 int sdk_loading(void) {
@@ -185,6 +186,34 @@ static void empty_read(void) {
 static void counted(void) {
     const int mat = POUCH_CATEGORY_MATERIAL;
     const Fake items[] = {{"Item_A", 5}, {"Item_B", 2}};
+    set_pouch(mat, items, 2, -1);
+    char rows[SDK_TEXT];
+    int next = 0;
+    check("material stock", sdk_pouch_material_page(0, &next, rows) && next == -1
+                                && strcmp(rows, "0 Item_A 5\n1 Item_B 2\n") == 0);
+    loading = 1;
+    check("no stock during load", !sdk_pouch_material_page(0, &next, rows) && !rows[0]);
+    loading = 0;
+    check("no invalid slot", !sdk_pouch_material_page(-1, &next, rows) && !sdk_pouch_material_page(8, &next, rows));
+    capacity = GD_SIZE_POUCH_MATERIAL_CONTENT;
+    counts[mat] = capacity;
+    for (int i = 0; i < capacity; i++) {
+        pouch[mat][i] = (Fake){"Item_Enemy_100", i == 2 ? 0 : 999};
+    }
+    int lines = 0;
+    next = 0;
+    do {
+        const int first = next;
+        if (!sdk_pouch_material_page(first, &next, rows) || (next != -1 && next <= first)) {
+            check("material page advances", 0);
+            break;
+        }
+        for (const char *r = rows; *r; r++) {
+            lines += *r == '\n';
+        }
+    } while (next >= 0);
+    check("full pouch, gap and final slot", lines == capacity - 1 && strstr(rows, "254 Item_Enemy_100 999\n"));
+    capacity = 8;
     set_pouch(mat, items, 2, -1);
     check("a tag on a material", sdk_pouch_tag_set(mat, 1, "test", "on B"));
     frame(mat);
