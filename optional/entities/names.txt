@@ -5,3 +5,5 @@ main+0x2509f24 actor_mgr_list_walk 0xf9403ac9  # ldr x9, [x22, #0x70] in the gam
 main+0xba9ab8 actor_mgr_node_offset_store 0xb9007e68  # str w8, [x19, #0x7c] (w8 = 0x188) in the manager's ctor: the list node's place in the actor
 main+0x54d2a8 actor_mgr_list_insert 0xa900212a  # stp x10, x8, [x9] in the actor step's 3->4: the actor's node linked at the list's front
 main+0x89fe48 actor_handle_take 0xa9be7bfd  # (void **slot, int activate, ctx or 0) -> the actor: a made (state 3) handle's actor activated and unlinked, the slot cleared, nothing deleted (the game's holders let their actors go so)
+main+0x25bb018 actor_position_read 0x910ad109  # add x9, x8, #0x2b4 in QueryActorGetPosition's run (x8 the actor): its position's 12 bytes, copied out as they are: read, never hooked
+main+0x61aab0 actor_id_read 0xb9401029  # ldr w9, [x1, #0x10] where an ActorLink is filled (x1 the actor): the manager's own number for it: read, never hooked

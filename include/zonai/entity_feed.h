@@ -28,6 +28,10 @@
      stays outside the world, never drawn nor falling); xyz its position read then (NULL: not read). Anything else
      sends nothing: the SDK's deadline makes it a timeout.
 
+   A binding may instead find created() and destroyed() by reading the game's own list again and again, without a hook
+   (optional/entities/scan.h): then both come within a few frames, not at the moment itself, an actor made and gone in
+   between is never told, positions are as old as the last reading, and it claims ADOPTED, never FROM_START.
+
    Another generation of the binding (its library reloaded: the surface's entries swapped in place) starts anew: the
    SDK drops the entities (new ids) and fails the requests in flight; nothing is carried over. */
 #pragma once

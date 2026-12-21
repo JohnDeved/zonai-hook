@@ -56,7 +56,7 @@ enum {
 };
 
 static FakeActor actors[ACTORS];
-static _Alignas(16) uint8_t actor_mem[ACTORS][0x200]; /* the actors' own memory: +0x1b8 their handle */
+static _Alignas(16) uint8_t actor_mem[ACTORS][0x300]; /* the actors' own memory: +0x1b8 their handle */
 static FakeHandle handles[HANDLES], foreign_handle;
 static int handles_used;
 static uint64_t creator_object = 0xc0ffee0;
@@ -94,6 +94,8 @@ static const char *const PLACE_NAMES[] = {
     "actor_mgr_node_offset_store",
     "actor_mgr_list_insert",
     "actor_handle_take",
+    "actor_position_read",
+    "actor_id_read",
 };
 
 enum {
@@ -108,6 +110,8 @@ enum {
     P_NODE_OFFSET,
     P_INSERT,
     P_TAKE,
+    P_POSITION,
+    P_ID,
     P_COUNT,
 };
 
@@ -120,6 +124,7 @@ static uint64_t list_place(int i) {
  */
 static _Alignas(16) uint8_t mgr_mem[0x468];
 static uint64_t mgr_slot, mgr_got; /* g_actor_mgr: the GOT slot holding the manager's own slot */
+static int missing_scan = 1;       /* the scan's own two names not in names.txt */
 static int missing_adopt = 1;      /* the list's names not in names.txt (the older tests' state) */
 
 static uint64_t mgr_addr(void) {
@@ -230,6 +235,7 @@ static void game_made(int i, const char *name, float x, float y, float z) {
     actors[i].pos[2] = z;
     vtable_set(i, 0xfeed0000ULL + (uint64_t)i);
     wr32(addr(i) + ACTOR_ID, ++actor_ids);
+    memcpy(actor_mem[i] + ACTOR_POS, actors[i].pos, 12);
     step_set(i, STEP_MADE); /* the step's 2 -> 3, then the place */
     fire_actor(P_CREATED, addr(i));
     if (!stay_outside) {
@@ -250,6 +256,8 @@ static void game_had(int i, const char *name, float x, float y, float z) {
     actors[i].pos[1] = y;
     actors[i].pos[2] = z;
     vtable_set(i, 0xfeed0000ULL + (uint64_t)i);
+    wr32(addr(i) + ACTOR_ID, ++actor_ids);
+    memcpy(actor_mem[i] + ACTOR_POS, actors[i].pos, 12);
     step_set(i, 4);
     list_insert(i); /* in the world: on the manager's list */
 }
@@ -370,6 +378,9 @@ static uint64_t h_sym(const char *name) {
         if (i == P_MGR) {
             return (uint64_t)(uintptr_t)&mgr_got; /* main+off is off: the GOT slot itself */
         }
+        if (i == P_POSITION || i == P_ID) {
+            return missing_scan ? 0 : list_place(i);
+        }
         if (i == P_TAKE) {
             return missing_take ? 0 : (uint64_t)(uintptr_t)fake_take;
         }
@@ -423,12 +434,15 @@ static uint32_t h_word(uint64_t off) {
         {P_WALK, WALK_WORDS, sizeof WALK_WORDS / sizeof WALK_WORDS[0]},
         {P_NODE_OFFSET, NODE_OFFSET_WORDS, sizeof NODE_OFFSET_WORDS / sizeof NODE_OFFSET_WORDS[0]},
         {P_INSERT, INSERT_WORDS, sizeof INSERT_WORDS / sizeof INSERT_WORDS[0]},
+        {P_POSITION, POSITION_WORDS, sizeof POSITION_WORDS / sizeof POSITION_WORDS[0]},
+        {P_ID, ID_WORDS, sizeof ID_WORDS / sizeof ID_WORDS[0]},
     };
 
     for (size_t k = 0; k < sizeof L / sizeof L[0]; k++) {
         for (size_t i = 0; i < L[k].n; i++) {
             if (off == list_place(L[k].place) + (uint64_t)(int64_t)L[k].w[i].delta) {
-                return L[k].w[i].word + (k == 0 && i == 3 && (word_changed & 64) ? 1 : 0); /* 64: another layout */
+                return L[k].w[i].word + (k == 0 && i == 3 && (word_changed & 64) ? 1 : 0) /* 64: another layout */
+                     + (k == 3 && i == 1 && (word_changed & 256) ? 0x400 : 0); /* 256: the position elsewhere */
             }
         }
     }
@@ -631,6 +645,11 @@ static int binding_install(void) {
     trial = (Trial){0};
     live_n = lifecycle_in = spawn_in = reset_in = lifecycle_ok = spawn_ok = spawn_withdrawn = saw_reset = lost = 0;
     adopt_in = walked = 0;
+    scan_in = scan_ok = scanned = scan_now = 0;
+    scan_print = scan_frame = scan_tried = 0;
+    scan_counts = (ScanCounts){0};
+    scan_clear(0);
+    scan_clear(1);
     last_walk = 0;
     handles_used = 0;
     memset(handles, 0, sizeof handles);
@@ -1585,6 +1604,235 @@ static void test_adopt_races(void) {
     attest("");
 }
 
+/* ---- the scan: the same list without a hook ---- */
+static int pos_calls;
+
+static int f_no_actor_pos(uint64_t actor, float *xyz) {
+    (void)actor;
+    (void)xyz;
+    pos_calls++;
+    return 0;
+}
+
+static void moved(int i, float x, float y, float z) {
+    const float to[3] = {x, y, z};
+    memcpy(actor_mem[i] + ACTOR_POS, to, sizeof to);
+}
+
+static int hooks_in(void) {
+    int n = 0;
+    for (int i = 0; i < P_COUNT; i++) {
+        n += hooked[i] != NULL;
+    }
+    return n;
+}
+
+static void scan_setup(int with_spawn) {
+    char scan_p[17], spawn[17], lines[96];
+    word_changed = 2; /* the lifecycle's names left out */
+    missing_scan = missing_adopt = 0;
+    attest("");
+    binding_install();
+    print_shown("scan", scan_p);
+    print_shown("spawn", spawn);
+    snprintf(
+        lines,
+        sizeof lines,
+        "verified scan %s\n%s%s\n",
+        scan_p,
+        with_spawn ? "verified spawn " : "",
+        with_spawn ? spawn : ""
+    );
+    attest(lines);
+    binding_install();
+}
+
+static void scan_end(void) {
+    word_changed = 0;
+    missing_scan = missing_adopt = 1;
+    attest("");
+}
+
+static uint64_t id_near(const char *type_xyz) {
+    list(INFINITY, "");
+    return id_at(type_xyz);
+}
+
+static void test_scan(void) {
+    float p[3];
+    fresh_world();
+    game_had(1, "Test_Wood", 3, 0, 0);
+    game_had(2, "Test_Wood", 1, 0, 0);
+    game_had(3, "Test_Wood", 0, 0, 40);
+    game_had(4, "Test_Rock", 2, 0, 0);
+    word_changed = 2;
+    missing_scan = missing_adopt = 0;
+    attest("");
+    binding_install();
+    check(
+        "the scan in trial: counts, claims nothing, no hook",
+        PROXY.info() == 0 && list(INFINITY, "") == -1 && hooks_in() == 0
+            && strstr(ask("entity_source"), "scan in (trial), no hooks: whole 1 torn 0 busy 0, objects 4")
+    );
+    sdk_table.actor_pos = f_no_actor_pos;
+    pos_calls = 0;
+    scan_setup(0);
+    frames(2);
+    check(
+        "attested: LIFECYCLE and ADOPTED, never FROM_START; still no hook",
+        PROXY.info() == (ENTITY_SOURCE_LIFECYCLE | ENTITY_SOURCE_ADOPTED) && hooks_in() == 0
+    );
+    check(
+        "already there, one name thrice: each its own entity, nearest first, honest: partial",
+        list(INFINITY, "Test_Wood") == 3 && head_is("partial") && strstr(text, "[adopted-unverified]")
+            && id_on(1) != id_on(2) && id_on(2) != id_on(3)
+            && strstr(text, " Test_Wood 1.00 0.00 0.00 1.00\n") < strstr(text, " Test_Wood 3.00 0.00 0.00 3.00\n")
+    );
+    check("within a radius", list(5, "Test_Wood") == 2 && strstr(text, "listed 2 outside 1 stale 0 inactive 0"));
+    const uint64_t near = id_near(" Test_Wood 1.00 0.00 0.00 "), rock = id_near(" Test_Rock 2.00 ");
+    moved(2, 1.5F, 0.5F, 0);
+    frames(SCAN_EVERY + 1);
+    check("moved: the same id, its place now", sdk_table.entity_pos(near, p) && p[0] == 1.5F && p[1] == 0.5F);
+    game_had(5, "Test_Wood", 1.5F, 0.5F, 0); /* one more of the name, at the very same place */
+    frames(SCAN_EVERY + 1);
+    check(
+        "another of the name on the same spot: one more, not mixed up",
+        list(5, "Test_Wood") == 3 && id_near(" Test_Rock 2.00 ") == rock
+    );
+    game_freed(2);
+    game_freed(3);
+    frames(SCAN_EVERY + 1);
+    check(
+        "deleted: gone within a scan, no stale entry",
+        list(INFINITY, "Test_Wood") == 2 && !sdk_table.entity_pos(near, p) && strstr(text, "stale 0")
+    );
+    const uint64_t was = id_near(" Test_Wood 3.00 ");
+    game_freed(1);
+    game_had(1, "Test_Wood", 3, 0, 0); /* at once another at the same address, place, name and class */
+    frames(SCAN_EVERY + 1);
+    const uint64_t now = id_near(" Test_Wood 3.00 ");
+    check(
+        "its memory used again: a new entity, the old id never",
+        was && now && was != now && !sdk_table.entity_pos(was, p) && strstr(ask("entity_source"), "reused 1 ")
+    );
+    game_deactivated(1);
+    frames(SCAN_EVERY + 1);
+    check(
+        "out of the world, still made: inactive, not listed",
+        list(INFINITY, "Test_Wood") == 1 && strstr(text, "inactive 1")
+    );
+    game_active(1);
+    frames(SCAN_EVERY + 1);
+    check("back in it: the same entity", id_near(" Test_Wood 3.00 ") == now && strstr(ask("entity_source"), "back 1 "));
+    for (int i = 1; i < 6; i++) {
+        game_freed(i);
+    }
+    game_had(6, "Test_Wood", 900, 0, 0);
+    frames(SCAN_EVERY + 1);
+    check(
+        "an area change: only what is there now",
+        list(INFINITY, "") == 1 && strstr(text, " Test_Wood 900.00 ") && strstr(text, "stale 0 inactive 0")
+    );
+    check("no game function asked for a place", pos_calls == 0);
+    game_freed(6);
+    sdk_table.actor_pos = f_actor_pos;
+    scan_end();
+}
+
+static void test_scan_guards(void) {
+    fresh_world();
+    game_had(1, "Test_Wood", 1, 0, 0);
+    game_had(2, "Test_Wood", 2, 0, 0);
+    scan_setup(0);
+    frames(2);
+    const uint64_t next = rd64(node_of(2) + 8);
+    wr64(node_of(2) + 8, 0x10); /* a link into nowhere */
+    frames(SCAN_EVERY + 3);
+    check(
+        "a torn list: the scan thrown away whole, the last good one stands",
+        list(INFINITY, "") == 2 && scan_counts.torn > 0
+    );
+    frames(SCAN_OLD + SCAN_EVERY);
+    check(
+        "torn for long: no old place given, said stale",
+        list(INFINITY, "") == 0 && strstr(text, "stale 2") && strstr(text, "stale]")
+    );
+    wr64(node_of(2) + 8, node_of(2)); /* a ring that never gets back */
+    frames(3);
+    check("a ring: ends, thrown away", list(INFINITY, "") == 0);
+    wr64(node_of(2) + 8, next);
+    frames(2);
+    check("whole again: both, at once", list(INFINITY, "") == 2 && strstr(text, "stale 0"));
+    wr32(mgr_addr() + 0x424, 4);
+    const uint64_t whole = scan_counts.whole;
+    frames(20);
+    check("the manager at work: not read", scan_counts.whole == whole);
+    wr32(mgr_addr() + 0x424, 2);
+    wr32(mgr_addr() + 0x78, 3);
+    frames(20);
+    check("its count not what is linked: thrown away", scan_counts.whole == whole);
+    wr32(mgr_addr() + 0x78, 2);
+    wr32(addr(1) + ACTOR_STEP, 6); /* leaving on another thread, still linked */
+    frames(20);
+    check("one in it not in an in-world state: thrown away", scan_counts.whole == whole);
+    wr32(addr(1) + ACTOR_STEP, 4);
+    frames(2);
+    mgr_slot = 0; /* no manager (the game going down) */
+    frames(20);
+    mgr_slot = mgr_addr();
+    frames(2);
+    check("no manager for a while: nothing read, then on", list(INFINITY, "") == 2);
+    game_freed(1);
+    game_freed(2);
+    word_changed = 2 | 256;
+    binding_install();
+    check("the position elsewhere in another game: the scan out", !strstr(ask("entity_source"), "scan in"));
+    word_changed = 0;
+    missing_reset = 1;
+    binding_install();
+    check(
+        "with the lifecycle's names: its hooks, not the scan too",
+        hooks_in() == 2 && !strstr(ask("entity_source"), "scan in")
+    );
+    missing_reset = 0;
+    scan_end();
+}
+
+static void test_scan_with_spawns(void) {
+    fresh_world();
+    game_had(1, "Test_Wood", 2, 1, 2); /* one there before, on a's very spot */
+    scan_setup(1);
+    frames(2);
+    const uint64_t old = id_near(" Test_Wood 2.00 ");
+    stay_outside = 1;
+    const int a = sdk_table.actor_spawn_track("Test_Wood", (const float[3]){2, 1, 2});
+    const uint64_t ha = last_handle;
+    const int b = sdk_table.actor_spawn_track("Test_Wood", (const float[3]){0, 1, 2});
+    const uint64_t hb = last_handle;
+    game_made(3, "Test_Wood", 0, 1, 2);
+    game_publish(hb, 3);
+    game_made(2, "Test_Wood", 2, 1, 2);
+    game_publish(ha, 2);
+    frames(2);
+    unsigned long long ea = 0, eb = 0;
+    check(
+        "two spawns beside the scan: both materialized at once, not at the next scan",
+        state_of(a) == SPAWN_STATE_MATERIALIZED && sscanf(text, "materialized %llu", &ea) == 1
+            && state_of(b) == SPAWN_STATE_MATERIALIZED && sscanf(text, "materialized %llu", &eb) == 1
+    );
+    check("each with its own entity, none the old one", ea && eb && ea != eb && ea != old && eb != old);
+    frames(SCAN_EVERY + 1);
+    check(
+        "the scan finds the same entities, no doubles",
+        list(INFINITY, "Test_Wood") == 3 && !strstr(text, "anomaly") && id_near(" Test_Wood 0.00 1.00 2.00 ") == eb
+    );
+    stay_outside = 0;
+    game_freed(1);
+    game_freed(2);
+    game_freed(3);
+    scan_end();
+}
+
 int main(void) {
     zn_host = &HOST;
     snprintf(attest_path, sizeof attest_path, "/tmp/entity_source_test.%d.txt", (int)getpid());
@@ -1615,6 +1863,9 @@ int main(void) {
     test_adopt_existing();
     test_adopt_guards();
     test_adopt_races();
+    test_scan();
+    test_scan_guards();
+    test_scan_with_spawns();
     unlink(attest_path);
     printf("%s (%d failed)\n", failures ? "FAILED" : "all passed", failures);
     return failures != 0;

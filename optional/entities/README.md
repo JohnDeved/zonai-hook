@@ -37,3 +37,15 @@ and its actor stays outside the world. Reloading the binding gives every entity 
 is installed (the loader's hook space is small, about 2400 bytes for all mods; the lifecycle takes 160). Then only the
 `verified spawn` line is needed. `actor.spawn_state` says `materialized - <type> x y z` (no entity id) and `entity.*`
 answers "unavailable". The campfire SDK (`optional/campfire`) takes the same natives: build it as its README says.
+
+## The radius list without hooks (for playing beside other mods)
+
+The spawn lines and, from `names.txt`, `actor_mgr_list_walk`, `actor_mgr_node_offset_store`, `actor_mgr_list_insert`,
+`actor_position_read` and `actor_id_read`, without the two lifecycle lines: `scan.h` reads the game's own list of the
+actors in the world every 6 frames (memory only: no hook, no game function, no lock). It needs `verified scan ...` as
+its trial shows it. With the lifecycle's lines in too, the hooks are used and the scan stays out.
+
+`entity.*` then answers as above, always `partial`: positions up to 6 frames old, nothing made and gone between two
+readings, actors not in the world only counted (`inactive`). An actor that leaves the world and comes back keeps its id;
+memory used again is a new entity (the game numbers its actors). Without a whole reading for 60 frames the entries count as
+`stale` and are not listed. A tracked spawn also gets its entity id (`materialized <id> ...` instead of `-`).

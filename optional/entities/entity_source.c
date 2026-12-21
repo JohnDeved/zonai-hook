@@ -64,6 +64,7 @@
 #include <zonai/sdk.h>
 #include <zonai/zonai.h>
 
+#include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -268,7 +269,9 @@ static uint64_t last_walk;                    /* its frame */
 static int lifecycle_ok, spawn_ok;            /* attested for these places */
 static int spawn_withdrawn;                   /* a handle was two requests' */
 static uint64_t lifecycle_print, spawn_print; /* the places' and words' print */
-static int saw_reset, lost;                   /* since this generation's install; since the last reset */
+static int scan_in, scan_ok;                  /* the list read without a hook (scan.h), attested */
+static uint64_t scan_print;
+static int saw_reset, lost; /* since this generation's install; since the last reset */
 static uint64_t frame;
 static pthread_t game_thread;
 static int game_thread_known;
@@ -335,12 +338,18 @@ static void note_thread(void) {
     }
 }
 
+static int scan_pos(uint64_t actor, float *xyz);
+static int scanned; /* a whole scan this generation */
+
 static int src_info(void) {
     int bits = 0;
     ZN_LOCKED(&lock) {
         if (lifecycle_in && lifecycle_ok) {
             bits = ENTITY_SOURCE_LIFECYCLE | (saw_reset && !lost ? ENTITY_SOURCE_FROM_START : 0)
                  | (walked ? ENTITY_SOURCE_ADOPTED : 0);
+        }
+        if (scan_in && scan_ok) {
+            bits = ENTITY_SOURCE_LIFECYCLE | (scanned ? ENTITY_SOURCE_ADOPTED : 0);
         }
         bits |= spawn_in && spawn_ok ? ENTITY_SOURCE_SPAWN : 0; /* the spawn part stands alone */
     }
@@ -361,6 +370,9 @@ static int in_world(uint64_t actor) {
 }
 
 static int src_pos(uint64_t actor, float *xyz) {
+    if (scan_in) {
+        return scan_ok ? scan_pos(actor, xyz) : 0;
+    }
     int fed = 0;
     uint64_t vtable = 0;
     ZN_LOCKED(&lock) {
@@ -737,6 +749,9 @@ static void adopt(void) {
     }
 }
 
+/* ---- the scan: the same list without the lifecycle's hooks ---- */
+#include "scan.h"
+
 /* ---- the frame: the game's thread, the requests' handles and ages ---- */
 /* the suspects (fed, then read not live by pos()): dropped as missed deletions, into gone: how many */
 static int drop_suspects(uint64_t *gone, int most) {
@@ -844,7 +859,14 @@ static void binding_frame(void) {
     if (walk_due) {
         adopt();
     }
+    if (scan_due()) {
+        scan();
+        scanned = scan_counts.whole != 0;
+    }
     for (int i = 0; send && i < n_done; i++) {
+        if (scan_in) {
+            scan_spawned(done[i].actor);
+        }
         feed->spawn_done(done[i].ticket, done[i].actor, done[i].has_xyz ? done[i].xyz : NULL);
     }
 }
@@ -883,6 +905,12 @@ static int adopt_words_ok(const ZNHost *h) {
                sizeof NODE_OFFSET_WORDS / sizeof NODE_OFFSET_WORDS[0]
         )
         && site_words_ok(h, "actor_mgr_list_insert", INSERT_WORDS, sizeof INSERT_WORDS / sizeof INSERT_WORDS[0]);
+}
+
+static int scan_words_ok(const ZNHost *h) {
+    return adopt_words_ok(h)
+        && site_words_ok(h, "actor_position_read", POSITION_WORDS, sizeof POSITION_WORDS / sizeof POSITION_WORDS[0])
+        && site_words_ok(h, "actor_id_read", ID_WORDS, sizeof ID_WORDS / sizeof ID_WORDS[0]);
 }
 
 static int take_words_ok(const ZNHost *h) {
@@ -1128,6 +1156,10 @@ static int answer(const char *line, char *out, size_t n) {
             trial.actor ? "in the world" : "none",
             trial.actor_name[0] ? trial.actor_name : "-"
         );
+        const size_t at = strlen(out);
+        if (scan_in) {
+            (void)scan_told(out + at, n - at);
+        }
     }
     return 1;
 }
@@ -1176,6 +1208,23 @@ ZN_MOD(entity_source, 50, "entity_source", "Entity binding: the game's actors fo
             ZN_LOG("no actor_lifecycle_reset: FROM_START never claimed (entity.list partial: attached-late)");
         }
     }
+    if (!lifecycle_in && with_mgr && h->sym("actor_position_read") && h->sym("actor_id_read") && scan_words_ok(h)) {
+        static const char *const SCAN_NAMES[] = {
+            "actor_mgr_list_walk",
+            "actor_mgr_node_offset_store",
+            "actor_mgr_list_insert",
+            "actor_position_read",
+            "actor_id_read",
+            "g_actor_mgr"
+        };
+        scan_print = print_of(SCAN_NAMES, 6, 5, h);
+        scan_in = scan_print != 0;
+        scan_ok = scan_in && attested(h, "scan", scan_print);
+        ZN_LOG(
+            "the radius scan %s: the game's own list read, no hook",
+            scan_ok ? "verified" : "in trial (claims nothing)"
+        );
+    }
     const int calls = places_resolve();
     if (calls && publish_words_ok(h) && take_words_ok(h)) { /* nothing installed for it */
         spawn_print = print_of(SPAWN_NAMES, sizeof SPAWN_NAMES / sizeof SPAWN_NAMES[0], SPAWN_CODE, h);
@@ -1184,7 +1233,7 @@ ZN_MOD(entity_source, 50, "entity_source", "Entity binding: the game's actors fo
     } else if (calls && h->sym("actor_handle_publish")) {
         ZN_LOG("spawn out: actor_handle_publish's words are not the handle's layout this binding reads");
     }
-    if (!lifecycle_in && !spawn_in) {
+    if (!lifecycle_in && !spawn_in && !scan_in) {
         ZN_LOG("not in: the lifecycle's places and actor_handle_publish are not known (optional/entities/README.md)");
         return 0;
     }
