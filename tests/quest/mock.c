@@ -85,10 +85,12 @@ static void data(const char*f,char*out,size_t n){snprintf(out,n,"./offline/%s",f
 static int path(int r,const char*f,char*out,size_t n){data(f,out,n);return 0;}
 static void *keep(const char*k,size_t n){return calloc(1,n);}
 static void *fresh(const char*k,size_t n,int*t){*t=1;return keep(k,n);}
+static uint64_t surface_out(void){return 0;}
+static const void *use(const char*k,int v){static uint64_t (*e[256])(void);for(int i=0;i<256;i++)e[i]=surface_out;return e;}
 static int provide(const char*k,int v,const void*t,size_t n){if(!strcmp(k,"sdk"))api=t;return 1;}
 int main(int argc,char**argv){
  assert(argc==3);scenario=argv[2];
- ZNHost h={.size=sizeof h,.abi=ZN_ABI,.sym=sym,.read=local_read,.on_request=req,.log=logger,.on_game_thread=game,.on_frame=frame,.path=path,.data_path=data,.keep=keep,.keep_fresh=fresh,.provide=provide};
+ ZNHost h={.size=sizeof h,.abi=ZN_ABI,.sym=sym,.read=local_read,.on_request=req,.log=logger,.on_game_thread=game,.on_frame=frame,.path=path,.data_path=data,.keep=keep,.keep_fresh=fresh,.provide=provide,.use=use};
  void *d=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL); if(!d){puts(dlerror());return 1;}
  assert(*(int*)dlsym(d,"zn_abi")==ZN_ABI);
  const ZNMod*(*module)(int*)=dlsym(d,"zn_module");

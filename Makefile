@@ -95,6 +95,8 @@ SAN_freecam_test := -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_camera_handoff_test := -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_map_test := -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_shapes_test := -fsanitize=address,undefined -fno-sanitize-recover=all
+SAN_entities_test := -fsanitize=address,undefined -fno-sanitize-recover=all
+SRC_entities_test := src/sdk/entities.c
 SAN_zn_test := -fsanitize=thread
 SRC_hook_test := src/hook/hook.c
 SRC_race_test := src/hook/hook.c

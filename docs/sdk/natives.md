@@ -435,3 +435,33 @@ Arguments: string; returns actor (a pointer; the socket and JavaScript take `pla
 
 Arguments: string, float[3] (x,y,z; [x, y, z] in JavaScript); returns int.
 
+## entity.list
+
+`int entity_list(const float *xyz, float radius, const char *type, char *out)`: loaded entities within radius metres of a point (Infinity: any), of one actor type ("": any), nearest first, from the last frame's snapshot. Head line "<complete|partial> frame <n> [reasons] listed <n> outside <n> stale <n> inactive <n>" (inactive: made but not in the world, not listed), then "<id> <type> x y z distance" each (id stable, never reused). 1 complete, 2 partial (reasons in the head), -1 and "unavailable [why]" without an attested lifecycle binding (include/zonai/entity_feed.h). Read only (any thread).
+
+Arguments: float[3] (x,y,z; [x, y, z] in JavaScript), float, string, char[4096] out; returns int.
+
+## entity.pos
+
+`int entity_pos(uint64_t id, float *xyz)`: a loaded entity's position by id, as the last frame's snapshot read it: 1 when it is loaded and was read then. Read only (any thread).
+
+Arguments: u, float[3] out; returns int.
+
+## entity.name
+
+`int entity_name(uint64_t id, char *out)`: a loaded entity's actor type by id (64 bytes): 1 while it is loaded. Read only (any thread).
+
+Arguments: u, char[64] out; returns int.
+
+## actor.spawn_track
+
+`int actor_spawn_track(const char *name, const float *xyz)`: request an awake actor as actor.spawn_awake does (same checks) and follow that request's own game handle: its request id for actor.spawn_state, 0 refused locally or no attested spawn binding (entity_feed.h). Acceptance is not creation. Game thread.
+
+Arguments: string, float[3] (x,y,z; [x, y, z] in JavaScript); returns int.
+
+## actor.spawn_state
+
+`int actor_spawn_state(int request, char *out)`: a tracked spawn: 1 accepted (the game took it this frame), 2 pending, 3 materialized ("materialized <entity id or -> <type> x y z": its own handle's actor in the world), 4 failed ("failed <type>: why"), 5 timeout; 0 unknown (any thread).
+
+Arguments: int, char[4096] out; returns int.
+

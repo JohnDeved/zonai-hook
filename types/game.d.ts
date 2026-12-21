@@ -34638,6 +34638,10 @@ interface Game {
     arrow_material(arrow: Actor): string | undefined;
     /** request an awake actor by game ID at a clear point 0.5 to 5 metres from the player. 1 accepted, 0 refused. No terrain check, completion guarantee or request ID. Requires the matching SDK */
     spawn_awake<Name extends ActorName | AnyString>(name: Named<Name, ActorName>, xyz: Vec3): number;
+    /** request an awake actor as actor.spawn_awake does (same checks) and follow that request's own game handle: its request id for actor.spawn_state, 0 refused locally or no attested spawn binding (entity_feed.h). Acceptance is not creation. Game thread */
+    spawn_track<Name extends ActorName | AnyString>(name: Named<Name, ActorName>, xyz: Vec3): number;
+    /** a tracked spawn: 1 accepted (the game took it this frame), 2 pending, 3 materialized ("materialized <entity id or -> <type> x y z": its own handle's actor in the world), 4 failed ("failed <type>: why"), 5 timeout; 0 unknown (any thread) */
+    spawn_state(request: number): string | undefined;
   };
   store: {
     /** a value the mod keeps with the save slot (out: 256 bytes): 1 when there is one (any thread) */
@@ -34708,5 +34712,13 @@ interface Game {
   menu: {
     /** the pause menu's item details drawn again at its next event (a fused item's name, its icon): 1 when the menu is open (any thread) */
     refresh(): number;
+  };
+  entity: {
+    /** loaded entities within radius metres of a point (Infinity: any), of one actor type ("": any), nearest first, from the last frame's snapshot. Head line "<complete|partial> frame <n> [reasons] listed <n> outside <n> stale <n> inactive <n>" (inactive: made but not in the world, not listed), then "<id> <type> x y z distance" each (id stable, never reused). 1 complete, 2 partial (reasons in the head), -1 and "unavailable [why]" without an attested lifecycle binding (include/zonai/entity_feed.h). Read only (any thread) */
+    list(xyz: Vec3, radius: number, type: string): string | undefined;
+    /** a loaded entity's position by id, as the last frame's snapshot read it: 1 when it is loaded and was read then. Read only (any thread) */
+    pos(id: number): Vec3 | undefined;
+    /** a loaded entity's actor type by id (64 bytes): 1 while it is loaded. Read only (any thread) */
+    name(id: number): string | undefined;
   };
 }

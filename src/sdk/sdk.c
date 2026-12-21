@@ -463,7 +463,11 @@ ZN_MOD(sdk, 1, "sdk", "SDK: natives and script nodes for the mods (off: the scri
     h->on_frame(shapes_frame);
     blips_init(h);
     h->on_frame(blips_frame); /* the map's blips handed to the loader's marks */
-    if (!fields_init(h)) {    /* the rest works without it */
+    if (!entities_init(h)) {  /* the rest works without it: entity.* answer "unavailable" */
+        ZN_LOG("no entity_feed (entity.*, actor.spawn_track off)");
+    }
+    h->on_frame(entities_frame);
+    if (!fields_init(h)) { /* the rest works without it */
         ZN_LOG("no game data fields (gdfields, gd.fake)");
     }
     return ZN_SITES(SAVE_OPEN);

@@ -65,11 +65,24 @@ static int provide(const char *key, int version, const void *table, size_t bytes
     return 1;
 }
 
+/* no other library's surface here: every entry answers 0, as the loader's while its provider is out */
+static uint64_t surface_out(void) { return 0; }
+
+static const void *use(const char *key, int version) {
+    (void)key;
+    (void)version;
+    static uint64_t (*table[256])(void);
+    for (size_t i = 0; i < 256; i++) {
+        table[i] = surface_out;
+    }
+    return table;
+}
+
 static Request load_sdk(const char *file) {
     static ZNHost h = {
         .size = sizeof h, .abi = ZN_ABI, .sym = sym, .on_request = req, .log = logger,
         .on_game_thread = game, .on_frame = frame, .path = path, .data_path = data,
-        .keep = keep, .keep_fresh = fresh, .provide = provide,
+        .keep = keep, .keep_fresh = fresh, .provide = provide, .use = use,
     };
     void *d = dlopen(file, RTLD_NOW | RTLD_LOCAL);
     if (!d) {

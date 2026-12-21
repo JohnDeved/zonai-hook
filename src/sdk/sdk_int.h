@@ -60,9 +60,9 @@ uint64_t map_screen_now(void);             /* the map screen, from the UI's inde
 int map_view(uint64_t screen, MapView *v); /* 1 while the full map or the minimap is drawn */
 void blips_init(const ZNHost *h);
 void blips_frame(void);
-void shapes_init(const ZNHost *h);         /* shapes.c: the map shapes' table (kept across reloads) */
-void shapes_frame(void);                   /* once a frame: the shapes on the drawn map handed to the loader's marks */
-void menu_closed(void);                    /* events.c: the menu closed (its object let go) */
+void shapes_init(const ZNHost *h); /* shapes.c: the map shapes' table (kept across reloads) */
+void shapes_frame(void);           /* once a frame: the shapes on the drawn map handed to the loader's marks */
+void menu_closed(void);            /* events.c: the menu closed (its object let go) */
 
 /* ---- fields.c: game data fields answered by the SDK (the "gdfields" surface, gd.fake) ---- */
 int fields_init(const ZNHost *h); /* the getters replaced, the surface provided */
@@ -89,6 +89,10 @@ int store_matching(const char *mod, const char *prefix, StoreValue *out, int mos
 void loads_started(int slot); /* the slot's progress.sav read (store.c, the game's file thread) */
 int sdk_loading(void);        /* 1 from then until game_loaded */
 void loads_frame(void);       /* once a frame: game_loaded once the load is applied */
+
+/* ---- entities.c: loaded entities and tracked spawns on a binding (include/zonai/entity_feed.h) ---- */
+int entities_init(const ZNHost *h); /* "entity_feed" provided, "entity_source" taken: 1, or 0 (not provided) */
+void entities_frame(void);          /* once a frame, on the game's main thread: the snapshot, the requests' clocks */
 
 /* ---- pouch.c: pouch_item, the tags (pouch_tag) ---- */
 int pouch_init(const ZNHost *h);

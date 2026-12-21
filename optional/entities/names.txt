@@ -1,0 +1,7 @@
+main+0x54ce7c actor_lifecycle_created 0xb4000439  # cbz x25 right after the actor step's only 2->3 store to the step state (+0x24): x19 a made actor
+main+0x552ccc actor_lifecycle_destroyed 0xb9002668  # str w8, [x19, #0x24] (w8 = 7) in the delete request main+0x552bb4: x19 the actor, still live
+main+0x54cebc actor_handle_publish 0xf9000733  # str x19, [x25, #0x8]: a made actor put into its request's handle (x25 = [actor+0x1b8]), then state 3
+main+0x2509f24 actor_mgr_list_walk 0xf9403ac9  # ldr x9, [x22, #0x70] in the game's own walk of the manager's in-world list (x22 the manager, sentinel +0x68, node offset at +0x7c): read, never hooked
+main+0xba9ab8 actor_mgr_node_offset_store 0xb9007e68  # str w8, [x19, #0x7c] (w8 = 0x188) in the manager's ctor: the list node's place in the actor
+main+0x54d2a8 actor_mgr_list_insert 0xa900212a  # stp x10, x8, [x9] in the actor step's 3->4: the actor's node linked at the list's front
+main+0x89fe48 actor_handle_take 0xa9be7bfd  # (void **slot, int activate, ctx or 0) -> the actor: a made (state 3) handle's actor activated and unlinked, the slot cleared, nothing deleted (the game's holders let their actors go so)
