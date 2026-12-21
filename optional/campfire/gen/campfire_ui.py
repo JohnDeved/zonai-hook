@@ -599,7 +599,7 @@ def check_flowchart(game: bytes) -> dict[str, bool]:
         a.actions[: len(b.actions)] == b.actions and a.queries[: len(b.queries)] == b.queries
         for a, b in zip(ev.actors, old.actors)
     )
-    c = (Path(__file__).resolve().parents[1] / "menu.c").read_text()
+    c = " ".join((Path(__file__).resolve().parents[1] / "menu.c").read_text().split())  # however it is laid out
     out["menu.c has the same numbers"] = (
         f"ASK = {ASK}, MENU = {ON_ANSWER}, PICK = {PICK}, CRAFT = {CRAFT_REQUEST}, BUSY = {BUSY}, DONE = {DONE}" in c
     )

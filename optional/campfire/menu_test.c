@@ -6,6 +6,7 @@
 
 #include <assert.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 /* ---- the pouch ---- */
 typedef struct {
@@ -249,6 +250,13 @@ int sdk_msg_text(const char *f, const char *l, char *o) {
         !strcmp(l, "0099")                      ? "Use Campfire"
         : !strcmp(l, "Weapon_Sword_101_Name")   ? "Zonaite Sword"
         : !strcmp(l, "Weapon_Bow_006_Name")     ? "Lizal Bow"
+        : !strcmp(l, "Weapon_Sword_163_Name")   ? "Strong Zonaite Sword"
+        : !strcmp(l, "Weapon_Sword_070_Name")   ? "Master Sword"
+        : !strcmp(l, "Weapon_Sword_105_Name")   ? "Boomerang"
+        : !strcmp(l, "Weapon_Sword_114_Name")   ? "Eightfold Blade"
+        : !strcmp(l, "Weapon_Sword_127_Name")   ? "Zora Sword"
+        : !strcmp(l, "Weapon_Shield_003_Name")  ? "Knight's Shield"
+        : !strcmp(l, "Item_Enemy_148_Name")     ? "Lynel Saber Horn"
         : !strcmp(l, "Item_Ore_D_Name")         ? "Topaz"
         : !strcmp(l, "Obj_FireWoodBundle_Name") ? "Wood"
         : !strcmp(l, "NormalArrow_Name")        ? "Arrow"
@@ -320,6 +328,17 @@ static const ZNHost host =
     {.size = sizeof(ZNHost), .hud = hud_set, .log = say, .read = read_game, .take_pad = take, .pad_read = read_pad};
 const ZNHost *zn_host = &host;
 
+/* what is up now, kept for draw_test to draw as it is */
+static FILE *scenes;
+
+static void scene(const char *name) {
+    char called[32] = "";
+    if (scenes) {
+        snprintf(called, sizeof called, "%s", name);
+        assert(fwrite(called, sizeof called, 1, scenes) == 1 && fwrite(&seen, sizeof seen, 1, scenes) == 1);
+    }
+}
+
 /* ---- the event, as the generator's flowchart runs ---- */
 enum {
     AT_FIELD,
@@ -358,6 +377,21 @@ static void frame(void) {
     menu_frame_tick();
     assert(have_pad == (window_phase() && request != 0)); /* the controller is ours exactly while a window is up */
     assert((seen.kind != UI_NONE) == have_pad);
+    for (int i = 0; i < seen.buttons; i++) { /* the button and what it does belong together */
+        const char *const does = seen.button[i].word;
+        const char *const key = seen.button[i].key;
+        assert(
+            !strcmp(key, "B")     ? !strcmp(does, "Back")
+            : !strcmp(key, "L/R") ? !strcmp(does, "Category")
+                                  : !strcmp(key, "A")
+                                        && !strcmp(
+                                            does,
+                                            seen.kind == UI_PICKER    ? "Repair"
+                                            : seen.kind == UI_PREVIEW ? "Craft"
+                                                                      : "OK"
+                                        )
+        );
+    }
     signal_now = signal_late; /* writes land after the frame */
     now_ = late;
 }
@@ -576,9 +610,11 @@ static void choosing(void) {
     /* the equipped one is the default; the A that opened the picker is not an answer */
     open_gear();
     assert(
-        cursor()->equipped && !strcmp(cursor()->name, "Zonaite Sword + Topaz") && !strcmp(cursor()->value, "7 / 15")
+        cursor()->equipped && !strcmp(cursor()->name, "Zonaite Sword") && !strcmp(cursor()->fusion, "Topaz")
+        && !strcmp(cursor()->value, "7 / 15")
     );
     assert(!strcmp(seen.hint, "Cost: none") && !strcmp(seen.tab[0], "Melee weapon (5)") && seen.total == 12);
+    scene("picker");
     frames(1000); /* no hurry: the event keeps asking */
     assert(phase == PICKER && event_at == AT_WAIT);
     untouched();
@@ -593,9 +629,14 @@ static void choosing(void) {
     assert(!cursor()->equipped && !strncmp(cursor()->note, "#2", 2));
     press(ZN_BUTTON_A);
     assert(phase == SETTLE);
+    scene("repairing");
     result("Repaired", "7 \u2192 15");
-    assert(!strcmp(seen.hint, "Cost: none") && !strcmp(seen.row[0].name, "Zonaite Sword + Topaz") && raises == 1);
+    assert(
+        !strcmp(seen.hint, "Cost: none") && !strcmp(seen.row[0].name, "Zonaite Sword")
+        && !strcmp(seen.row[0].fusion, "Topaz") && raises == 1
+    );
     assert(gear_writes == 1 && !disarms && !equips);
+    scene("repaired");
     only(MELEE, 1, 15);
 
     /* on: the list again, the cursor past it, another one from the same prompt */
@@ -633,9 +674,11 @@ static void choosing(void) {
     only(MELEE, 8, 16);
     open_gear();
     press(ZN_BUTTON_R);
-    assert(!strcmp(cursor()->name, "Lizal Bow + Topaz") && !strncmp(cursor()->note, "#2", 2));
+    assert(
+        !strcmp(cursor()->name, "Lizal Bow") && !strcmp(cursor()->fusion, "Topaz") && !strncmp(cursor()->note, "#2", 2)
+    );
     press(ZN_BUTTON_DOWN);
-    assert(!strcmp(cursor()->name, "Lizal Bow") && !strncmp(cursor()->note, "#3", 2));
+    assert(!strcmp(cursor()->name, "Lizal Bow") && !cursor()->fusion[0] && !strncmp(cursor()->note, "#3", 2));
     press(ZN_BUTTON_A);
     result("Repaired", "4 \u2192 25");
     only(BOW_GEAR, 2, 25);
@@ -663,6 +706,13 @@ static void refusing(void) {
     }
     for (int i = 0; i < 7; i++) {
         assert(cursor()->dim && strstr(cursor()->note, why[i]));
+        /* no Repair button and no cost where there is nothing to repair */
+        assert(
+            !strcmp(seen.hint, why[i]) && seen.tone == TONE_DIM && seen.buttons == 2 && seen.button[0].key[0] == 'B'
+        );
+        if (i == 2) {
+            scene("cannot");
+        }
         press(ZN_BUTTON_A);
         assert(phase == PICKER && !strcmp(seen.hint, why[i]) && seen.tone == TONE_BAD);
         press(ZN_BUTTON_DOWN);
@@ -689,6 +739,9 @@ static void refusing(void) {
         before = now_;
         press(ZN_BUTTON_A);
         assert(phase == PICKER && !strcmp(seen.hint, "Your gear changed. Choose again."));
+        if (!n) {
+            scene("gear_changed");
+        }
         untouched();
     }
     open_gear();
@@ -717,6 +770,7 @@ static void refusing(void) {
     use_campfire();
     menu_pick(PICK);
     assert(phase == PICKER && !seen.rows && !strcmp(seen.hint, "Nothing here"));
+    scene("empty");
     press(ZN_BUTTON_DOWN);
     press(ZN_BUTTON_A);
     press(ZN_BUTTON_R);
@@ -730,6 +784,12 @@ static void no_success(const char *hint) {
         abort();
     }
     assert(strcmp(seen.title, "Repaired") != 0 && seen.tone == TONE_BAD);
+    /* nothing claimed that is not known */
+    assert(
+        (hint[0] == 'C') == !seen.row[0].value[0]
+        && (hint[0] != 'C' || (!seen.row[0].equipped && !seen.row[0].delta[0]))
+    );
+    scene(hint[0] == 'N' ? "not_repaired" : hint[0] == 'U' ? "undone" : "check_gear");
     press(ZN_BUTTON_A);
     frames(20);
     assert(event_at == AT_MENU && phase == IDLE); /* no further repair from this prompt */
@@ -783,6 +843,20 @@ static void failing(void) {
             now_.gear[MELEE].row[0].life == 7 && (n == 2 || now_.gear[MELEE].row[1].life == (n == 1 || n == 4 ? 7 : 15))
         );
     }
+    /* an equipped item written and then taken back: its life is known again, but it is put away and not said to be
+     * equipped */
+    open_gear();
+    press(ZN_BUTTON_A);
+    while (phase == DISARM) {
+        frame();
+    }
+    frames(10);
+    assert(phase == STORE && now_.gear[MELEE].row[0].life == 15);
+    pos = 3;
+    frames(100);
+    assert(phase == CARD && now_.gear[MELEE].row[0].life == 7 && now_.gear[MELEE].equip == -1 && equips == 0);
+    assert(!strcmp(seen.row[0].value, "7 / 15") && !seen.row[0].equipped && !strcmp(seen.row[0].note, "#1"));
+    assert(!strcmp(seen.hint, "Check its durability and what is equipped."));
     /* the event ends, the mod goes off, a save loads: no window, the controller back, a rollback seen to its end */
     for (int n = 0; n < 3; n++) {
         open_gear();
@@ -858,8 +932,10 @@ static void crafting(void) {
     /* the preview alone changes nothing, however long; Back leaves it so */
     open_trade(8, 69);
     preview("8 \u2192 7", "69 \u2192 74", "");
+    scene("preview");
     assert(
-        !strcmp(seen.row[0].delta, "-1") && !strcmp(seen.row[1].delta, "+5") && !strcmp(seen.row[0].note, "Cost: 1")
+        !strcmp(seen.row[0].delta, "\u22121") && !strcmp(seen.row[1].delta, "+5")
+        && !strcmp(seen.row[0].note, "Cost: 1")
     );
     assert(!strcmp(seen.row[0].name, "Wood") && !strcmp(seen.row[1].name, "Arrow"));
     frames(1000);
@@ -876,10 +952,11 @@ static void crafting(void) {
     frames(10);
     assert(
         phase == CARD && !strcmp(seen.title, "Crafted") && !strcmp(seen.row[0].value, "8 \u2192 7")
-        && !strcmp(seen.row[1].value, "69 \u2192 74") && !strcmp(seen.row[0].delta, "-1")
+        && !strcmp(seen.row[1].value, "69 \u2192 74") && !strcmp(seen.row[0].delta, "\u22121")
         && !strcmp(seen.row[1].delta, "+5")
     );
     assert(now_.wood == 7 && now_.arrows == 74 && trades_in == 1 && trades_out == 1);
+    scene("crafted");
     press(ZN_BUTTON_A);
     preview("7 \u2192 6", "74 \u2192 79", "");
     assert(now_.wood == 7);
@@ -904,11 +981,16 @@ static void crafting(void) {
     assert(now_.wood == 0 && now_.arrows == 999);
     press(ZN_BUTTON_A);
     preview("0", "999", "You need 1 wood bundle.");
+    scene("no_wood");
     press(ZN_BUTTON_A);
     frames(100);
-    assert(trades_in == 1 && now_.arrows == 999 && phase == PREVIEW && !strcmp(seen.foot, "B  Back"));
+    assert(
+        trades_in == 1 && now_.arrows == 999 && phase == PREVIEW && seen.buttons == 1
+        && !strcmp(seen.button[0].key, "B")
+    );
     open_trade(4, 995);
     preview("4", "995", "No room for 5 more arrows.");
+    scene("capped");
     press(ZN_BUTTON_A);
     frames(100);
     untouched();
@@ -922,6 +1004,7 @@ static void crafting(void) {
     held = pressed = ZN_BUTTON_A; /* the numbers on the screen are still the old ones */
     frames(5);
     preview("3 \u2192 2", "69 \u2192 74", "Your stock changed. Check the new amounts.");
+    scene("stock_changed");
     assert(!trades_in && !trades_out);
     held = 0;
     frames(2);
@@ -938,6 +1021,7 @@ static void crafting(void) {
     disagree = 1;
     press(ZN_BUTTON_A);
     assert(phase == PREVIEW && !strcmp(seen.hint, "Checking your stock…"));
+    scene("unsettled");
     disagree = 0;
     frames(3);
     preview("8 \u2192 7", "69 \u2192 74", "");
@@ -956,6 +1040,7 @@ static void trades_failing(void) {
         frames(60);
         assert(phase == CARD && !strcmp(seen.title, "Not crafted") && !strcmp(seen.hint, "Nothing was changed."));
         assert(same_world(&before, &now_));
+        scene("not_crafted");
         press(ZN_BUTTON_A);
         preview("8 \u2192 7", "69 \u2192 74", ""); /* and it can be tried again */
         press(ZN_BUTTON_A);
@@ -970,6 +1055,7 @@ static void trades_failing(void) {
     trade.state = SUBMITTED;
     frames(120);
     assert(phase == CARD && !strcmp(seen.hint, "Check your wood and arrows.") && strcmp(seen.title, "Crafted") != 0);
+    scene("check_stock");
     disagree = 0;
     press(ZN_BUTTON_A);
     frames(20);
@@ -1013,27 +1099,151 @@ static void cursor_moves(void) {
     for (int i = 0; i < SHELF; i++) {
         const int top = picker_top(&p, UI_ROWS);
         assert(p.at[p.tab] == i && top <= i && i < top + UI_ROWS && top <= SHELF - UI_ROWS);
-        picker_move(&p, 1);
+        assert(picker_move(&p, 1, 0));
     }
     assert(p.at[p.tab] == 0 && picker_top(&p, UI_ROWS) == 0);
     s[SHIELD_GEAR].equip = 5;
     picker_fill(&p, s);
     assert(picker_slot(&p) == 5);
+    /* a direction kept held stops at the ends, a press of its own goes around */
+    p.at[p.tab] = SHELF - 1;
+    assert(!picker_move(&p, 1, 1) && p.at[p.tab] == SHELF - 1 && picker_move(&p, 1, 0) && !p.at[p.tab]);
+    assert(!picker_move(&p, -1, 1) && picker_move(&p, -1, 0) && p.at[p.tab] == SHELF - 1);
+}
+
+static uint64_t clock_;
+
+static int ask_of(Pad *d, uint64_t held_, uint64_t pressed_, int x, int y) {
+    const ZNPadIn in = {.held = held_, .pressed = pressed_, .lx = x, .ly = y, .at = clock_ += ZN_MS(16)};
+    return pad_ask(d, &in, clock_);
+}
+
+static void controller(void) {
+    clock_ = ZN_S(1);
+    /* held down: at once, after 0.4 s, then nine a second */
     Pad d = {.armed = 1};
-    ZNPadIn in = {.ly = -20000, .at = 1};
-    int moves = 0;
-    for (uint64_t t = 1; t < ZN_S(1); t += ZN_MS(16)) {
-        in.at = t;
-        moves += pad_ask(&d, &in, t) == PRESS_DOWN;
+    int first = 0;
+    int again = 0;
+    for (int i = 0; i < 62; i++) {
+        const int ask = ask_of(&d, 0, 0, 0, -20000);
+        first += ask == PRESS_DOWN;
+        again += ask == (PRESS_DOWN | PRESS_AGAIN);
     }
-    assert(moves == 7); /* at once, after 0.4 s, then nine a second */
-    in.at = 1;
-    assert(!pad_ask(&d, &in, ZN_S(2))); /* a controller no longer read */
+    assert(first == 1 && again == 6);
+
+    /* a tab turns once however long L, R, left, right or the stick is held */
+    static const struct {
+        uint64_t button;
+        int x, ask;
+    } ways[] = {
+        {ZN_BUTTON_L, 0, PRESS_LEFT},
+        {ZN_BUTTON_R, 0, PRESS_RIGHT},
+        {ZN_BUTTON_LEFT, 0, PRESS_LEFT},
+        {ZN_BUTTON_RIGHT, 0, PRESS_RIGHT},
+        {0, -30000, PRESS_LEFT},
+        {0, 30000, PRESS_RIGHT}
+    };
+
+    for (size_t k = 0; k < sizeof ways / sizeof ways[0]; k++) {
+        int turns = 0;
+        d = (Pad){.armed = 1};
+        for (int i = 0; i < 200; i++) {
+            const int ask = ask_of(&d, ways[k].button, i ? 0 : ways[k].button, ways[k].x, 0);
+            assert(!ask || ask == ways[k].ask);
+            turns += ask != 0;
+        }
+        assert(turns == 1);
+    }
+    /* a tap that came and went between two frames; the stick's stronger axis; no flutter at the edge */
+    d = (Pad){.armed = 1};
+    assert(ask_of(&d, 0, ZN_BUTTON_DOWN, 0, 0) == PRESS_DOWN && !ask_of(&d, 0, 0, 0, 0));
+    assert(ask_of(&d, 0, ZN_BUTTON_DOWN, 0, 0) == PRESS_DOWN);
+    d = (Pad){.armed = 1};
+    assert(ask_of(&d, 0, 0, 17000, -28000) == PRESS_DOWN);
+    int moves = 0;
+    d = (Pad){.armed = 1};
+    for (int i = 0; i < 20; i++) {
+        moves += ask_of(&d, 0, 0, 0, i % 2 ? 15000 : 17000) != 0;
+    }
+    assert(moves == 1);
+    /* not before all is let go; A and B before a direction; both: B */
+    d = (Pad){0};
+    assert(!ask_of(&d, ZN_BUTTON_A, ZN_BUTTON_A, 0, 0) && !ask_of(&d, 0, 0, 0, 30000) && !ask_of(&d, 0, 0, 0, 0));
+    assert(ask_of(&d, ZN_BUTTON_A | ZN_BUTTON_UP, ZN_BUTTON_A, 0, 0) == PRESS_A);
+    assert(ask_of(&d, ZN_BUTTON_A | ZN_BUTTON_B, ZN_BUTTON_A | ZN_BUTTON_B, 0, 0) == PRESS_B);
+    const ZNPadIn old = {.held = ZN_BUTTON_DOWN, .pressed = ZN_BUTTON_A, .at = 1};
+    assert(!pad_ask(&d, &old, clock_)); /* a controller no longer read */
+}
+
+/* ---- the look: another one only when a window comes up from the menu, and only ever the look ---- */
+static char look_file[128];
+
+static void write_look(const char *body) {
+    FILE *f = fopen(look_file, "w");
+    assert(f && fprintf(f, "zonai-campfire-look 1\n%send\n", body) > 0 && !fclose(f));
+}
+
+static int32_t shown_width(void) {
+    return seen.look.n[LN_width] / 100;
+}
+
+static void looks_change(void) {
+    char out[4096];
+    snprintf(look_file, sizeof look_file, "/tmp/campfire_look_test.%d", (int)getpid());
+    look_init(look_file);
+    open_gear();
+    assert(!memcmp(&seen.look, &look_built_in, sizeof look_built_in));
+    /* written while the picker is up: nothing until it was closed and opened from the menu again */
+    write_look("width 500\ncolor.good #00FF00\nword.en.REPAIR Fix it\nword.de.REPAIR Flicken\n");
+    for (int i = 0; i < 3; i++) {
+        press(ZN_BUTTON_DOWN);
+        assert(shown_width() == 440 && !strcmp(seen.title, "Repair Gear"));
+    }
+    press(ZN_BUTTON_A); /* a repair, its result, the list again: all one opening */
+    result("Repaired", "5 \u2192 16");
+    assert(shown_width() == 440);
+    press(ZN_BUTTON_A);
+    assert(phase == PICKER && shown_width() == 440);
+    press(ZN_BUTTON_B);
+    frames(20);
+    only(MELEE, 3, 16);
+    menu_pick(PICK);
+    assert(shown_width() == 500 && !strcmp(seen.title, "Fix it") && seen.look.c[LC_good] == 0x00FF00FF);
+    assert(!strcmp(seen.button[0].key, "A") && !strcmp(seen.button[0].word, "Repair"));
+    only(MELEE, 3, 16);
+    press(ZN_BUTTON_B);
+    frames(20);
+    /* wrong: the last good one stays, also through a trade; what the trade does is the same */
+    write_look("width 5000\n");
+    menu_pick(CRAFT);
+    assert(phase == PREVIEW && shown_width() == 500 && strstr(look_trouble(), "line 2: out of its range"));
+    press(ZN_BUTTON_A);
+    frames(10);
+    assert(now_.wood == 7 && now_.arrows == 74 && trades_in == 1 && trades_out == 1 && shown_width() == 500);
+    press(ZN_BUTTON_A);
+    /* asked for while a window is up, the rollback too waits */
+    assert(look_answer("campfire_look rollback", out, sizeof out) && shown_width() == 500);
+    frames(5);
+    press(ZN_BUTTON_B);
+    assert(phase == OFFER || phase == FINISHED);
+    frames(20);
+    menu_pick(CRAFT);
+    assert(shown_width() == 440 && !look_answer("campfire_look rollback", out, sizeof out));
+    press(ZN_BUTTON_B);
+    frames(20);
+    /* gone: the built-in look; the controller and the pouch never knew */
+    assert(!unlink(look_file));
+    menu_pick(PICK);
+    assert(!memcmp(&seen.look, &look_built_in, sizeof look_built_in) && !look_trouble()[0]);
+    press(ZN_BUTTON_B);
+    frames(20);
+    assert(event_at == AT_MENU && !have_pad && now_.wood == 7 && now_.arrows == 74 && gear_writes == 1);
+    look_init("");
 }
 
 int main(int argc, char **argv) {
-    (void)argv;
-    noisy = argc > 1;
+    noisy = argc > 2;
+    scenes = argc > 1 ? fopen(argv[1], "w") : NULL;
     assert(repair_limits("data/game/durability.txt") > 200 && repair_limit("Weapon_Sword_101") == 15);
     enabled = &on;
     bound = 1;
@@ -1053,6 +1263,11 @@ int main(int argc, char **argv) {
     trades_failing();
     puts("PASS trade failures: partial and refused reversed, unclear blocked, event gone");
     cursor_moves();
-    puts("PASS cursor: scrolling, repeat, defaults");
+    puts("PASS cursor: scrolling, ends, defaults");
+    controller();
+    puts("PASS controller: repeat, tabs once, taps, stick axis and edge, release first, A and B");
+    looks_change();
+    puts("PASS look: only from the menu, last good, rollback, gone; trades and repairs the same");
+    assert(!scenes || !fclose(scenes));
     return 0;
 }

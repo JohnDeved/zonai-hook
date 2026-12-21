@@ -53,11 +53,15 @@ static void picker_keep(Picker *p, int tab, int slot) {
     }
 }
 
-static void picker_move(Picker *p, int d) {
+/* around the ends by a press of its own; a direction kept held stops there: 1 when the cursor moved */
+static int picker_move(Picker *p, int d, int held) {
     const int n = p->n[p->tab];
-    if (n) {
-        p->at[p->tab] = (p->at[p->tab] + d + n) % n;
+    const int to = p->at[p->tab] + d;
+    if (n < 2 || (held && (to < 0 || to >= n))) {
+        return 0;
     }
+    p->at[p->tab] = (to + n) % n;
+    return 1;
 }
 
 static void picker_turn(Picker *p, int d) {
@@ -79,43 +83,58 @@ enum {
     PRESS_UP = 4,
     PRESS_DOWN = 8,
     PRESS_LEFT = 16,
-    PRESS_RIGHT = 32
+    PRESS_RIGHT = 32,
+    PRESS_AGAIN = 64 /* with a direction: it is kept held */
 };
 
 typedef struct {
-    int armed;            /* every button was let go since this window came up */
-    uint64_t held, since; /* the direction held, and when it next counts again */
+    int armed;      /* every button was let go since this window came up */
+    int way;        /* the direction held */
+    uint64_t since; /* when it next counts again */
 } Pad;
 
-/* What this frame's controller asks for. Nothing until the buttons are let go once: the A that chose the menu's entry
-   must not choose the first item too. One direction at once, then again while it is held. */
-static int pad_ask(Pad *p, const ZNPadIn *in, uint64_t now) {
+/* The direction the buttons or the left stick give, one at a time: a button before the stick, the stick's stronger
+   axis. The stick counts from half way and lets go below a third, so one held near the edge does not flutter. */
+static int pad_way(uint64_t buttons, int32_t x, int32_t y, int was) {
     enum {
-        STICK = 16000
+        FROM = 16000,
+        UNTIL = 10500
     };
 
-    const uint64_t any = ZN_BUTTON_A | ZN_BUTTON_B;
+    if (buttons & (ZN_BUTTON_UP | ZN_BUTTON_DOWN)) {
+        return buttons & ZN_BUTTON_UP ? PRESS_UP : PRESS_DOWN;
+    }
+    if (buttons & (ZN_BUTTON_LEFT | ZN_BUTTON_L | ZN_BUTTON_RIGHT | ZN_BUTTON_R)) {
+        return buttons & (ZN_BUTTON_LEFT | ZN_BUTTON_L) ? PRESS_LEFT : PRESS_RIGHT;
+    }
+    const int64_t ax = x < 0 ? -(int64_t)x : x;
+    const int64_t ay = y < 0 ? -(int64_t)y : y;
+    const int way = ay >= ax ? (y > 0 ? PRESS_UP : PRESS_DOWN) : x > 0 ? PRESS_RIGHT : PRESS_LEFT;
+    return (ay >= ax ? ay : ax) > (way == was ? UNTIL : FROM) ? way : 0;
+}
+
+/* What this frame's controller asks for. Nothing until the buttons are let go once: the A that chose the menu's entry
+   must not choose the first item too. One direction at once; up and down again while they are held, a tab turns once a
+   press. A tap shorter than a frame counts too. */
+static int pad_ask(Pad *p, const ZNPadIn *in, uint64_t now) {
     if (!in->at || now - in->at > ZN_MS(250)) {
-        p->held = 0;
+        p->way = 0;
         return 0;
     }
-    int way = 0;
-    way = in->held & ZN_BUTTON_UP || in->ly > STICK ? PRESS_UP : way;
-    way = !way && (in->held & ZN_BUTTON_DOWN || in->ly < -STICK) ? PRESS_DOWN : way;
-    way = !way && (in->held & (ZN_BUTTON_LEFT | ZN_BUTTON_L) || in->lx < -STICK) ? PRESS_LEFT : way;
-    way = !way && (in->held & (ZN_BUTTON_RIGHT | ZN_BUTTON_R) || in->lx > STICK) ? PRESS_RIGHT : way;
+    const int held = pad_way(in->held, in->lx, in->ly, p->way);
     if (!p->armed) {
-        p->armed = !(in->held & any) && !way;
+        p->armed = !(in->held & (ZN_BUTTON_A | ZN_BUTTON_B)) && !held;
         return 0;
     }
     int ask = in->pressed & ZN_BUTTON_B ? PRESS_B : in->pressed & ZN_BUTTON_A ? PRESS_A : 0;
-    if (way && (uint64_t)way != p->held) {
+    const int way = held ? held : pad_way(in->pressed, 0, 0, 0);
+    if (way && way != p->way) {
         p->since = now + ZN_MS(400);
-        ask |= ask ? 0 : way;
-    } else if (way && now >= p->since) {
+        ask = ask ? ask : way;
+    } else if (way & (PRESS_UP | PRESS_DOWN) && now >= p->since) {
         p->since = now + ZN_MS(110);
-        ask |= ask ? 0 : way;
+        ask = ask ? ask : way | PRESS_AGAIN;
     }
-    p->held = (uint64_t)way;
+    p->way = held;
     return ask;
 }

@@ -19,7 +19,7 @@ The windows (draw.c, overlay.m) are pictures over the game, as the loader's HUD 
 
 ## Repair Gear
 
-**Use Campfire → Repair Gear** lists every melee weapon, bow and shield in the pouch, a tab each (L/R or left/right), what can be repaired first. The cursor starts on an equipped item that can be repaired, if there is one. A row has the item, its fusion, its number in the pouch (which one of several alike), whether it is equipped, and its durability. A repairs that item and nothing else. B leaves without a change. It is free.
+**Use Campfire → Repair Gear** lists every melee weapon, bow and shield in the pouch, a tab each (L/R or left/right), what can be repaired first. The cursor starts on an equipped item that can be repaired, if there is one. A row has the item, its fusion (under the name when both are long), its number in the pouch (which one of several alike), whether it is equipped, and its durability. Up and down repeat while held and stop at the ends, a new press goes around, a tab turns once a press. A repairs that item and nothing else. On one that cannot be repaired there is no Repair button and the line below says why. B leaves without a change. It is free.
 
 The game has no serial for an item, so the identity is its place while the whole category reads the same. When A is pressed the category is read again. Any difference from the list on the screen (another item, another life, another one equipped) refuses the repair, and the list is shown anew.
 
@@ -36,12 +36,31 @@ Supported as before: equipment without a bonus, fused melee weapons and shields 
 
 The trade itself is as it was: both count views checked, a pair of pouch operations, and two matching reads of both deltas before it counts as done. The receipt has the counts read after it. A partial change is reversed and called not crafted. A result still not clear after 90 ticks blocks further trades for the session. After the receipt comes the preview again with the new stock.
 
+## The look, without a restart
+
+`<data>/zonai/campfire_look.txt` changes sizes, spacing, place, colours and words of the windows. There is none by default and none is needed: the built-in look is `campfire_look.txt` here, every key in it. A file says only what it changes:
+
+```
+zonai-campfire-look 1
+; a remark
+scale 1.1
+color.good #A0FFB0
+word.de.REPAIR Ausrüstung flicken
+end
+```
+
+It is read when a window is opened from the campfire's menu, and only then. While one is up nothing changes, the results and the list that follow included. So write the file, go back to the menu, and choose again. Write it whole (a new file renamed over it). A file without its last line `end`, with an unknown or repeated key, a value out of its range (look.h has them), parts that do not fit or text that cannot be read on its ground is refused as a whole. The last good look stays and the log says which line. Without the file the built-in look is back.
+
+`tools/zn campfire_look` says what is in use and why a file is not, `... show` prints the look in use as a file, `... rollback` brings the one before back with the next window; the file then stays out until it says something else, or until a restart.
+
+The look is data for the drawing. Nothing in it reaches the buttons, the cost, the items, the counts or the checks (menu.c, craft.h, repair.c), and reading it allocates nothing and writes nothing. Look at one before using it: `make -f Makefile -f optional/campfire/build.mk OUT=build/campfire campfire-look LOOK=<file> ICONS=<icons> SHOW=<folder>` checks it and draws every window with it.
+
 ## Interruptions
 
 A failure never shows a success. When the event ends, the mod is switched off or a save loads, the window goes. A repair of an item still in the pouch is then taken back while its place still is what was written, and the HUD's yellow **Stopped** row says how it went. An equipped item may be left unequipped. An interrupted repair is never resumed and needs a new prompt. There is no recovery guarantee across process termination, save loads, a changed inventory or after the native re-equip has been dispatched.
 
 ## Tests
 
-`campfire-test` runs offline: menu_test (menu.c, craft.h and repair.c through Use Campfire against a pouch, an event and a controller of its own), draw_test (the windows as pictures: `build/campfire/tests/draw_test <dir> <icons>`) and overlay_test (the window host). The generator checks each path of the event against a stand-in for menu.c. Live: Rest, each repair path, a bow with a Bow Fuse, both ends of the trade, and the controller given back after every window.
+`campfire-test` runs offline: menu_test (menu.c, craft.h and repair.c through Use Campfire against a pouch, an event and a controller of its own), draw_test (the windows menu_test had up, long names and small pictures, drawn into `tests/windows`; `ICONS=<folder>` for the icons), look_test (the look file: round trip, wrong ones, rollback, no allocation) and overlay_test (the window host). The generator checks each path of the event against a stand-in for menu.c. Live: Rest, each repair path, a bow with a Bow Fuse, both ends of the trade, and the controller given back after every window.
 
 The generator is for a fresh private overlay. Do not replace an existing shared manifest, language pack or resource table wholesale. Its message packs are the last build's, so over that one only the event file changes. Only one campfire provider may be loaded.

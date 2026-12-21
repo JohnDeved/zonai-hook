@@ -12,6 +12,7 @@
 
 #include <math.h>
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* SimpleIntForMessage: what the event asks and what it is answered (gen/campfire_ui.py). PICK and CRAFT are not an
@@ -71,8 +72,9 @@ static UiModel model;
 static int shown_wood, shown_arrows, unsettled;
 static const Language *language = &languages[0];
 
+/* A word as the look has it (look.h). The log says the built-in one. */
 static const char *word(enum Word w) {
-    return language->word[w];
+    return look_word((int)(language - languages), w);
 }
 
 static void at_label(ZNContext *c) {
@@ -132,8 +134,24 @@ static int window_phase(void) {
 }
 
 static void show(void) {
+    model.look = *look_ui();
     ui_show(&model);
     showing = 1;
+}
+
+/* the buttons menu.c reads, with what each does here (W_COUNT: not here) */
+static void buttons(enum Word a, enum Word b, enum Word tabs) {
+    const enum Word words[] = {a, b, tabs};
+
+    static const char *const keys[] = {"A", "B", "L/R"};
+    model.buttons = 0;
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) {
+        if (words[i] != W_COUNT) {
+            UiButton *u = &model.button[model.buttons++];
+            snprintf(u->key, sizeof u->key, "%s", keys[i]);
+            snprintf(u->word, sizeof u->word, "%s", word(words[i]));
+        }
+    }
 }
 
 static void item_name(const char *actor, char *out, size_t n) {
@@ -190,8 +208,6 @@ static void hits(const RepairShelf *s, int i, int *left, int *most) {
 static void gear_row(UiRow *out, int kind, int i) {
     const RepairShelf *s = &shelf[kind];
     const RepairWeapon *r = &s->row[i];
-    char base[UI_TEXT / 2];
-    char fused[UI_TEXT / 2] = "";
     char material[SDK_NAME] = "";
     int left = 0;
     int most = 0;
@@ -200,21 +216,20 @@ static void gear_row(UiRow *out, int kind, int i) {
     if (kind == BOW_GEAR && sdk_pouch_tag_get(POUCH_CATEGORY_BOW, i, "bow_fuse", material)) {
         material[strcspn(material, " ")] = 0; /* the Bow Fuse mod's, "<material> <icon>" in an older one */
     }
-    item_name(r->name, base, sizeof base);
+    item_name(r->name, out->name, sizeof out->name);
     if (material[0]) {
-        item_name(material, fused, sizeof fused);
+        item_name(material, out->fusion, sizeof out->fusion);
     }
     snprintf(out->icon, sizeof out->icon, "%s", r->name);
     snprintf(out->badge, sizeof out->badge, "%s", material);
-    snprintf(out->name, sizeof out->name, "%s%s%s", base, fused[0] ? " + " : "", fused);
     snprintf(
         out->note,
         sizeof out->note,
         "#%d%s%s%s%s",
         i + 1,
-        out->equipped ? "  " : "",
+        out->equipped ? " · " : "",
         out->equipped ? word(W_EQUIPPED) : "",
-        s->bar[i] == BAR_NONE ? "" : "  ",
+        s->bar[i] == BAR_NONE ? "" : " · ",
         s->bar[i] == BAR_NONE ? "" : word(reason(s->bar[i]))
     );
     hits(s, i, &left, &most);
@@ -237,11 +252,21 @@ static void show_picker(const char *hint, UiTone tone) {
         gear_row(&model.row[model.rows], k, picker.slot[k][i]);
         model.row[model.rows++].chosen = i == picker.at[k];
     }
-    model.tone = tone;
-    snprintf(model.hint, sizeof model.hint, "%s", hint ? hint : picker.n[k] ? word(W_FREE) : word(W_EMPTY));
-    snprintf(model.foot, sizeof model.foot, "%s", word(W_FOOT_PICK));
-    show();
     const int slot = picker_slot(&picker);
+    const enum RepairBar bar = slot >= 0 ? shelf[k].bar[slot] : BAR_NONE;
+    const int able = slot >= 0 && bar == BAR_NONE;
+    model.tone = !hint && !able ? TONE_DIM : tone;
+    snprintf(
+        model.hint,
+        sizeof model.hint,
+        "%s",
+        hint        ? hint
+        : able      ? word(W_FREE)
+        : slot >= 0 ? word(reason(bar))
+                    : word(W_EMPTY)
+    );
+    buttons(able ? W_DO_REPAIR : W_COUNT, W_BACK, W_CATEGORY); /* A on another only says why not */
+    show();
     if (slot >= 0) {
         const RepairWeapon *r = &shelf[k].row[slot];
         ZN_LOG(
@@ -271,9 +296,9 @@ static void card(enum Word title, enum Word hint, UiTone tone, Phase then) {
     if (hint != W_COUNT) {
         snprintf(model.hint, sizeof model.hint, "%s", word(hint));
     }
-    model.foot[0] = 0;
+    model.buttons = 0;
     if (then != IDLE) {
-        snprintf(model.foot, sizeof model.foot, "%s", word(W_FOOT_OK));
+        buttons(W_CLOSE, W_COUNT, W_COUNT);
         next = then;
         phase = CARD;
         pad.armed = 0;
@@ -293,7 +318,7 @@ static void gear_card(const char *value) {
         sizeof r.note,
         "#%d%s%s",
         picked + 1,
-        r.equipped ? "  " : "",
+        r.equipped ? " · " : "",
         r.equipped ? word(W_EQUIPPED) : ""
     );
     snprintf(model.row[0].delta, sizeof r.delta, "%s", word(W_DURABILITY));
@@ -301,6 +326,14 @@ static void gear_card(const char *value) {
         snprintf(model.row[0].value, sizeof r.value, "%s", value);
         model.row[0].tone = TONE_GOOD;
     }
+}
+
+/* what the item is now is not known: only which one it was */
+static void gear_unknown(void) {
+    UiRow *r = &model.row[0];
+    r->value[0] = r->delta[0] = 0;
+    r->equipped = 0;
+    snprintf(r->note, sizeof r->note, "#%d", picked + 1);
 }
 
 static void finish(void) {
@@ -398,8 +431,9 @@ static void picker_step(void) {
         pad.armed = 0;
         choose();
     } else if (ask & (PRESS_UP | PRESS_DOWN)) {
-        picker_move(&picker, ask & PRESS_UP ? -1 : 1);
-        show_picker(NULL, TONE_PLAIN);
+        if (picker_move(&picker, ask & PRESS_UP ? -1 : 1, ask & PRESS_AGAIN)) {
+            show_picker(NULL, TONE_PLAIN);
+        }
     } else if (ask & (PRESS_LEFT | PRESS_RIGHT)) {
         picker_turn(&picker, ask & PRESS_LEFT ? -1 : 1);
         show_picker(NULL, TONE_PLAIN);
@@ -422,10 +456,10 @@ static void repair_failed(void) {
         return;
     }
     gear_card(NULL);
-    model.row[0].value[0] = 0; /* not known */
     if (was == DISARM && !put_away) {
         card(W_NOT_REPAIRED, W_NOTHING, TONE_BAD, FINISHED);
     } else {
+        gear_unknown();
         card(W_REPAIR, W_CHECK_GEAR, TONE_BAD, FINISHED);
     }
 }
@@ -546,9 +580,13 @@ static void rollback_step(void) {
     }
     gear_card(NULL);
     if (verified) {
+        if (!plan.stowed) { /* its old life is back, but it is still put away */
+            model.row[0].equipped = 0;
+            snprintf(model.row[0].note, sizeof model.row[0].note, "#%d", picked + 1);
+        }
         card(plan.stowed ? W_NOT_REPAIRED : W_REPAIR, plan.stowed ? W_UNDONE : W_CHECK_GEAR, TONE_BAD, FINISHED);
     } else {
-        model.row[0].value[0] = 0;
+        gear_unknown();
         card(W_REPAIR, W_CHECK_GEAR, TONE_BAD, FINISHED);
     }
 }
@@ -560,7 +598,7 @@ static void trade_row(UiRow *r, const char *actor, int from, int to, int changes
     item_name(actor, r->name, sizeof r->name);
     if (changes) {
         snprintf(r->value, sizeof r->value, "%d \u2192 %d", from, to);
-        snprintf(r->delta, sizeof r->delta, "%+d", to - from);
+        snprintf(r->delta, sizeof r->delta, "%s%d", to < from ? "\u2212" : "+", abs(to - from));
     } else {
         snprintf(r->value, sizeof r->value, "%d", from);
     }
@@ -588,7 +626,7 @@ static void show_preview(enum Word hint, UiTone tone) {
     if (hint != W_COUNT) {
         snprintf(model.hint, sizeof model.hint, "%s", word(hint));
     }
-    snprintf(model.foot, sizeof model.foot, "%s", word(able ? W_FOOT_CRAFT : W_FOOT_BACK));
+    buttons(able ? W_DO_CRAFT : W_COUNT, W_BACK, W_COUNT);
     show();
     ZN_LOG("campfire preview wood=%d arrows=%d able=%d hint=%s", w, a, able, model.hint);
 }
@@ -780,6 +818,13 @@ static void begin(int v, uint64_t now) {
     request = v;
     quiet = 0;
     pad = (Pad){0};
+    /* no window is up: the only place the look may become another one */
+    if (look_opening()) {
+        ZN_LOG("campfire look read");
+    }
+    if (look_trouble()[0]) {
+        ZN_LOG("campfire look not used: %s", look_trouble());
+    }
     if (v == PICK) {
         open_picker(0);
     } else {
@@ -924,6 +969,9 @@ ZN_MOD(campfire, 80, "campfire", "Campfire menu: Rest, Repair Gear and Craft Arr
     if (ZN_HAS(h, path) && h->path(ZN_DIR_ZONAI, "icons", path, sizeof path)) {
         ui_icons(path);
     }
+    h->data_path("campfire_look.txt", path, sizeof path);
+    look_init(path);
+    h->on_request("campfire_look", look_answer);
     ui_show(NULL); /* an earlier build's */
     ZN_LOG("campfire exact selection ready=%d, %d maximum lives", bound, known);
     h->on_frame(menu_frame_tick);
