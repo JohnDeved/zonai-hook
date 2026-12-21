@@ -21,7 +21,17 @@ static _Atomic uint64_t prompt;
 static _Atomic int label;
 static uint64_t checked, expires;
 static float origin[3];
-static RepairPlan plan;
+static RepairPlan plan, offered[GEAR_COUNT];
+static int eligible[GEAR_COUNT];
+static const int requests[GEAR_COUNT] = {REQUEST, -7313, -7314};
+static int request = REQUEST;
+
+static int choice_kind(int signal) {
+    for (int k = 0; k < GEAR_COUNT; ++k) {
+        if (requests[k] == signal) return k;
+    }
+    return -1;
+}
 static int previous, valid, action, elapsed, stable;
 
 static enum {
@@ -98,7 +108,7 @@ static void interrupt_repair(void) {
         ZN_LIB,
         "campfire-repair",
         phase == DISARM
-            ? "{\"label\":\"Stopped\",\"value\":-1,\"text\":\"Check equipped weapon\",\"color\":\"yellow\"}"
+            ? "{\"label\":\"Stopped\",\"value\":-1,\"text\":\"Check equipped gear\",\"color\":\"yellow\"}"
             : "{\"label\":\"Stopped\",\"value\":-1,\"text\":\"Check life and equip\",\"color\":\"yellow\"}"
     );
     notice_until = UINT64_MAX; /* acknowledged by opening the next campfire menu */
@@ -116,24 +126,24 @@ static void respond(int success) {
     if (success) {
         confirmed();
     }
-    if (sdk_gd_get_int(signal_path, &current) && current == REQUEST) {
+    if (sdk_gd_get_int(signal_path, &current) && current == request) {
         (void)sdk_gd_set_int(signal_path, success ? 1 : REFUSED);
     }
 }
 
-static int capture(RepairPlan *out) {
-    int index = sdk_pouch_equipped(POUCH_CATEGORY_WEAPON);
-    return index >= 0 && repair_capture(out, index) && strcmp(out->before.name, "Weapon_Sword_070");
+static int capture(RepairPlan *out, int kind) {
+    int index = sdk_pouch_equipped(gear_types[kind].category);
+    return index >= 0 && repair_target(out, (enum GearKind)kind, index) && strcmp(out->before.name, "Weapon_Sword_070");
 }
 
 static void begin(void) {
     RepairPlan fresh;
-    if (!valid || !context() || !capture(&fresh) || fresh.actor != plan.actor || fresh.player != plan.player
+    if (!valid || !context() || !capture(&fresh, choice_kind(request)) || fresh.actor != plan.actor || fresh.player != plan.player
         || fresh.maximum != plan.maximum || memcmp(&fresh.before, &plan.before, sizeof fresh.before)) {
         respond(0);
         return;
     }
-    action = node_start("ExecuteEventPlayerSwitchEquipment", "DisarmWeapon=true", plan.player, 0);
+    action = node_start("ExecuteEventPlayerSwitchEquipment", plan.gear->disarm, plan.player, 0);
     if (!action) {
         respond(0);
         return;
@@ -161,8 +171,8 @@ static void step(void) {
             respond(0);
             return;
         }
-        int current = sdk_pouch_equipped(POUCH_CATEGORY_WEAPON);
-        uint64_t actor = sdk_player_equipped(DYNAMIC_EQUIPMENT_SLOT_WEAPON);
+        int current = sdk_pouch_equipped(plan.gear->category);
+        uint64_t actor = sdk_player_equipped(plan.gear->actor_slot);
         if ((current != -1 && current != plan.before.index) || (actor && actor != plan.actor)) {
             respond(0);
             return;
@@ -182,7 +192,7 @@ static void step(void) {
         stable = 0;
         ZN_LOG("campfire storage pending");
     } else if (phase == STORE) {
-        if (sdk_pouch_equipped(POUCH_CATEGORY_WEAPON) != -1 || sdk_player_equipped(DYNAMIC_EQUIPMENT_SLOT_WEAPON)) {
+        if (sdk_pouch_equipped(plan.gear->category) != -1 || sdk_player_equipped(plan.gear->actor_slot)) {
             respond(0);
             return;
         }
@@ -197,7 +207,7 @@ static void step(void) {
         if (++stable < 45) {
             return;
         }
-        if (!select_detached(manager, plan.before.index)) {
+        if (!select_detached(manager, plan.gear, plan.before.index)) {
             respond(0);
             return;
         }
@@ -205,12 +215,14 @@ static void step(void) {
         stable = 0;
         ZN_LOG("campfire native equip pending");
     } else if (phase == EQUIP) {
-        if (repair_check(&plan, 1) != REPAIR_ACTIVE
-            || sdk_player_equipped(DYNAMIC_EQUIPMENT_SLOT_WEAPON) == plan.actor) {
+        /* The game may reuse a shield actor address. We already required
+           45 detached frames, then 45 stored frames without an actor. */
+        if (repair_check(&plan, 1) != REPAIR_ACTIVE) {
             stable = 0;
             return;
         }
         if (++stable >= 60) {
+            ZN_LOG("campfire active %s slot=%d life=%d", plan.gear->group, plan.before.index, plan.maximum);
             respond(1);
         }
     }
@@ -281,7 +293,7 @@ static void menu_frame_tick(void) {
     if (v != previous && (v == ASK || v == MENU || v == REQUEST || phase != IDLE)) {
         ZN_LOG("campfire signal %d -> %d stage=%d", previous, v, phase);
     }
-    if (v != REQUEST && phase >= DISARM && phase <= EQUIP) {
+    if (v != request && phase >= DISARM && phase <= EQUIP) {
         interrupt_repair();
         previous = v;
         atomic_store(&prompt, 0);
@@ -301,8 +313,12 @@ static void menu_frame_tick(void) {
             if (!manager || !offer_player || !sdk_player_pos(origin)) {
                 offer_player = 0;
             }
-            valid = offer_player && capture(&plan);
-            ZN_LOG("campfire offer eligible=%d", valid);
+            for (int k = 0; k < GEAR_COUNT; ++k) {
+                eligible[k] = offer_player && capture(&offered[k], k);
+            }
+            valid = eligible[MELEE];
+            plan = offered[MELEE];
+            ZN_LOG("campfire eligible melee=%d bow=%d shield=%d", valid, eligible[BOW_GEAR], eligible[SHIELD_GEAR]);
         }
     } else if (v == CRAFT && phase == OFFER) {
         if (menu_choice() && now < expires && offer_player && offer_player == sdk_player_actor()
@@ -323,8 +339,15 @@ static void menu_frame_tick(void) {
         }
     } else if (phase == OFFER && craft_reply && v == craft_reply) {
         /* The game's answer returns to the same menu, including repeated Craft. */
-    } else if (v == REQUEST) {
+    } else if (choice_kind(v) >= 0) {
         if (phase == OFFER && menu_choice() && now < expires) {
+            int kind = choice_kind(v);
+            request = v;
+            if (kind != MELEE) {
+                plan = offered[kind];
+                valid = eligible[kind];
+            }
+            ZN_LOG("campfire target %s eligible=%d", gear_types[kind].group, valid);
             begin();
         } else if (phase >= DISARM && phase <= EQUIP) {
             step();

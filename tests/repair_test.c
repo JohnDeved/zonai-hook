@@ -4,6 +4,7 @@
 #include <string.h>
 
 static int slot = 7, now = 7, maximum = 15, loading, writes, dirty, missing;
+static enum GearKind kind;
 static uint64_t actor = 33, player = 9;
 static RepairWeapon row = {7, 7, 0, 0, 100, 12, "Weapon_Sword_101", "Item_Ore_D", "None"};
 static RepairWeapon twin = {4, 15, 9, 0, 100, 9, "Weapon_Sword_101", "Item_Ore_B", "None"};
@@ -23,7 +24,7 @@ uint64_t sdk_player_actor(void) {
 }
 
 uint64_t sdk_player_equipped(int s) {
-    assert(s == DYNAMIC_EQUIPMENT_SLOT_WEAPON);
+    assert(s == gear_types[kind].actor_slot);
     return actor;
 }
 
@@ -47,19 +48,22 @@ int call_get_int(const Call *k, const char *name, int *out) {
 }
 
 int sdk_gd_size(const char *p) {
-    assert(!strcmp(p, "Pouch.Weapon.Content"));
+    assert(!strcmp(p, gear_types[kind].content));
     return 20;
 }
 
 static RepairWeapon *at(const char *path) {
     int i = -1;
-    assert(sscanf(path, "Pouch.Weapon.Content[%d]", &i) == 1);
+    size_t n = strlen(gear_types[kind].content);
+    assert(!strncmp(path, gear_types[kind].content, n));
+    if (kind == BOW_GEAR) assert(!strstr(path, "Combined") && !strstr(path, "ExtraLife"));
+    assert(sscanf(path + n, "[%d]", &i) == 1);
     assert(i == 7 || i == 4);
     return i == 7 ? &row : &twin;
 }
 
 int sdk_gd_get_int(const char *p, int *v) {
-    if (!strcmp(p, "Pouch.Weapon.EquipIndex")) {
+    if (!strcmp(p, gear_types[kind].index)) {
         *v = slot;
         return !missing;
     }
@@ -96,13 +100,13 @@ int sdk_gd_get_enum(const char *p, char *v) {
 }
 
 int sdk_gd_set_int(const char *p, int v) {
-    assert(!strcmp(p, "Pouch.Weapon.Content[7].Life") && v == (writes ? 7 : 15));
+    assert(at(p) == &row && !strcmp(p + strlen(gear_types[kind].content), "[7].Life") && v == (writes ? 7 : 15));
     writes++;
     return 1;
 }
 
 void pouch_dirty(int c) {
-    assert(c == POUCH_CATEGORY_WEAPON);
+    assert(c == gear_types[kind].category);
     dirty++;
 }
 
@@ -236,6 +240,37 @@ int main(void) {
     assert(!repair_revert(&plan) && !repair_reverted(&plan));
     row.life = 7;
     assert(repair_reverted(&plan) && writes == 3 && dirty == 3 && !memcmp(&other, &twin, sizeof twin));
+    slot = 7;
+    actor = 33;
+    now = 7;
+    maximum = 15;
+    row = original;
+    strcpy(row.name, "Weapon_Sword_070");
+    assert(!repair_capture(&plan, 7));
+    row = original;
+    row.value = -1;
+    assert(!repair_capture(&plan, 7));
+    assert(!repair_target(&plan, GEAR_COUNT, 7));
+    for (kind = MELEE; kind < GEAR_COUNT; ++kind) {
+        slot = 7;
+        actor = 33;
+        now = 7;
+        maximum = 15;
+        writes = dirty = 0;
+        row = original;
+        if (kind != SHIELD_GEAR) row.fusion[0] = 0;
+        strcpy(row.name, kind == MELEE ? "Weapon_Sword_163" : kind == BOW_GEAR ? "Weapon_Bow_105" : "Weapon_Shield_102");
+        assert(repair_target(&plan, kind, 7));
+        slot = -1;
+        actor = 0;
+        assert(repair_store(&plan) == REPAIR_PENDING);
+        row.life = 15;
+        assert(repair_check(&plan, 0) == REPAIR_STORED);
+        assert(repair_revert(&plan));
+        row.life = 7;
+        assert(repair_reverted(&plan) && writes == 2 && dirty == 2);
+        assert(!memcmp(&other, &twin, sizeof twin));
+    }
     puts("repair guards passed (offline)");
     return 0;
 }

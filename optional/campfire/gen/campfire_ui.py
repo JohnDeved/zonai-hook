@@ -32,6 +32,22 @@ ASK_WAIT = 6  # frames the event waits for the switch's answer before its menu (
 CRAFT_REQUEST, CRAFTED, NO_WOOD, NO_ROOM = -7302, -7303, -7304, -7305  # Craft Arrows: asked, and mods/campfire.c's
 # answers (a wood made into 5 arrows by the game's pouch, no wood, no room for 5 more arrows)
 NEVER_MIND = 1003  # the event's own "Never mind." (EventFlowMsg/DmF_SY_Camp 1003)
+GEAR_CHOICES = (2003, 2004, 2005)
+GEAR_REQUESTS = (REQUEST, -7313, -7314)
+GEAR_LABELS = {
+    "en": ("Melee weapon", "Bow", "Shield"),
+    "de": ("Nahkampfwaffe", "Bogen", "Schild"),
+    "fr": ("Arme de mêlée", "Arc", "Bouclier"),
+    "es": ("Arma cuerpo a cuerpo", "Arco", "Escudo"),
+    "it": ("Arma da mischia", "Arco", "Scudo"),
+    "nl": ("Slagwapen", "Boog", "Schild"),
+    "pt": ("Arma corpo a corpo", "Arco", "Escudo"),
+    "ru": ("Оружие ближнего боя", "Лук", "Щит"),
+    "ja": ("近接武器", "弓", "盾"),
+    "ko": ("근접 무기", "활", "방패"),
+    "cn": ("近战武器", "弓", "盾"),
+    "tw": ("近戰武器", "弓", "盾"),
+}
 CHOICES = (2000, 2001, 2002)  # Rest, Repair Gear, Craft Arrows
 REST, REPAIR, CRAFT, LEAVE = range(4)  # the menu's choices, by EventQueryTalkChoice4's answer
 
@@ -269,7 +285,7 @@ def texts(pack: str) -> dict[str, str]:
 
 def labels() -> list[str]:
     """Every label this mod adds to EventFlowMsg/DmF_SY_Camp (DoCommand_00's PROMPT_LABEL besides)."""
-    return [f"{c:04d}" for c in CHOICES] + list(LABELS.values())
+    return [f"{c:04d}" for c in (*CHOICES, *GEAR_CHOICES)] + list(LABELS.values())
 
 
 def with_messages(pack: str, data: bytes, aligns: dict[str, int]) -> bytes:
@@ -279,6 +295,10 @@ def with_messages(pack: str, data: bytes, aligns: dict[str, int]) -> bytes:
     m = msbt.read(files[MESSAGES])
     for choice, key in zip(CHOICES, ("rest", "repair", "craft")):
         m.add(f"{choice:04d}", raw_text(t[key]))
+    for choice, text in zip(GEAR_CHOICES, GEAR_LABELS[LANGUAGES.get(Path(pack).name[:4], "en")]):
+        if str(choice) in m.labels():
+            raise ValueError("Gear choice collision")
+        m.add(str(choice), raw_text(text))
     for key, label in LABELS.items():
         m.add(label, raw_text(t[key]))
     files[MESSAGES] = msbt.write(m)
@@ -387,15 +407,22 @@ class Menu:
         wait = self.ev.add_action("GameSystemActor", "EventWait", {"IsWaitEnd": True, "Frames": ASK_WAIT}, answered)
         return self.signal_set(ASK, wait)
 
-    def repair(self) -> int:
+    def equipment(self) -> int:
+        pick = self.ev.add_switch("GameSystemActor", "EventQueryTalkChoice4", {}, {})
+        self.ev.events[pick].cases = [(i, self.repair(v)) for i, v in enumerate(GEAR_REQUESTS)]
+        self.ev.events[pick].cases.append((LEAVE, self.menus[REPAIR]))
+        params = talk(self.choice_talk, LABELS["menu"], (*GEAR_CHOICES, NEVER_MIND), 0)
+        return self.ev.add_action("SystemTextNPC", "EventTalk", params, pick)
+
+    def repair(self, request: int) -> int:
         """Only an explicit 1 means success. Allow the native weapon actor to settle."""
         off = self.signal_set(0, self.say("off", REPAIR))
         done = self.signal_is(1, off, self.say("repaired", REPAIR))
         wait = off
         for _ in range(48):
-            check = self.signal_is(REQUEST, done, wait)
+            check = self.signal_is(request, done, wait)
             wait = self.ev.add_action("GameSystemActor", "EventWait", {"IsWaitEnd": True, "Frames": 8}, check)
-        return self.signal_set(REQUEST, wait)
+        return self.signal_set(request, wait)
 
     def craft(self) -> int:
         """Craft Arrows: its first event.
@@ -415,7 +442,7 @@ class Menu:
         ev = self.ev
         ev.events[self.pick].cases = [
             (REST, self.rest),
-            (REPAIR, self.repair()),
+            (REPAIR, self.equipment()),
             (CRAFT, self.craft()),
             (LEAVE, self.leave),
         ]
@@ -492,6 +519,11 @@ MENU = LABELS["menu"]
 REQUESTED, ASKED, TAKEN_BACK = f"{SIGNAL} {REQUEST}", f"{SIGNAL} {ASK}", f"{SIGNAL} 0"
 CRAFTING = f"{SIGNAL} {CRAFT_REQUEST}"
 SCENARIOS: list[tuple[str, list[int], Answer, list[str]]] = [  # what, the picks, the answers, the whole path
+    ("Cancel category", [REPAIR, LEAVE, LEAVE], answers(),
+     [ASKED, f"{MENU} 0>1", f"{MENU} 0>3", f"{MENU} 1>3", "the game's end"]),
+    *((f"Gear {i}", [REPAIR, i, LEAVE], answers(signal=1),
+       [ASKED, f"{MENU} 0>1", f"{MENU} 0>{i}", f"{SIGNAL} {v}", LABELS["repaired"], f"{MENU} 1>3", "the game's end"])
+      for i, v in enumerate(GEAR_REQUESTS[1:], 1)),
     ("on, Rest: the game's own", [REST], answers(), [ASKED, f"{MENU} 0>0", "the game's rest"]),
     ("on, Never mind: the game's end", [LEAVE], answers(), [ASKED, f"{MENU} 0>3", "the game's end"]),
     (
@@ -502,21 +534,21 @@ SCENARIOS: list[tuple[str, list[int], Answer, list[str]]] = [  # what, the picks
     ),
     (
         "Repair Gear, one repaired",
-        [REPAIR, LEAVE],
+        [REPAIR, 0, LEAVE],
         answers(signal=1),
-        [ASKED, f"{MENU} 0>1", REQUESTED, LABELS["repaired"], f"{MENU} 1>3", "the game's end"],
+        [ASKED, f"{MENU} 0>1", f"{MENU} 0>0", REQUESTED, LABELS["repaired"], f"{MENU} 1>3", "the game's end"],
     ),
     (
         "Repair Gear, rejected",
-        [REPAIR, LEAVE],
+        [REPAIR, 0, LEAVE],
         answers(signal=0),
-        [ASKED, f"{MENU} 0>1", REQUESTED, TAKEN_BACK, LABELS["off"], f"{MENU} 1>3", "the game's end"],
+        [ASKED, f"{MENU} 0>1", f"{MENU} 0>0", REQUESTED, TAKEN_BACK, LABELS["off"], f"{MENU} 1>3", "the game's end"],
     ),
     (
         "Repair Gear unanswered (the library out): the request taken back",
-        [REPAIR, LEAVE],
+        [REPAIR, 0, LEAVE],
         answers(signal=REQUEST),
-        [ASKED, f"{MENU} 0>1", REQUESTED, TAKEN_BACK, LABELS["off"], f"{MENU} 1>3", "the game's end"],
+        [ASKED, f"{MENU} 0>1", f"{MENU} 0>0", REQUESTED, TAKEN_BACK, LABELS["off"], f"{MENU} 1>3", "the game's end"],
     ),
     (
         "Craft Arrows, twice",

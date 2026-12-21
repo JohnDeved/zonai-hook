@@ -59,7 +59,7 @@ static int mock_read(uint64_t at, void *out, size_t n) {
 }
 
 int sdk_pouch_equipped(int c) {
-    assert(c == POUCH_CATEGORY_WEAPON);
+    if (c != POUCH_CATEGORY_WEAPON) return -1;
     return equipped_slot;
 }
 
@@ -83,9 +83,9 @@ int sdk_gd_set_int(const char *p, int v) {
     return 1;
 }
 
-int repair_capture(RepairPlan *p, int index) {
+int repair_target(RepairPlan *p, enum GearKind kind, int index) {
     *p = (RepairPlan){
-        .player = 1,
+        .gear = &gear_types[kind], .player = 1,
         .actor = 2,
         .maximum = 15,
         .before = {.index = index, .effect = "None", .name = "Weapon_Sword_101", .fusion = "Item_Ore_D", .life = 7}

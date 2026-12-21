@@ -19,13 +19,13 @@ static uint64_t selection_manager(void) {
     return game_u64(game_global(selection.at.g_pouch_mgr));
 }
 
-static int select_detached(uint64_t manager, int slot) {
+static int select_detached(uint64_t manager, const GearType *g, int slot) {
     int index = 0;
     if (!manager || !selection.pouch_equip_selected || sdk_loading() || !sdk_player_actor() || slot < 0
-        || slot >= sdk_gd_size("Pouch.Weapon.Content") || !sdk_gd_get_int("Pouch.Weapon.EquipIndex", &index)
-        || index != -1 || sdk_player_equipped(DYNAMIC_EQUIPMENT_SLOT_WEAPON) || selection_manager() != manager) {
+        || slot >= sdk_gd_size(g->content) || !sdk_gd_get_int(g->index, &index)
+        || index != -1 || sdk_player_equipped(g->actor_slot) || selection_manager() != manager) {
         return 0;
     }
-    selection.pouch_equip_selected((void *)(uintptr_t)manager, POUCH_CATEGORY_WEAPON, slot, -1);
+    selection.pouch_equip_selected((void *)(uintptr_t)manager, g->category, slot, -1);
     return 1; /* dispatched only; the actor and inventory must still be verified */
 }
