@@ -1,0 +1,109 @@
+/* Main-thread diagnostic only. No name lookup or fallback to another item. */
+#include "repair.h"
+
+#include <string.h>
+
+static int equipped(int index) {
+    int current = -1;
+    return sdk_gd_get_int("Pouch.Weapon.EquipIndex", &current) && current == index;
+}
+
+static int read_weapon(int index, RepairWeapon *item) {
+    char path[SDK_PATH];
+    int valid = 0;
+    *item = (RepairWeapon){.index = index};
+    if (index < 0 || index >= sdk_gd_size("Pouch.Weapon.Content")) {
+        return 0;
+    }
+#define FIELD(get, suffix, dst)                                                 \
+    do {                                                                        \
+        snprintf(path, sizeof path, "Pouch.Weapon.Content[%d]." suffix, index); \
+        if (!get(path, dst))                                                    \
+            return 0;                                                           \
+    } while (0)
+    FIELD(sdk_gd_get_string, "Name", item->name);
+    FIELD(sdk_gd_get_int, "Life", &item->life);
+    FIELD(sdk_gd_get_int, "ExtraLife", &item->extra);
+    FIELD(sdk_gd_get_enum, "Effect.Type", item->effect);
+    FIELD(sdk_gd_get_int, "Effect.Value", &item->value);
+    FIELD(sdk_gd_get_bool, "Combined.IsValid", &valid);
+    if (valid != 1) {
+        return 0;
+    }
+    FIELD(sdk_gd_get_string, "Combined.Name", item->fusion);
+    FIELD(sdk_gd_get_int, "Combined.Life", &item->fused_life);
+    FIELD(sdk_gd_get_int, "Combined.SerialNumber", &item->icon);
+#undef FIELD
+    /* Only the observed case: no outstanding extra durability pool. The icon key is
+       an additional invalidation signal, never a unique identity. */
+    return item->name[0] && item->fusion[0] && item->effect[0] && item->life > 0 && item->extra == 0;
+}
+
+static int life_is(uint64_t actor, int expected, int *maximum) {
+    int now = 0;
+    Call *call = actor ? call_begin("QueryActorLife") : NULL;
+    int ok = call && call_run(call, actor) && call_get_int(call, "Now", &now) && now == expected
+          && call_get_int(call, "Max", maximum);
+    call_end(call);
+    return ok;
+}
+
+static int unchanged(const RepairPlan *p, int expected) {
+    RepairWeapon row;
+    const RepairWeapon *a = &p->before;
+    return !sdk_loading() && p->player && sdk_player_actor() == p->player && read_weapon(a->index, &row)
+        && row.life == expected && row.extra == a->extra && row.value == a->value && row.fused_life == a->fused_life
+        && row.icon == a->icon && !strcmp(row.name, a->name) && !strcmp(row.effect, a->effect)
+        && !strcmp(row.fusion, a->fusion);
+}
+
+int repair_capture(RepairPlan *p, int selected) {
+    *p = (RepairPlan){0};
+    if (sdk_loading() || !equipped(selected) || !read_weapon(selected, &p->before)) {
+        return 0;
+    }
+    p->player = sdk_player_actor();
+    p->actor = sdk_player_equipped(DYNAMIC_EQUIPMENT_SLOT_WEAPON);
+    int matched = life_is(p->actor, p->before.life, &p->maximum) && p->maximum > p->before.life
+               && unchanged(p, p->before.life) && equipped(selected)
+               && sdk_player_equipped(DYNAMIC_EQUIPMENT_SLOT_WEAPON) == p->actor;
+    p->state = matched ? PLAN_CAPTURED : PLAN_EMPTY;
+    return matched;
+}
+
+static int detached(void) {
+    return equipped(-1) && !sdk_player_equipped(DYNAMIC_EQUIPMENT_SLOT_WEAPON);
+}
+
+enum RepairResult repair_store(RepairPlan *p) {
+    char path[SDK_PATH];
+    if (p->state != PLAN_CAPTURED) {
+        return REPAIR_REFUSED;
+    }
+    p->state = PLAN_EMPTY;
+    if (!unchanged(p, p->before.life) || !detached()) {
+        return REPAIR_REFUSED;
+    }
+    snprintf(path, sizeof path, "Pouch.Weapon.Content[%d].Life", p->before.index);
+    if (!sdk_gd_set_int(path, p->maximum)) {
+        return REPAIR_REFUSED;
+    }
+    pouch_dirty(POUCH_CATEGORY_WEAPON);
+    p->state = PLAN_SUBMITTED;
+    return REPAIR_PENDING;
+}
+
+enum RepairResult repair_check(const RepairPlan *p, int active) {
+    int maximum = 0;
+    if (p->state != PLAN_SUBMITTED || !unchanged(p, p->maximum)) {
+        return REPAIR_REFUSED;
+    }
+    if (!active) {
+        return detached() ? REPAIR_STORED : REPAIR_REFUSED;
+    }
+    uint64_t actor = sdk_player_equipped(DYNAMIC_EQUIPMENT_SLOT_WEAPON);
+    return equipped(p->before.index) && life_is(actor, p->maximum, &maximum) && maximum == p->maximum
+                && sdk_player_equipped(DYNAMIC_EQUIPMENT_SLOT_WEAPON) == actor
+             ? REPAIR_ACTIVE
+             : REPAIR_REFUSED;
+}

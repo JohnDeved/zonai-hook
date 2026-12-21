@@ -87,6 +87,8 @@ SAN_hook_test := -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_race_test := -fsanitize=thread
 SAN_sdk_test := -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_pouch_test := -fsanitize=address,undefined -fno-sanitize-recover=all
+SAN_repair_test := $(SAN_pouch_test)
+SRC_repair_test := src/sdk/repair.c
 SAN_icons_test := -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_stowed_gear_test := -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_freecam_test := -fsanitize=address,undefined -fno-sanitize-recover=all
