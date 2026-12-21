@@ -13,7 +13,17 @@ static void quiet(const char *fmt, ...) {
 }
 
 static int mock_read(uint64_t at, void *out, size_t n);
-static const ZNHost host = {.log = quiet, .read = mock_read};
+static int warnings, undo_checks;
+static void notice(const char *owner, const char *key, const char *spec) {
+    (void)owner;
+    assert(!strcmp(key, "campfire-repair"));
+    if (spec) {
+        assert(strstr(spec, "Stopped") && !strstr(spec, "Repaired"));
+        assert(strstr(spec, phase == DISARM ? "Check equipped" : "Check life"));
+        ++warnings;
+    }
+}
+static const ZNHost host = {.hud = notice, .log = quiet, .read = mock_read};
 const ZNHost *zn_host = &host;
 
 int sdk_loading(void) {
@@ -119,6 +129,17 @@ enum RepairResult repair_check(const RepairPlan *p, int active) {
     abort();
 }
 
+int repair_revert(RepairPlan *p) {
+    assert(p == &plan && !loading && phase == STORE);
+    ++undo_checks;
+    return 0;
+}
+
+int repair_reverted(const RepairPlan *p) {
+    (void)p;
+    abort();
+}
+
 static void tick(int signal) {
     value = signal;
     menu_frame_tick();
@@ -190,6 +211,32 @@ int main(void) {
     before = writes;
     tick(REQUEST);
     assert(writes == before);
+    for (int i = 0; i < 7; ++i) {
+        equipped_slot = 7;
+        offer();
+        phase = i == 0 ? DISARM : i == 1 ? EQUIP : STORE;
+        before = writes;
+        on = i != 2;
+        loading = i == 3;
+        if (i == 5) {
+            equipped_slot = 4;
+        }
+        int checks = undo_checks;
+        if (i == 6) {
+            pos = 4;
+        }
+        tick(i == 0 ? MENU : i == 1 ? ASK : i == 4 ? 0 : REQUEST);
+        assert(warnings == i + 1 && !valid);
+        assert(writes == before + (i >= 5));
+        if (i == 6) {
+            assert(undo_checks == checks + 1);
+        }
+        on = 1;
+        loading = 0;
+        tick(REQUEST);
+        assert(warnings == i + 1 && notice_until == UINT64_MAX);
+    }
+    puts("PASS cancel, new event, disable, load, signal loss and target change without resume");
     puts(
         "PASS orphan request, stale/missing prompt, empty slot, replaced slot, location, timeout, fusion, actor, "
         "bonus, load and "

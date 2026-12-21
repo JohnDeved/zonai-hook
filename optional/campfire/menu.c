@@ -40,7 +40,7 @@ static void at_label(ZNContext *c) {
 }
 
 static uint64_t manager, notice_until;
-static int bound;
+static int bound, reverting;
 
 static void clear_notice(void) {
     if (notice_until) {
@@ -62,10 +62,15 @@ static void confirmed(void) {
     notice_until = zn_now_ns() + ZN_S(6);
 }
 
+/* Proximity authorizes forward progress. Leaving the fire must not prevent
+   undoing our own confirmed change to the same still-detached item. */
+static int same_inventory(void) {
+    return !sdk_loading() && sdk_player_actor() == plan.player && manager && selection_manager() == manager;
+}
+
 static int context(void) {
     float here[3];
-    if (sdk_loading() || sdk_player_actor() != plan.player || !sdk_player_pos(here) || !manager
-        || selection_manager() != manager) {
+    if (!same_inventory() || !sdk_player_pos(here)) {
         return 0;
     }
     for (int i = 0; i < 3; i++) {
@@ -76,9 +81,35 @@ static int context(void) {
     return 1;
 }
 
+/* A native action or Life write may already be committed. Never compensate
+   against an unverified slot, or resume a stale request on the next frame. */
+static void interrupt_repair(void) {
+    if (phase < DISARM || phase > EQUIP) {
+        return;
+    }
+    if (phase == STORE && same_inventory() && repair_revert(&plan)) {
+        reverting = 60;
+        ZN_LOG("campfire rollback pending slot=%d", plan.before.index);
+    }
+    ZN_LOG("campfire interrupted stage=%d slot=%d submitted=%d", phase, plan.before.index, phase >= STORE);
+    zn_host->hud(
+        ZN_LIB,
+        "campfire-repair",
+        phase == DISARM
+            ? "{\"label\":\"Stopped\",\"value\":-1,\"text\":\"Check equipped weapon\",\"color\":\"yellow\"}"
+            : "{\"label\":\"Stopped\",\"value\":-1,\"text\":\"Check life and equip\",\"color\":\"yellow\"}"
+    );
+    notice_until = UINT64_MAX; /* acknowledged by opening the next campfire menu */
+    phase = IDLE;
+    valid = 0;
+}
+
 static void respond(int success) {
     int current;
     ZN_LOG("campfire finish stage=%d frames=%d success=%d", phase, elapsed, success);
+    if (!success) {
+        interrupt_repair();
+    }
     phase = DONE;
     if (success) {
         confirmed();
@@ -128,7 +159,13 @@ static void step(void) {
             respond(0);
             return;
         }
-        if (sdk_pouch_equipped(POUCH_CATEGORY_WEAPON) != -1 || sdk_player_equipped(DYNAMIC_EQUIPMENT_SLOT_WEAPON)) {
+        int current = sdk_pouch_equipped(POUCH_CATEGORY_WEAPON);
+        uint64_t actor = sdk_player_equipped(DYNAMIC_EQUIPMENT_SLOT_WEAPON);
+        if ((current != -1 && current != plan.before.index) || (actor && actor != plan.actor)) {
+            respond(0);
+            return;
+        }
+        if (current != -1 || actor) {
             stable = 0;
             return;
         }
@@ -143,7 +180,15 @@ static void step(void) {
         stable = 0;
         ZN_LOG("campfire storage pending");
     } else if (phase == STORE) {
+        if (sdk_pouch_equipped(POUCH_CATEGORY_WEAPON) != -1 || sdk_player_equipped(DYNAMIC_EQUIPMENT_SLOT_WEAPON)) {
+            respond(0);
+            return;
+        }
         if (repair_check(&plan, 0) != REPAIR_STORED) {
+            if (stable) {
+                respond(0);
+                return;
+            }
             stable = 0;
             return;
         }
@@ -171,11 +216,33 @@ static void step(void) {
 
 static void menu_frame_tick(void) {
     uint64_t now = zn_now_ns();
+    if (reverting) {
+        /* Observe only. Do not retry or process a new offer during rollback. */
+        if (!same_inventory()) {
+            reverting = 0;
+        } else if (repair_reverted(&plan)) {
+            ZN_LOG("campfire rollback verified slot=%d life=%d", plan.before.index, plan.before.life);
+            zn_host->hud(
+                ZN_LIB, "campfire-repair",
+                "{\"label\":\"Stopped\",\"value\":-1,\"text\":\"Undone. Check gear\",\"color\":\"yellow\"}"
+            );
+            reverting = 0;
+        } else {
+            --reverting;
+        }
+        atomic_store(&prompt, 0);
+        previous = 0;
+        phase = IDLE;
+        return;
+    }
     if (notice_until && now >= notice_until) {
         clear_notice();
     }
     if (!*enabled || sdk_loading()) {
-        clear_notice();
+        interrupt_repair();
+        if (notice_until != UINT64_MAX) {
+            clear_notice();
+        }
         phase = IDLE;
         previous = 0;
         atomic_store(&prompt, 0);
@@ -195,12 +262,19 @@ static void menu_frame_tick(void) {
     }
     int v = 0;
     if (!sdk_gd_get_int(signal_path, &v)) {
+        interrupt_repair();
         phase = IDLE;
         previous = 0;
         return;
     }
     if (v != previous && (v == ASK || v == MENU || v == REQUEST || phase != IDLE)) {
         ZN_LOG("campfire signal %d -> %d stage=%d", previous, v, phase);
+    }
+    if (v != REQUEST && phase >= DISARM && phase <= EQUIP) {
+        interrupt_repair();
+        previous = v;
+        atomic_store(&prompt, 0);
+        return;
     }
     if (v == ASK && previous != ASK) {
         uint64_t seen = atomic_exchange(&prompt, 0);
@@ -224,7 +298,7 @@ static void menu_frame_tick(void) {
         } else if (phase != DONE) {
             phase = IDLE; /* No handshake: leave even the shared signal untouched. */
         }
-    } else if ((v != ASK && v != MENU) || (phase >= DISARM && phase <= EQUIP)) {
+    } else if (v != ASK && v != MENU) {
         phase = IDLE;
     }
     previous = v;

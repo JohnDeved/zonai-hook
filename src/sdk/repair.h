@@ -15,7 +15,8 @@ typedef struct {
     enum {
         PLAN_EMPTY,
         PLAN_CAPTURED,
-        PLAN_SUBMITTED
+        PLAN_SUBMITTED,
+        PLAN_REVERTING
     } state;
 } RepairPlan;
 
@@ -29,3 +30,5 @@ enum RepairResult {
 int repair_capture(RepairPlan *plan, int selected);
 enum RepairResult repair_store(RepairPlan *plan);
 enum RepairResult repair_check(const RepairPlan *plan, int active);
+int repair_revert(RepairPlan *plan);
+int repair_reverted(const RepairPlan *plan);

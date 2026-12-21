@@ -96,7 +96,7 @@ int sdk_gd_get_enum(const char *p, char *v) {
 }
 
 int sdk_gd_set_int(const char *p, int v) {
-    assert(!strcmp(p, "Pouch.Weapon.Content[7].Life") && v == 15);
+    assert(!strcmp(p, "Pouch.Weapon.Content[7].Life") && v == (writes ? 7 : 15));
     writes++;
     return 1;
 }
@@ -121,6 +121,13 @@ int main(void) {
     slot = 7;
     actor = 33;
     strcpy(row.effect, "DurabilityUp");
+    assert(!repair_capture(&plan, 7));
+    row = original;
+    strcpy(row.effect, "AttackUpPlus");
+    row.value = 7;
+    assert(!repair_capture(&plan, 7));
+    row = original;
+    row.extra = 3;
     assert(!repair_capture(&plan, 7));
     row = original;
     now = 6;
@@ -201,6 +208,34 @@ int main(void) {
     now = 15;
     assert(repair_check(&plan, 1) == REPAIR_ACTIVE);
     assert(writes == 1 && dirty == 1 && !memcmp(&other, &twin, sizeof twin));
+    assert(!repair_revert(&plan));
+    slot = -1;
+    actor = 0;
+    row.icon++;
+    assert(!repair_revert(&plan));
+    row.icon--;
+    row.value++;
+    assert(!repair_revert(&plan));
+    row.value--;
+    loading = 1;
+    assert(!repair_revert(&plan));
+    loading = 0;
+    RepairPlan switched = plan;
+    slot = 4;
+    actor = 44;
+    row.fusion[0] = 'X';
+    assert(!repair_revert(&switched));
+    row.fusion[0] = 'I';
+    assert(repair_revert(&switched));
+    row.life = 7;
+    assert(repair_reverted(&switched) && !memcmp(&other, &twin, sizeof twin));
+    row.life = 15;
+    slot = -1;
+    actor = 0;
+    assert(repair_revert(&plan));
+    assert(!repair_revert(&plan) && !repair_reverted(&plan));
+    row.life = 7;
+    assert(repair_reverted(&plan) && writes == 3 && dirty == 3 && !memcmp(&other, &twin, sizeof twin));
     puts("repair guards passed (offline)");
     return 0;
 }

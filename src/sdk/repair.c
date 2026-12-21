@@ -107,3 +107,46 @@ enum RepairResult repair_check(const RepairPlan *p, int active) {
              ? REPAIR_ACTIVE
              : REPAIR_REFUSED;
 }
+
+/* The request has already observed both an empty index and no actor before
+   storing. A subsequent native selection can publish its index before its
+   actor appears. Only undo our old, inactive row. Never select anything on
+   cancellation or infer the target from a name or the new active actor. */
+static int inactive_target(const RepairPlan *p, int life) {
+    int index = -1;
+    if (!unchanged(p, life) || !sdk_gd_get_int("Pouch.Weapon.EquipIndex", &index)) {
+        return 0;
+    }
+    if (index == -1) {
+        return detached();
+    }
+    if (index < 0 || index == p->before.index || index >= sdk_gd_size("Pouch.Weapon.Content")) {
+        return 0;
+    }
+    char path[SDK_PATH];
+    int other_life = 0;
+    snprintf(path, sizeof path, "Pouch.Weapon.Content[%d].Life", index);
+    return sdk_gd_get_int(path, &other_life) && other_life > 0 && equipped(index);
+}
+
+/* Cancellation before native equip only. Never write to a changed row, to an
+   active weapon or after loading. A submitted change still needs readback. */
+int repair_revert(RepairPlan *p) {
+    char path[SDK_PATH];
+    if (p->state != PLAN_SUBMITTED || p->before.life <= 0 || p->before.life >= p->maximum
+        || !inactive_target(p, p->maximum)) {
+        return 0;
+    }
+    p->state = PLAN_EMPTY;
+    snprintf(path, sizeof path, "Pouch.Weapon.Content[%d].Life", p->before.index);
+    if (!sdk_gd_set_int(path, p->before.life)) {
+        return 0;
+    }
+    pouch_dirty(POUCH_CATEGORY_WEAPON);
+    p->state = PLAN_REVERTING;
+    return 1;
+}
+
+int repair_reverted(const RepairPlan *p) {
+    return p->state == PLAN_REVERTING && inactive_target(p, p->before.life);
+}
