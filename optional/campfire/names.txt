@@ -1,1 +1,2 @@
 main+0x2191afc docommand_killtime_label 0x91319108
+main+0x20a1128 pouch_equip_selected 0xa9be7bfd

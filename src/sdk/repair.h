@@ -1,8 +1,7 @@
 #pragma once
 #include "sdk_int.h"
 
-/* Internal only. No native, script or campfire entry until an exact equipment dispatcher
-   and a frame/load boundary for this transaction have been verified. */
+/* Internal to the SDK and the optional campfire module. */
 typedef struct {
     int index, life, extra, value, fused_life, icon;
     char name[SDK_NAME], fusion[SDK_NAME], effect[SDK_NAME];

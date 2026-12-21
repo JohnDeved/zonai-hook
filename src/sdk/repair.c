@@ -1,4 +1,4 @@
-/* Main-thread diagnostic only. No name lookup or fallback to another item. */
+/* Main-thread weapon repair. No name lookup or fallback to another item. */
 #include "repair.h"
 
 #include <string.h>
@@ -27,16 +27,16 @@ static int read_weapon(int index, RepairWeapon *item) {
     FIELD(sdk_gd_get_enum, "Effect.Type", item->effect);
     FIELD(sdk_gd_get_int, "Effect.Value", &item->value);
     FIELD(sdk_gd_get_bool, "Combined.IsValid", &valid);
-    if (valid != 1) {
-        return 0;
+    if (valid == 1) {
+        FIELD(sdk_gd_get_string, "Combined.Name", item->fusion);
+        FIELD(sdk_gd_get_int, "Combined.Life", &item->fused_life);
+        FIELD(sdk_gd_get_int, "Combined.SerialNumber", &item->icon);
     }
-    FIELD(sdk_gd_get_string, "Combined.Name", item->fusion);
-    FIELD(sdk_gd_get_int, "Combined.Life", &item->fused_life);
-    FIELD(sdk_gd_get_int, "Combined.SerialNumber", &item->icon);
 #undef FIELD
-    /* Only the observed case: no outstanding extra durability pool. The icon key is
-       an additional invalidation signal, never a unique identity. */
-    return item->name[0] && item->fusion[0] && item->effect[0] && item->life > 0 && item->extra == 0;
+    /* Do not guess how an outstanding fusion life pool or a durability bonus is spent. */
+    int fused = valid == 1 && item->fusion[0] && !strcmp(item->effect, "None") && item->value == 0;
+    int attack = valid == 0 && !strcmp(item->effect, "AttackUpPlus") && item->value > 0;
+    return item->name[0] && item->life > 0 && item->extra == 0 && (fused || attack);
 }
 
 static int life_is(uint64_t actor, int expected, int *maximum) {

@@ -5,14 +5,15 @@
 #include <stdlib.h>
 static uint32_t on = 1;
 static int value, writes, loading;
-static const char *cursor = "Weapon 7";
+static int equipped_slot = 7;
 static float pos;
 
 static void quiet(const char *fmt, ...) {
     (void)fmt;
 }
 
-static const ZNHost host = {.log = quiet};
+static int mock_read(uint64_t at, void *out, size_t n);
+static const ZNHost host = {.log = quiet, .read = mock_read};
 const ZNHost *zn_host = &host;
 
 int sdk_loading(void) {
@@ -34,14 +35,22 @@ int sdk_player_pos(float *v) {
     return 1;
 }
 
-int sdk_pouch_cursor(char *s) {
-    strcpy(s, cursor);
+int sdk_gd_size(const char *path) {
+    (void)path;
+    return 20;
+}
+
+static int mock_read(uint64_t at, void *out, size_t n) {
+    (void)at;
+    uint64_t manager_value = 27;
+    assert(n == 8);
+    memcpy(out, &manager_value, n);
     return 1;
 }
 
 int sdk_pouch_equipped(int c) {
     assert(c == POUCH_CATEGORY_WEAPON);
-    return 7;
+    return equipped_slot;
 }
 
 int sdk_msg_text(const char *f, const char *l, char *o) {
@@ -125,6 +134,8 @@ static void offer(void) {
 
 int main(void) {
     enabled = &on;
+    bound = 1;
+    selection.at.g_pouch_mgr = 0x39601e8;
     atomic_store(&label, 1);
     tick(REQUEST);
     tick(ASK);
@@ -137,16 +148,16 @@ int main(void) {
     tick(REQUEST);
     assert(writes == 0);
     for (int i = 0; i < 7; i++) {
-        cursor = "Weapon 7";
+        equipped_slot = 7;
         pos = 0;
         offer();
         assert(valid);
         switch (i) {
             case 0:
-                cursor = "Bow 7";
+                equipped_slot = -1;
                 break;
             case 1:
-                cursor = "Weapon 4";
+                equipped_slot = 4;
                 break;
             case 2:
                 pos = 3;
@@ -180,7 +191,8 @@ int main(void) {
     tick(REQUEST);
     assert(writes == before);
     puts(
-        "PASS orphan request, stale/missing prompt, category, slot, location, timeout, fusion, actor, bonus, load and "
+        "PASS orphan request, stale/missing prompt, empty slot, replaced slot, location, timeout, fusion, actor, "
+        "bonus, load and "
         "Craft"
     );
 }

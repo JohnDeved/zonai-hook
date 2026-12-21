@@ -1,6 +1,7 @@
 /* Linked only in the optional campfire build. The game's KillTime prompt and event own
    the menu. A repair requires a fresh prompt, an answered ASK, then the Repair choice. */
 #include "sdk/repair.h"
+#include "selection.h"
 
 #include <math.h>
 #include <stdatomic.h>
@@ -38,16 +39,33 @@ static void at_label(ZNContext *c) {
     }
 }
 
-static int same_cursor(int slot) {
-    char expected[SDK_NAME], cur[SDK_NAME];
-    snprintf(expected, sizeof expected, "Weapon %d", slot);
-    return slot >= 0 && sdk_pouch_cursor(cur) && !strcmp(expected, cur);
+static uint64_t manager, notice_until;
+static int bound;
+
+static void clear_notice(void) {
+    if (notice_until) {
+        zn_host->hud(ZN_LIB, "campfire-repair", NULL);
+    }
+    notice_until = 0;
+}
+
+static void confirmed(void) {
+    char spec[128];
+    snprintf(
+        spec,
+        sizeof spec,
+        "{\"label\":\"Repaired\",\"value\":1,\"text\":\"%d/%d\",\"color\":\"green\"}",
+        plan.maximum,
+        plan.maximum
+    );
+    zn_host->hud(ZN_LIB, "campfire-repair", spec);
+    notice_until = zn_now_ns() + ZN_S(6);
 }
 
 static int context(void) {
     float here[3];
-    if (sdk_loading() || sdk_player_actor() != plan.player || !sdk_player_pos(here)
-        || !same_cursor(plan.before.index)) {
+    if (sdk_loading() || sdk_player_actor() != plan.player || !sdk_player_pos(here) || !manager
+        || selection_manager() != manager) {
         return 0;
     }
     for (int i = 0; i < 3; i++) {
@@ -62,6 +80,9 @@ static void respond(int success) {
     int current;
     ZN_LOG("campfire finish stage=%d frames=%d success=%d", phase, elapsed, success);
     phase = DONE;
+    if (success) {
+        confirmed();
+    }
     if (sdk_gd_get_int(signal_path, &current) && current == REQUEST) {
         (void)sdk_gd_set_int(signal_path, success ? 1 : REFUSED);
     }
@@ -69,8 +90,7 @@ static void respond(int success) {
 
 static int capture(RepairPlan *out) {
     int index = sdk_pouch_equipped(POUCH_CATEGORY_WEAPON);
-    return same_cursor(index) && repair_capture(out, index) && strcmp(out->before.name, "Weapon_Sword_070")
-        && !strcmp(out->before.effect, "None") && !out->before.value;
+    return index >= 0 && repair_capture(out, index) && strcmp(out->before.name, "Weapon_Sword_070");
 }
 
 static void begin(void) {
@@ -130,9 +150,7 @@ static void step(void) {
         if (++stable < 45) {
             return;
         }
-        if (!same_cursor(plan.before.index)
-            || node_run_text("OneShotEquipActiveEquipmentFromPouch", "", plan.player, message, sizeof message, 0)
-                   != 1) {
+        if (!select_detached(manager, plan.before.index)) {
             respond(0);
             return;
         }
@@ -153,7 +171,11 @@ static void step(void) {
 
 static void menu_frame_tick(void) {
     uint64_t now = zn_now_ns();
+    if (notice_until && now >= notice_until) {
+        clear_notice();
+    }
     if (!*enabled || sdk_loading()) {
+        clear_notice();
         phase = IDLE;
         previous = 0;
         atomic_store(&prompt, 0);
@@ -187,7 +209,9 @@ static void menu_frame_tick(void) {
             phase = OFFER;
             elapsed = 0;
             expires = now + ZN_S(90);
-            valid = sdk_player_pos(origin) && capture(&plan);
+            clear_notice();
+            manager = bound ? selection_manager() : 0;
+            valid = manager && sdk_player_pos(origin) && capture(&plan);
             ZN_LOG("campfire offer eligible=%d", valid);
         }
     } else if (v == REQUEST) {
@@ -210,6 +234,8 @@ static const ZNSite sites[] = {ZN_AFTER("docommand_killtime_label", at_label, ZN
 
 ZN_MOD(campfire, 80, "campfire", "Campfire menu: Rest and Repair Gear", "Campfire", NULL) {
     enabled = h->sw("campfire");
+    bound = selection_init() && h->hud;
+    ZN_LOG("campfire exact selection ready=%d", bound);
     h->on_frame(menu_frame_tick);
     return ZN_SITES(sites);
 }
