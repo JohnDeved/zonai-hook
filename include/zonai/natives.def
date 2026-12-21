@@ -236,3 +236,6 @@ NATIVE(quest, clear, int, (const char *expected), "i:s",
 NATIVE(pouch, material_page, int, (int first, int *next, char *rows), "i:iIT",
        "material stock from slot first as lines \"index name count\" including stacks after gaps. Continue at next "
        "until -1 in the same main-thread handler. Returns 0 during a load or for an invalid page")
+NATIVE(actor, spawn_awake, int, (const char *name, const float *xyz), "i:sv",
+       "request an awake Item_Fruit_A or SkyObj_Pot_A_M_Act_01 at a clear point 0.5 to 5 metres from the player. "
+       "1 accepted, 0 refused. No terrain check, completion guarantee or request ID. Requires the matching SDK")

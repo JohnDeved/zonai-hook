@@ -18,6 +18,7 @@ Using it from a mod: [docs/c/services.md](../../docs/c/services.md#the-sdk), [ga
 | `memory.c` | the `mem` natives: the game's memory read through the host's fault-safe read, written with `mach_vm_write` where it is writable (`game.mem` in scripts) |
 | `sdk_int.h` | what the SDK's files share: each native declared as `sdk_<area>_<name>` from `natives.def`, and each file's entry points |
 | `natives.c` | the natives on the game's script nodes and the actor manager: the pouch's count and add, the node natives, the player's actor and position, actors by name, a game data name's hash |
+| `spawn.h` | direct actor type and range checks and the awake creation argument |
 | `world.c` | the natives on the game's own functions: the pouch's items (through game data paths) and its calls (use, remove, destroy the fused material, the menu's cursor), the player's equipment, an actor's position, spawning actors, a message's text |
 | `gamedata.c` | game data by path (`gd.*`): a path resolved through the game's own struct, field and array getters, read and written with its getters and setters |
 | `enums.c` | the game's enums by name from `<data>/zonai/enums.txt` (`enums.*`, enum arguments by member name, game data enums by member), and the murmur3 hash the game names things with |

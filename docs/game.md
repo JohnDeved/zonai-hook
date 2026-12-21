@@ -123,6 +123,25 @@ if (sdk->player_pos(p)) {
 }
 ```
 
+#### Opt in to awake creation
+
+The original `actor.spawn` keeps its existing names, coordinates and initialization. Its accepted requests
+may leave a sleeping actor. For an awake apple or pot use the matching SDK and scripts builds together.
+C mods must use the extended SDK table only with this SDK build or a compatible successor.
+
+`actor.spawn_awake` accepts `Item_Fruit_A` and `SkyObj_Pot_A_M_Act_01` at finite world coordinates 0.5 to 5 metres
+from the player. Choose a clear point above solid ground. The SDK checks distance only and refuses during loading.
+A return of 0 means refused. A return of 1 means the game accepted the request. Creation happens later.
+
+For a controlled test, check that the name is absent before requesting it. After the game advances, check the new
+actor's name and position together, then verify that it is visible and can be picked up. A name lookup alone cannot
+attribute an actor to a request, especially with other objects of the same type nearby. No request handle is issued.
+
+```ts
+const pos = game.player.pos();
+if (pos) game.actor.spawn_awake("Item_Fruit_A", game.vec.add(pos, [1.5, 1, 0]));
+```
+
 ### Life and stamina
 
 The player's own, in its components (game data's `PlayerStatus.Life` and `.Stamina` are copies the game writes from

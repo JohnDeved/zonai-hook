@@ -429,3 +429,9 @@ Arguments: float; returns int.
 
 Arguments: string; returns actor (a pointer; the socket and JavaScript take `player`).
 
+## actor.spawn_awake
+
+`int actor_spawn_awake(const char *name, const float *xyz)`: request an awake Item_Fruit_A or SkyObj_Pot_A_M_Act_01 at a clear point 0.5 to 5 metres from the player. 1 accepted, 0 refused. No terrain check, completion guarantee or request ID. Requires the matching SDK.
+
+Arguments: string, float[3] (x,y,z; [x, y, z] in JavaScript); returns int.
+

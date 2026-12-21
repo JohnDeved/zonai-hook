@@ -7,6 +7,7 @@
    address and undefined-behaviour sanitizers. */
 #include "lib/natives_call.h"
 #include "sdk/sdk_int.h"
+#include "sdk/spawn.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -628,6 +629,37 @@ static void vitals(void) {
     player_here = 0;
 }
 
+static void spawn(void) {
+    uint8_t arg[CREATE_ARG];
+    const float p[] = {1, 2, 3};
+    float at[] = {2, 2, 3};
+    check("spawn types", spawn_type("Item_Fruit_A") && spawn_type("SkyObj_Pot_A_M_Act_01"));
+    check(
+        "reject other types",
+        !spawn_type("Item_Fruit_B") && !spawn_type("Item_Fruit_A ") && !spawn_type("") && !spawn_type(NULL)
+    );
+    check("missing or overlapping", !spawn_arg(arg, NULL, p) && !spawn_arg(arg, at, NULL) && !spawn_arg(arg, p, p));
+    memset(arg, 0xff, sizeof arg);
+    check("near point", spawn_arg(arg, at, p) && !memcmp(arg, at, sizeof at));
+    check("awake without a drop owner", arg[0x48] == 0 && arg[0x90] == 7 && arg[0x4c] == 1 && arg[0x4f] == 1);
+    for (int i = 0x58; i < 0x90; i++) {
+        check("no borrowed initialization data", arg[i] == 0);
+    }
+    at[0] = 1.5F;
+    check("inner edge", spawn_arg(arg, at, p));
+    at[0] = 6;
+    check("outer edge", spawn_arg(arg, at, p));
+    at[0] = 6.01F;
+    check("out of range", !spawn_arg(arg, at, p));
+    for (int i = 0; i < 3; i++) {
+        memcpy(at, p, sizeof at);
+        at[i] = NAN;
+        check("reject NaN", !spawn_arg(arg, at, p));
+        at[i] = INFINITY;
+        check("reject infinity", !spawn_arg(arg, at, p));
+    }
+}
+
 int main(void) {
     static ZNHost h;
     snprintf(dir, sizeof dir, "/tmp/sdk_test.%d", (int)getpid());
@@ -645,6 +677,7 @@ int main(void) {
     invoker();
     store();
     enums();
+    spawn();
     frames();
     typed_calls();
     kinds();

@@ -1,22 +1,14 @@
 /* The natives on the game's own functions (data/names.txt): the pouch's items (game data paths, gamedata.c) and its
    calls, the player's equipment, an actor's position, spawning actors, localized text. */
 #include "sdk_int.h"
+#include "spawn.h"
 
 #include <stdatomic.h>
 #include <string.h>
 
 enum {
-    CREATE_ARG = 0x98,   /* actor_request_create's argument block */
-    CREATE_ROT = 0xc,    /* Matrix33f, row-major */
-    CREATE_SCALE = 0x30, /* float[3] */
-    CREATE_LABEL = 0x40, /* const char * */
-    CREATE_FLAG = 0x48,  /* u8 (callers: 1) */
-    CREATE_FLAGS = 0x4c, /* u8[4] (callers: 1) */
-    CREATE_VALID = 0x90, /* which of position, rotation, scale it has */
-    CREATE_HAS_ALL = 7,  /* 1 position, 2 rotation, 4 scale */
-    PRIORITY = 1,        /* the queue most callers use */
-    TAG = 0x0e,          /* a message's tag: TAG, group, type, size, size bytes */
-    TAG_END = 0x0f,      /* a tag's end: TAG_END, group, type */
+    TAG = 0x0e,     /* a message's tag: TAG, group, type, size, size bytes */
+    TAG_END = 0x0f, /* a tag's end: TAG_END, group, type */
     TAG_UNITS = 4,
     TAG_END_UNITS = 3,
     MSG_UNITS = 2048, /* a message's UTF-16 units read at most */
@@ -273,12 +265,32 @@ int sdk_actor_spawn(const char *name, const float *xyz) {
     memcpy(arg + CREATE_ROT, rot, sizeof rot);
     memcpy(arg + CREATE_SCALE, scale, sizeof scale);
     memcpy(arg + CREATE_LABEL, &label, 8);
-    arg[CREATE_FLAG] = 1;
+    arg[CREATE_IS_SLEEP] = 1;
     memset(arg + CREATE_FLAGS, 1, 4);
     memcpy(arg + CREATE_VALID, &valid, 4);
     const uint64_t ok = create(creator, &name, arg, NULL, PRIORITY, 0, 0, 0, 0, &err, NULL);
     if (!(ok & 1)) {
         ZN_LOG("actor.spawn %s: the game said no (%u)", name, err);
+    }
+    return (int)(ok & 1);
+}
+
+int sdk_actor_spawn_awake(const char *name, const float *xyz) {
+    uint8_t arg[CREATE_ARG];
+    float player[3];
+    if (!spawn_type(name) || sdk_loading() || !sdk_player_actor() || !sdk_player_pos(player)
+        || !spawn_arg(arg, xyz, player)) {
+        return 0;
+    }
+    uint32_t err = 0;
+    __typeof__(world.actor_request_create) create = world.actor_request_create;
+    const uint64_t creator = game_global(world.at.g_actor_creator);
+    if (!create || !creator || sdk_loading()) {
+        return 0;
+    }
+    const uint64_t ok = create(creator, &name, arg, NULL, PRIORITY, 0, 0, 0, 0, &err, NULL);
+    if (!(ok & 1)) {
+        ZN_LOG("actor.spawn_awake %s: the game said no (%u)", name, err);
     }
     return (int)(ok & 1);
 }
