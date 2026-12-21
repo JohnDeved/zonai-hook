@@ -1,16 +1,57 @@
 /* Main-thread equipment repair. No name lookup or fallback to another item. */
 #include "repair.h"
 
+#include <stdlib.h>
 #include <string.h>
+
+/* ---- an item's life when new ---- */
+enum { LIMITS = 320 };
+
+static struct {
+    char name[SDK_NAME];
+    int life;
+} limits[LIMITS];
+
+static int nlimits;
+
+int repair_limits(const char *path) {
+    char line[SDK_NAME + 32];
+    FILE *f = fopen(path, "r");
+    nlimits = 0;
+    if (!f) {
+        return -1;
+    }
+    while (nlimits < LIMITS && fgets(line, sizeof line, f)) {
+        char *space = strchr(line, ' ');
+        const long life = space ? strtol(space + 1, NULL, 10) : 0;
+        if (!space || space == line || space - line >= SDK_NAME || life <= 0 || life > 9999) {
+            continue;
+        }
+        *space = 0;
+        snprintf(limits[nlimits].name, SDK_NAME, "%s", line);
+        limits[nlimits++].life = (int)life;
+    }
+    (void)fclose(f);
+    return nlimits;
+}
+
+int repair_limit(const char *name) {
+    for (int i = 0; i < nlimits; i++) {
+        if (!strcmp(limits[i].name, name)) {
+            return limits[i].life;
+        }
+    }
+    return 0;
+}
 
 static int equipped(const GearType *g, int index) {
     int current = -1;
     return sdk_gd_get_int(g->index, &current) && current == index;
 }
 
-static int read_item(const GearType *g, int index, RepairWeapon *item) {
+/* a place as the game data has it: 1, or 0 when it cannot be read (its name "" for a free one) */
+static int read_row(const GearType *g, int index, RepairWeapon *item) {
     char path[SDK_PATH];
-    int valid = 0;
     *item = (RepairWeapon){.index = index};
     if (index < 0 || index >= sdk_gd_size(g->content)) {
         return 0;
@@ -22,25 +63,58 @@ static int read_item(const GearType *g, int index, RepairWeapon *item) {
             return 0;                                                           \
     } while (0)
     FIELD(sdk_gd_get_string, "Name", item->name);
+    if (!item->name[0]) {
+        return 1;
+    }
     FIELD(sdk_gd_get_int, "Life", &item->life);
 
     FIELD(sdk_gd_get_enum, "Effect.Type", item->effect);
     FIELD(sdk_gd_get_int, "Effect.Value", &item->value);
     if (g->category != POUCH_CATEGORY_BOW) {
         FIELD(sdk_gd_get_int, "ExtraLife", &item->extra);
-        FIELD(sdk_gd_get_bool, "Combined.IsValid", &valid);
+        FIELD(sdk_gd_get_bool, "Combined.IsValid", &item->fused);
     }
-    if (valid == 1) {
+    if (item->fused == 1) {
         FIELD(sdk_gd_get_string, "Combined.Name", item->fusion);
         FIELD(sdk_gd_get_int, "Combined.Life", &item->fused_life);
         FIELD(sdk_gd_get_int, "Combined.SerialNumber", &item->icon);
     }
 #undef FIELD
-    /* Do not guess how an outstanding fusion life pool or a durability bonus is spent. */
-    int plain = (valid == 0 || (valid == 1 && item->fusion[0])) && !strcmp(item->effect, "None") && item->value == 0;
-    int attack = g->category == POUCH_CATEGORY_WEAPON && valid == 0 && !strcmp(item->effect, "AttackUpPlus") && item->value > 0;
-    return item->name[0] && item->life > 0 && item->extra == 0 && strcmp(item->name, "Weapon_Sword_070")
-        && (plain || attack);
+    return 1;
+}
+
+/* Do not guess how an outstanding fusion life pool or a durability bonus is spent. */
+static enum RepairBar excluded(const GearType *g, const RepairWeapon *item) {
+    const int none = !strcmp(item->effect, "None") && item->value == 0;
+    const int fusion = item->fused == 0 || (item->fused == 1 && item->fusion[0]);
+    if (!strcmp(item->name, "Weapon_Sword_070")) {
+        return BAR_MASTER;
+    }
+    if (item->extra != 0) {
+        return BAR_EXTRA;
+    }
+    if (!strncmp(item->effect, "DurabilityUp", 12)) {
+        return BAR_DURABILITY;
+    }
+    if (none && fusion) {
+        return item->life > 0 ? BAR_NONE : BAR_UNKNOWN;
+    }
+    const int attack = g->category == POUCH_CATEGORY_WEAPON && item->fused == 0 && !strcmp(item->effect, "AttackUpPlus")
+                    && item->value > 0;
+    if (!attack) {
+        return BAR_BONUS;
+    }
+    return item->life > 0 ? BAR_NONE : BAR_UNKNOWN;
+}
+
+static int read_item(const GearType *g, int index, RepairWeapon *item) {
+    return read_row(g, index, item) && item->name[0] && excluded(g, item) == BAR_NONE;
+}
+
+static int same_row(const RepairWeapon *a, const RepairWeapon *b, int life) {
+    return b->index == a->index && b->life == life && b->extra == a->extra && b->value == a->value
+        && b->fused == a->fused && b->fused_life == a->fused_life && b->icon == a->icon && !strcmp(b->name, a->name)
+        && !strcmp(b->effect, a->effect) && !strcmp(b->fusion, a->fusion);
 }
 
 static int life_is(uint64_t actor, int expected, int *maximum) {
@@ -54,11 +128,65 @@ static int life_is(uint64_t actor, int expected, int *maximum) {
 
 static int unchanged(const RepairPlan *p, int expected) {
     RepairWeapon row;
-    const RepairWeapon *a = &p->before;
-    return !sdk_loading() && p->player && sdk_player_actor() == p->player && read_item(p->gear, a->index, &row)
-        && row.life == expected && row.extra == a->extra && row.value == a->value && row.fused_life == a->fused_life
-        && row.icon == a->icon && !strcmp(row.name, a->name) && !strcmp(row.effect, a->effect)
-        && !strcmp(row.fusion, a->fusion);
+    return !sdk_loading() && p->player && sdk_player_actor() == p->player && read_item(p->gear, p->before.index, &row)
+        && same_row(&p->before, &row, expected);
+}
+
+/* ---- a whole category ---- */
+/* what the item in a place could be repaired to (an equipped one: as its actor has it), and why not */
+static void judge(RepairShelf *s, const GearType *g, int i) {
+    const RepairWeapon *item = &s->row[i];
+    int maximum = 0;
+    s->bar[i] = excluded(g, item);
+    s->maximum[i] = repair_limit(item->name);
+    if (s->bar[i] != BAR_NONE) {
+        return;
+    }
+    if (i == s->equip) {
+        s->maximum[i] = life_is(sdk_player_equipped(g->actor_slot), item->life, &maximum) ? maximum : 0;
+    }
+    if (s->maximum[i] <= 0) {
+        s->bar[i] = BAR_UNKNOWN;
+    } else if (item->life >= s->maximum[i]) {
+        s->bar[i] = BAR_FULL;
+    }
+}
+
+int repair_shelf(RepairShelf *s, enum GearKind kind) {
+    *s = (RepairShelf){.equip = -1};
+    if ((unsigned)kind >= GEAR_COUNT || sdk_loading() || !sdk_player_actor()) {
+        return 0;
+    }
+    const GearType *g = &gear_types[kind];
+    const int size = sdk_gd_size(g->content);
+    if (size <= 0 || size > SHELF || !sdk_gd_get_int(g->index, &s->equip) || s->equip >= size) {
+        return 0;
+    }
+    for (int i = 0; i < size; i++) {
+        if (!read_row(g, i, &s->row[i])) {
+            if (!s->row[i].name[0]) {
+                return 0;
+            }
+            snprintf(s->row[i].effect, SDK_NAME, "?"); /* one place not understood: listed, never repaired */
+            s->bar[i] = BAR_UNKNOWN;
+        } else if (s->row[i].name[0]) {
+            judge(s, g, i);
+        }
+    }
+    s->size = size;
+    return 1;
+}
+
+int repair_shelf_same(const RepairShelf *was, const RepairShelf *now, int index, int life) {
+    if (was->size <= 0 || was->size != now->size || was->equip != now->equip) {
+        return 0;
+    }
+    for (int i = 0; i < was->size; i++) {
+        if (!same_row(&was->row[i], &now->row[i], i == index ? life : was->row[i].life)) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 int repair_capture(RepairPlan *p, int selected) {
@@ -77,11 +205,40 @@ int repair_target(RepairPlan *p, enum GearKind kind, int selected) {
     int matched = life_is(p->actor, p->before.life, &p->maximum) && p->maximum > p->before.life
                && unchanged(p, p->before.life) && equipped(p->gear, selected)
                && sdk_player_equipped(p->gear->actor_slot) == p->actor;
+    p->equip = selected;
     p->state = matched ? PLAN_CAPTURED : PLAN_EMPTY;
     return matched;
 }
 
+/* The item in this place, equipped or not. One that is not equipped has no actor: its maximum is the game's own table's,
+   and it stays where it is. */
+int repair_choose(RepairPlan *p, enum GearKind kind, int index) {
+    if ((unsigned)kind < GEAR_COUNT && equipped(&gear_types[kind], index)) {
+        return repair_target(p, kind, index);
+    }
+    *p = (RepairPlan){0};
+    if ((unsigned)kind >= GEAR_COUNT || sdk_loading() || !sdk_gd_get_int(gear_types[kind].index, &p->equip)) {
+        return 0;
+    }
+    p->gear = &gear_types[kind];
+    p->stowed = 1;
+    p->player = sdk_player_actor();
+    if (p->equip == index || !read_item(p->gear, index, &p->before)) {
+        return 0;
+    }
+    p->maximum = repair_limit(p->before.name);
+    if (p->maximum <= p->before.life || !unchanged(p, p->before.life) || !equipped(p->gear, p->equip)) {
+        return 0;
+    }
+    p->state = PLAN_CAPTURED;
+    return 1;
+}
+
+/* the item is in the pouch only: not equipped, and nothing about what is equipped has changed for a stowed one */
 static int detached(const RepairPlan *p) {
+    if (p->stowed) {
+        return p->equip != p->before.index && equipped(p->gear, p->equip);
+    }
     return equipped(p->gear, -1) && !sdk_player_equipped(p->gear->actor_slot);
 }
 
@@ -95,6 +252,7 @@ enum RepairResult repair_store(RepairPlan *p) {
         return REPAIR_REFUSED;
     }
     snprintf(path, sizeof path, "%s[%d].Life", p->gear->content, p->before.index);
+    pouch_raised(p->gear->category, p->before.index, p->maximum); /* a tag (a bow's fuse) stays on it */
     if (!sdk_gd_set_int(path, p->maximum)) {
         return REPAIR_REFUSED;
     }

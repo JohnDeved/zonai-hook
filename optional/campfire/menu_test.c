@@ -1,42 +1,179 @@
-/* Offline guard tests. No native node is allowed to run. */
+/* The campfire menu offline, through Use Campfire: menu.c, craft.h, picker.h and the real src/sdk/repair.c against a
+   pouch whose writes land a frame late, an event that asks as gen/campfire_ui.py's does, and a controller. Every case
+   ends by comparing the whole pouch with what may have changed. No game code runs. */
 #include "menu.c"
+#include "sdk/repair.c"
 
 #include <assert.h>
 #include <stdlib.h>
-static uint32_t on = 1;
-static int value, writes, loading;
-static int equipped_slot = 7;
+
+/* ---- the pouch ---- */
+typedef struct {
+    RepairShelf gear[GEAR_COUNT]; /* the rows and the equipped places */
+    int wood, arrows;
+} World;
+
+static World now_, late; /* what reads give, what writes made of it: now_ is late a frame later */
+static int gear_writes, trades_in, trades_out, disarms, equips, dirties, raises;
+static int stuck_life, stuck_wood, stuck_arrows; /* writes the game swallows */
+static int disagree;                             /* the two count views apart */
+static int loading, actor_gone, wrong_actor_life;
+static uint64_t who = 9;
 static float pos;
 
-static void quiet(const char *fmt, ...) {
-    (void)fmt;
+static const RepairWeapon *row_of(const char *path, int *kind) {
+    for (int k = 0; k < GEAR_COUNT; k++) {
+        const size_t n = strlen(gear_types[k].content);
+        if (!strncmp(path, gear_types[k].content, n) && path[n] == '[') {
+            const int i = atoi(path + n + 1);
+            assert(i >= 0 && i < SHELF);
+            *kind = k;
+            return &now_.gear[k].row[i];
+        }
+    }
+    abort();
 }
 
-static int mock_read(uint64_t at, void *out, size_t n);
-static int warnings, undo_checks;
-static void notice(const char *owner, const char *key, const char *spec) {
-    (void)owner;
-    assert(!strcmp(key, "campfire-repair"));
-    if (spec) {
-        assert(strstr(spec, "Stopped") && !strstr(spec, "Repaired"));
-        assert(strstr(spec, phase == DISARM ? "Check equipped" : "Check life"));
-        ++warnings;
+int sdk_gd_size(const char *p) {
+    return !strcmp(p, gear_types[BOW_GEAR].content) ? 14 : SHELF;
+}
+
+static int signal_now, signal_late, signal_writes;
+
+int sdk_gd_get_int(const char *p, int *v) {
+    int k = 0;
+    if (!strcmp(p, signal_path)) {
+        *v = signal_now;
+        return 1;
+    }
+    for (k = 0; k < GEAR_COUNT; k++) {
+        if (!strcmp(p, gear_types[k].index)) {
+            *v = now_.gear[k].equip;
+            return 1;
+        }
+    }
+    const RepairWeapon *r = row_of(p, &k);
+    assert(k != BOW_GEAR || (!strstr(p, "Combined") && !strstr(p, "ExtraLife")));
+    *v = strstr(p, "ExtraLife")     ? r->extra
+       : strstr(p, "Combined.Life") ? r->fused_life
+       : strstr(p, "Serial")        ? r->icon
+       : strstr(p, "Value")         ? r->value
+                                    : r->life;
+    return 1;
+}
+
+int sdk_gd_get_bool(const char *p, int *v) {
+    int k = 0;
+    *v = row_of(p, &k)->fusion[0] != 0;
+    return 1;
+}
+
+int sdk_gd_get_string(const char *p, char *v) {
+    int k = 0;
+    const RepairWeapon *r = row_of(p, &k);
+    snprintf(v, SDK_NAME, "%s", strstr(p, "Combined") ? r->fusion : r->name);
+    return 1;
+}
+
+int sdk_gd_get_enum(const char *p, char *v) {
+    int k = 0;
+    const RepairWeapon *r = row_of(p, &k);
+    if (!strcmp(r->effect, "NotRead")) {
+        return 0;
+    }
+    snprintf(v, SDK_NAME, "%s", r->effect);
+    return 1;
+}
+
+int sdk_gd_set_int(const char *p, int v) {
+    int k = 0;
+    if (!strcmp(p, signal_path)) {
+        signal_late = v;
+        signal_writes++;
+        return 1;
+    }
+    const RepairWeapon *r = row_of(p, &k);
+    assert(strstr(p, "].Life") && !strstr(p, "Combined")); /* nothing but a life is ever written */
+    gear_writes++;
+    if (!stuck_life) {
+        late.gear[k].row[r->index].life = v;
+    }
+    return 1;
+}
+
+void pouch_dirty(int c) {
+    (void)c;
+    dirties++;
+}
+
+void pouch_raised(int c, int i, int life) {
+    (void)c;
+    (void)i;
+    (void)life;
+    raises++;
+}
+
+int sdk_pouch_equipped(int c) {
+    for (int k = 0; k < GEAR_COUNT; k++) {
+        if (gear_types[k].category == c) {
+            return now_.gear[k].equip;
+        }
+    }
+    abort();
+}
+
+int sdk_pouch_tag_get(int c, int i, const char *mod, char *out) {
+    assert(c == POUCH_CATEGORY_BOW && !strcmp(mod, "bow_fuse"));
+    snprintf(out, SDK_NAME, "%s", i == 1 ? "Item_Ore_D 12" : "");
+    return i == 1;
+}
+
+int sdk_pouch_count_now(const char *item) {
+    return !strcmp(item, wood) ? now_.wood : now_.arrows;
+}
+
+int sdk_pouch_count(const char *item) {
+    return sdk_pouch_count_now(item) + disagree;
+}
+
+static void count_change(const char *item, int n) {
+    if (!strcmp(item, wood)) {
+        late.wood += stuck_wood ? 0 : n;
+    } else {
+        assert(!strcmp(item, arrows));
+        late.arrows += stuck_arrows ? 0 : n;
     }
 }
-static const ZNHost host = {.hud = notice, .log = quiet, .read = mock_read};
-const ZNHost *zn_host = &host;
 
+int sdk_pouch_add(const char *item, int n) {
+    trades_in++;
+    count_change(item, n);
+    return 1;
+}
+
+int sdk_pouch_remove(const char *item, int n, int why) {
+    assert(why == POUCH_REASON_MAKE || why == POUCH_REASON_SCRIPT);
+    trades_out++;
+    count_change(item, -n);
+    return 1;
+}
+
+/* ---- the player ---- */
 int sdk_loading(void) {
     return loading;
 }
 
 uint64_t sdk_player_actor(void) {
-    return 1;
+    return who;
 }
 
-uint64_t sdk_player_equipped(int s) {
-    (void)s;
-    return 2;
+uint64_t sdk_player_equipped(int slot) {
+    for (int k = 0; k < GEAR_COUNT; k++) {
+        if (gear_types[k].actor_slot == slot) {
+            return now_.gear[k].equip >= 0 && !actor_gone ? (uint64_t)(100 + k) : 0;
+        }
+    }
+    abort();
 }
 
 int sdk_player_pos(float *v) {
@@ -45,268 +182,877 @@ int sdk_player_pos(float *v) {
     return 1;
 }
 
-int sdk_gd_size(const char *path) {
-    (void)path;
-    return 20;
+struct ZNNode {
+    int kind;
+};
+
+static Call query;
+
+Call *call_begin(const char *name) {
+    assert(!strcmp(name, "QueryActorLife"));
+    return &query;
 }
 
-static int mock_read(uint64_t at, void *out, size_t n) {
-    (void)at;
-    uint64_t manager_value = 27;
-    assert(n == 8);
-    memcpy(out, &manager_value, n);
+void call_end(Call *k) {
+    (void)k;
+}
+
+int call_run(Call *k, uint64_t owner) {
+    k->kind = (int)owner - 100;
+    return owner >= 100 && owner < 100 + GEAR_COUNT;
+}
+
+int call_get_int(const Call *k, const char *name, int *out) {
+    const RepairWeapon *r = &now_.gear[k->kind].row[now_.gear[k->kind].equip];
+    *out = !strcmp(name, "Max") ? repair_limit(r->name) : r->life + wrong_actor_life;
     return 1;
 }
 
-int sdk_pouch_equipped(int c) {
-    if (c != POUCH_CATEGORY_WEAPON) return -1;
-    return equipped_slot;
+static int disarm_state; /* 0 busy then success, 1 fails, 2 refused */
+static int disarm_left, disarm_kind;
+
+int node_start(const char *n, const char *a, uint64_t owner, int force) {
+    (void)force;
+    assert(!strcmp(n, "ExecuteEventPlayerSwitchEquipment") && owner == who);
+    for (disarm_kind = 0; strcmp(gear_types[disarm_kind].disarm, a) != 0; disarm_kind++) {
+    }
+    disarms++;
+    disarm_left = 5;
+    return disarm_state == 2 ? 0 : 77;
+}
+
+int node_state(int id, char *o, size_t n) {
+    assert(id == 77);
+    if (disarm_left && !--disarm_left && !disarm_state) {
+        late.gear[disarm_kind].equip = -1;
+    }
+    snprintf(o, n, "Execute: %s", disarm_left ? "busy" : disarm_state ? "failure" : "success");
+    return 1;
+}
+
+static void equip_selected(void *m, int category, int index, int cell) {
+    assert((uintptr_t)m == 27 && cell == -1);
+    equips++;
+    for (int k = 0; k < GEAR_COUNT; k++) {
+        if (gear_types[k].category == category) {
+            late.gear[k].equip = index;
+        }
+    }
 }
 
 int sdk_msg_text(const char *f, const char *l, char *o) {
     (void)f;
-    (void)l;
-    (void)o;
+    snprintf(
+        o,
+        SDK_TEXT,
+        "%s",
+        !strcmp(l, "0099")                      ? "Use Campfire"
+        : !strcmp(l, "Weapon_Sword_101_Name")   ? "Zonaite Sword"
+        : !strcmp(l, "Weapon_Bow_006_Name")     ? "Lizal Bow"
+        : !strcmp(l, "Item_Ore_D_Name")         ? "Topaz"
+        : !strcmp(l, "Obj_FireWoodBundle_Name") ? "Wood"
+        : !strcmp(l, "NormalArrow_Name")        ? "Arrow"
+                                                : ""
+    );
+    return o[0] != 0;
+}
+
+/* ---- the host: the controller, the windows, the HUD ---- */
+static uint64_t held, pressed;
+static int32_t stick_y;
+static int have_pad, windows_shown;
+static UiModel seen;
+static char hud[160];
+
+static int take(const char *key, int on) {
+    (void)key;
+    have_pad = on;
+    pressed = 0;
     return 1;
 }
 
-int sdk_gd_get_int(const char *p, int *v) {
-    assert(!strcmp(p, signal_path));
-    *v = value;
-    return 1;
+static int read_pad(const char *key, ZNPadIn *out) {
+    (void)key;
+    assert(have_pad || !window_phase() || !taken);
+    *out = (ZNPadIn){.held = held, .pressed = pressed, .ly = stick_y, .at = zn_now_ns()};
+    pressed = 0;
+    return have_pad;
 }
 
-int sdk_gd_set_int(const char *p, int v) {
-    assert(!strcmp(p, signal_path));
-    value = v;
-    writes++;
-    return 1;
+void ui_show(const UiModel *m) {
+    seen = m ? *m : (UiModel){0};
+    windows_shown += m != NULL;
 }
 
-int repair_target(RepairPlan *p, enum GearKind kind, int index) {
-    *p = (RepairPlan){
-        .gear = &gear_types[kind], .player = 1,
-        .actor = 2,
-        .maximum = 15,
-        .before = {.index = index, .effect = "None", .name = "Weapon_Sword_101", .fusion = "Item_Ore_D", .life = 7}
-    };
-    return 1;
+void ui_icons(const char *f) {
+    (void)f;
 }
 
-int node_start(const char *n, const char *a, uint64_t owner, int force) {
-    (void)n;
-    (void)a;
+static void hud_set(const char *owner, const char *key, const char *spec) {
     (void)owner;
-    (void)force;
-    abort();
+    assert(!strcmp(key, "campfire-repair"));
+    snprintf(hud, sizeof hud, "%s", spec ? spec : "");
 }
 
-int node_state(int id, char *o, size_t n) {
-    (void)id;
-    (void)o;
-    (void)n;
-    abort();
+static int read_game(uint64_t at, void *out, size_t n) {
+    const uint64_t m = 27;
+    (void)at;
+    assert(n == 8);
+    memcpy(out, &m, n);
+    return 1;
 }
 
-int node_run_text(const char *s, const char *a, uint64_t owner, char *out, size_t n, int force) {
-    (void)s;
-    (void)a;
-    (void)owner;
-    (void)out;
-    (void)n;
-    (void)force;
-    abort();
+static int noisy;
+
+static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+static void say(const char *fmt, ...) {
+    va_list ap;
+    if (noisy) {
+        va_start(ap, fmt);
+        (void)vprintf(fmt, ap);
+        va_end(ap);
+        (void)puts("");
+    }
 }
 
-enum RepairResult repair_store(RepairPlan *p) {
-    (void)p;
-    abort();
+static const ZNHost host =
+    {.size = sizeof(ZNHost), .hud = hud_set, .log = say, .read = read_game, .take_pad = take, .pad_read = read_pad};
+const ZNHost *zn_host = &host;
+
+/* ---- the event, as the generator's flowchart runs ---- */
+enum {
+    AT_FIELD,
+    AT_ASK,
+    AT_MENU,
+    AT_WAIT,
+    AT_OFF
+};
+
+static int event_at, event_wait, event_tries, event_request, native_offs;
+
+static void event_frame(void) {
+    if (event_at == AT_ASK && !--event_wait) {
+        event_at = signal_now == MENU ? AT_MENU : AT_FIELD;
+        signal_late = signal_now == MENU ? signal_late : 0;
+    } else if (event_at == AT_WAIT && !--event_wait) {
+        event_wait = 8;
+        if (signal_now == BUSY) {
+            signal_late = event_request;
+            event_tries = 0;
+        } else if (signal_now == DONE) {
+            signal_late = MENU;
+            event_at = AT_MENU;
+        } else if (++event_tries == 3) {
+            signal_late = 0;
+            event_at = AT_OFF;
+            native_offs++;
+        }
+    }
 }
 
-enum RepairResult repair_check(const RepairPlan *p, int active) {
-    (void)p;
-    (void)active;
-    abort();
-}
+static uint32_t on = 1;
 
-int repair_revert(RepairPlan *p) {
-    assert(p == &plan && !loading && phase == STORE);
-    ++undo_checks;
-    return 0;
-}
-
-int repair_reverted(const RepairPlan *p) {
-    (void)p;
-    abort();
-}
-
-static void tick(int signal) {
-    value = signal;
+static void frame(void) {
+    event_frame();
     menu_frame_tick();
+    assert(have_pad == (window_phase() && request != 0)); /* the controller is ours exactly while a window is up */
+    assert((seen.kind != UI_NONE) == have_pad);
+    signal_now = signal_late; /* writes land after the frame */
+    now_ = late;
 }
 
-static void offer(void) {
-    tick(0);
-    atomic_store(&prompt, zn_now_ns());
-    tick(ASK);
-    assert(value == MENU);
-    tick(MENU);
-}
-
-static int bundles = 16, stock = 69, credits, debits, refunds, reversals, stale;
-int sdk_pouch_count_now(const char *item) {
-    return !strcmp(item, wood) ? bundles : stock;
-}
-int sdk_pouch_count(const char *item) {
-    return sdk_pouch_count_now(item) + stale;
-}
-int sdk_pouch_add(const char *item, int n) {
-    if (!strcmp(item, arrows) && n == 5) {
-        ++credits;
-    } else {
-        assert(!strcmp(item, wood) && n == 1);
-        ++refunds;
+static void frames(int n) {
+    while (n-- > 0) {
+        frame();
     }
-    return 1;
-}
-int sdk_pouch_remove(const char *item, int n, int reason) {
-    if (!strcmp(item, wood)) {
-        assert(n == 1 && reason == POUCH_REASON_MAKE);
-        ++debits;
-    } else {
-        assert(!strcmp(item, arrows) && n == 5 && reason == POUCH_REASON_SCRIPT);
-        ++reversals;
-    }
-    return 1;
 }
 
-int main(void) {
+static void use_campfire(void) {
+    event_at = AT_ASK;
+    event_wait = 6;
+    signal_now = signal_late = ASK;
+    ZNContext c = {0};
+    at_label(&c);
+    frames(10);
+    assert(event_at == AT_MENU && signal_now == MENU);
+}
+
+/* a choice in the event's own menu, by an A that is still held as the window comes up */
+static void menu_pick(int what) {
+    assert(event_at == AT_MENU);
+    held = ZN_BUTTON_A;
+    event_at = AT_WAIT;
+    event_wait = 8;
+    event_tries = 0;
+    event_request = signal_now = signal_late = what;
+    frames(4);
+    pressed |= ZN_BUTTON_A;
+    frames(4);
+    held = 0;
+    frames(3);
+}
+
+static void press(uint64_t b) {
+    held = b;
+    pressed |= b;
+    frames(2);
+    held = 0;
+    frames(2);
+}
+
+/* ---- the cases ---- */
+static World before;
+
+static RepairWeapon item(const char *name, int life) {
+    RepairWeapon r = {.life = life, .effect = "None"};
+    snprintf(r.name, sizeof r.name, "%s", name);
+    return r;
+}
+
+static void put(int kind, int i, RepairWeapon r) {
+    r.index = i;
+    late.gear[kind].row[i] = r;
+}
+
+static void with(RepairWeapon *r, const char *effect, int value, int extra, const char *fusion, int serial) {
+    snprintf(r->effect, sizeof r->effect, "%s", effect);
+    snprintf(r->fusion, sizeof r->fusion, "%s", fusion);
+    r->value = value;
+    r->extra = extra;
+    r->icon = serial;
+    r->fused_life = fusion[0] ? 100 : 0;
+}
+
+/* a pouch with twins: 0 equipped, 1 its exact twin, 2 the same but another fusion's number, 3 worn plain, 4 whole ...
+ */
+static void reset(void) {
+    event_at = AT_FIELD;
+    signal_now = signal_late = 13;
+    held = pressed = 0;
+    stick_y = 0;
+    loading = actor_gone = wrong_actor_life = disagree = stuck_life = stuck_wood = stuck_arrows = disarm_state = 0;
+    on = 1;
+    who = 9;
+    pos = 0;
+    trade = (Craft){0};
+    phase = IDLE;
+    frames(3);
+    late = (World){.wood = 8, .arrows = 69};
+    for (int k = 0; k < GEAR_COUNT; k++) {
+        for (int i = 0; i < SHELF; i++) {
+            late.gear[k].row[i].index = i;
+        }
+    }
+    RepairWeapon rod = item("Weapon_Sword_101", 7);
+    with(&rod, "None", 0, 0, "Item_Ore_D", 12);
+    put(MELEE, 0, rod);
+    put(MELEE, 1, rod);
+    rod.icon = 13;
+    put(MELEE, 2, rod);
+    put(MELEE, 3, item("Weapon_Sword_163", 5));
+    put(MELEE, 4, item("Weapon_Sword_163", 16));
+    put(MELEE, 5, item("Weapon_Sword_070", 9));
+    RepairWeapon r = item("Weapon_Sword_105", 3);
+    with(&r, "None", 0, 6, "Item_Enemy_148", 6);
+    put(MELEE, 6, r);
+    r = item("Weapon_Sword_127", 9);
+    with(&r, "DurabilityUp", 3, 0, "", 0);
+    put(MELEE, 7, r);
+    r = item("Weapon_Sword_114", 1);
+    with(&r, "AttackUpPlus", 7, 0, "", 0);
+    put(MELEE, 8, r);
+    r = item("Weapon_Sword_114", 1);
+    with(&r, "FinishBlow", 1, 0, "", 0);
+    put(MELEE, 9, r);
+    put(MELEE, 10, item("Weapon_Sword_NoSuch", 1));
+    put(MELEE, 11, item("Weapon_Sword_163", 1));
+    snprintf(late.gear[MELEE].row[11].effect, SDK_NAME, "NotRead");
+    late.gear[MELEE].equip = 0;
+    put(BOW_GEAR, 0, item("Weapon_Bow_006", 25));
+    put(BOW_GEAR, 1, item("Weapon_Bow_006", 4));
+    put(BOW_GEAR, 2, item("Weapon_Bow_006", 4));
+    late.gear[BOW_GEAR].equip = 0;
+    put(SHIELD_GEAR, 0, item("Weapon_Shield_003", 20));
+    late.gear[SHIELD_GEAR].equip = -1;
+    frames(3);
+    gear_writes = trades_in = trades_out = disarms = equips = raises = signal_writes = windows_shown = native_offs = 0;
+    hud[0] = 0;
+    before = now_;
+}
+
+static int same_world(const World *a, const World *b) {
+    for (int k = 0; k < GEAR_COUNT; k++) {
+        if (a->gear[k].equip != b->gear[k].equip) {
+            return 0;
+        }
+        for (int i = 0; i < SHELF; i++) {
+            if (!same_row(&a->gear[k].row[i], &b->gear[k].row[i], a->gear[k].row[i].life)) {
+                return 0;
+            }
+        }
+    }
+    return a->wood == b->wood && a->arrows == b->arrows;
+}
+
+/* the pouch is as before but for this place's life */
+static void only(int kind, int i, int life) {
+    before.gear[kind].row[i].life = life;
+    assert(same_world(&before, &now_));
+}
+
+static void untouched(void) {
+    assert(same_world(&before, &now_) && !gear_writes && !trades_in && !trades_out && !disarms && !equips);
+}
+
+static void open_gear(void) {
+    reset();
+    use_campfire();
+    menu_pick(PICK);
+    assert(phase == PICKER && seen.kind == UI_PICKER);
+}
+
+static const UiRow *cursor(void) {
+    for (int i = 0; i < seen.rows; i++) {
+        if (seen.row[i].chosen) {
+            return &seen.row[i];
+        }
+    }
+    abort();
+}
+
+static void result(const char *title, const char *value) {
+    frames(400);
+    if (phase != CARD || strcmp(seen.title, title) != 0 || strcmp(seen.row[0].value, value) != 0) {
+        (void)printf("expected %s %s, got phase %d: %s %s\n", title, value, (int)phase, seen.title, seen.row[0].value);
+        abort();
+    }
+}
+
+static void prompts(void) {
+    reset();
+    /* asked without the fire's prompt, or long after it: nothing is answered */
+    for (int i = 0; i < 2; i++) {
+        atomic_store(&prompt, i ? zn_now_ns() - ZN_S(8) : 0);
+        signal_now = signal_late = ASK;
+        frames(3);
+        signal_now = signal_late = PICK;
+        frames(3);
+        signal_now = signal_late = CRAFT;
+        frames(3);
+        assert(signal_writes == 0 && !windows_shown);
+        signal_now = signal_late = 13;
+        frames(3);
+    }
+    untouched();
+    /* an offer and then Rest: the event's own path, no answer, no window, no controller, nothing changed */
+    use_campfire();
+    const int answers = signal_writes;
+    signal_now = signal_late = 13;
+    event_at = AT_FIELD;
+    held = ZN_BUTTON_A;
+    pressed = ZN_BUTTON_A;
+    frames(300);
+    assert(signal_writes == answers && answers <= 2 && !windows_shown && !have_pad);
+    untouched();
+    /* the player moved, loaded another save or waited past the offer */
+    for (int i = 0; i < 3; i++) {
+        reset();
+        use_campfire();
+        pos = i == 0 ? 3 : 0;
+        who = i == 1 ? 10 : 9;
+        expires = i == 2 ? 0 : expires;
+        event_at = AT_WAIT;
+        event_wait = 8;
+        event_tries = 0;
+        event_request = signal_now = signal_late = PICK;
+        frames(60);
+        assert(event_at == AT_OFF && native_offs == 1 && !windows_shown);
+        untouched();
+    }
+}
+
+static void choosing(void) {
+    /* the equipped one is the default; the A that opened the picker is not an answer */
+    open_gear();
+    assert(
+        cursor()->equipped && !strcmp(cursor()->name, "Zonaite Sword + Topaz") && !strcmp(cursor()->value, "7 / 15")
+    );
+    assert(!strcmp(seen.hint, "Cost: none") && !strcmp(seen.tab[0], "Melee weapon (5)") && seen.total == 12);
+    frames(1000); /* no hurry: the event keeps asking */
+    assert(phase == PICKER && event_at == AT_WAIT);
+    untouched();
+    press(ZN_BUTTON_B);
+    frames(20);
+    assert(phase == OFFER && event_at == AT_MENU && !native_offs);
+    untouched();
+
+    /* the equipped one's exact twin, which is not equipped */
+    open_gear();
+    press(ZN_BUTTON_DOWN);
+    assert(!cursor()->equipped && !strncmp(cursor()->note, "#2", 2));
+    press(ZN_BUTTON_A);
+    assert(phase == SETTLE);
+    result("Repaired", "7 \u2192 15");
+    assert(!strcmp(seen.hint, "Cost: none") && !strcmp(seen.row[0].name, "Zonaite Sword + Topaz") && raises == 1);
+    assert(gear_writes == 1 && !disarms && !equips);
+    only(MELEE, 1, 15);
+
+    /* on: the list again, the cursor past it, another one from the same prompt */
+    press(ZN_BUTTON_A);
+    assert(phase == PICKER && !strcmp(seen.tab[0], "Melee weapon (4)"));
+    press(ZN_BUTTON_DOWN);
+    assert(!strncmp(cursor()->note, "#3", 2));
+    press(ZN_BUTTON_A);
+    result("Repaired", "7 \u2192 15");
+    only(MELEE, 2, 15);
+    press(ZN_BUTTON_B);
+    press(ZN_BUTTON_B);
+    frames(20);
+    assert(event_at == AT_MENU && phase == OFFER);
+
+    /* the equipped one: put away, written, the same place equipped again */
+    open_gear();
+    press(ZN_BUTTON_A);
+    assert(phase == DISARM);
+    result("Repaired", "7 \u2192 15");
+    assert(disarms == 1 && equips == 1 && gear_writes == 1 && seen.row[0].equipped);
+    only(MELEE, 0, 15);
+
+    /* an attack bonus; two bows alike, one with a Bow Fuse; a shield with none equipped */
+    open_gear();
+    press(ZN_BUTTON_UP);
+    assert(cursor()->dim); /* around to the last */
+    press(ZN_BUTTON_DOWN);
+    for (int i = 0; i < 4; i++) {
+        press(ZN_BUTTON_DOWN);
+    }
+    assert(!strncmp(cursor()->note, "#9", 2));
+    press(ZN_BUTTON_A);
+    result("Repaired", "1 \u2192 16");
+    only(MELEE, 8, 16);
+    open_gear();
+    press(ZN_BUTTON_R);
+    assert(!strcmp(cursor()->name, "Lizal Bow + Topaz") && !strncmp(cursor()->note, "#2", 2));
+    press(ZN_BUTTON_DOWN);
+    assert(!strcmp(cursor()->name, "Lizal Bow") && !strncmp(cursor()->note, "#3", 2));
+    press(ZN_BUTTON_A);
+    result("Repaired", "4 \u2192 25");
+    only(BOW_GEAR, 2, 25);
+    open_gear();
+    press(ZN_BUTTON_LEFT);
+    press(ZN_BUTTON_A);
+    result("Repaired", "20 \u2192 23");
+    only(SHIELD_GEAR, 0, 23);
+}
+
+static void refusing(void) {
+    static const char *const why[] = {
+        "Not damaged",
+        "Recovers by itself",
+        "Fused item still protects it",
+        "Durability bonus: not supported",
+        "This bonus is not supported",
+        "Maximum durability unknown",
+        "Maximum durability unknown"
+    };
+    /* what cannot be repaired is listed last with its reason, and A changes nothing */
+    open_gear();
+    for (int i = 0; i < 5; i++) {
+        press(ZN_BUTTON_DOWN);
+    }
+    for (int i = 0; i < 7; i++) {
+        assert(cursor()->dim && strstr(cursor()->note, why[i]));
+        press(ZN_BUTTON_A);
+        assert(phase == PICKER && !strcmp(seen.hint, why[i]) && seen.tone == TONE_BAD);
+        press(ZN_BUTTON_DOWN);
+    }
+    untouched();
+
+    /* the pouch changed while the list was up: another item in the place, the twins swapped with others, another one
+       equipped, the player's actor another one. Nothing is repaired, the list is read again */
+    for (int n = 0; n < 4; n++) {
+        open_gear();
+        press(ZN_BUTTON_DOWN);
+        if (n == 0) {
+            put(MELEE, 1, item("Weapon_Sword_163", 3));
+        } else if (n == 1) {
+            const RepairWeapon a = now_.gear[MELEE].row[1];
+            put(MELEE, 1, now_.gear[MELEE].row[3]);
+            put(MELEE, 3, a);
+        } else if (n == 2) {
+            late.gear[MELEE].equip = 1;
+        } else {
+            late.gear[MELEE].row[3].life = 4; /* a place not chosen at all */
+        }
+        frame();
+        before = now_;
+        press(ZN_BUTTON_A);
+        assert(phase == PICKER && !strcmp(seen.hint, "Your gear changed. Choose again."));
+        untouched();
+    }
+    open_gear();
+    who = 10;
+    press(ZN_BUTTON_A);
+    frames(20);
+    assert(event_at == AT_MENU && !gear_writes && !disarms);
+
+    /* the equipped item's actor does not agree with its place */
+    reset();
+    wrong_actor_life = 1;
+    use_campfire();
+    menu_pick(PICK);
+    assert(!cursor()->equipped);
+    untouched();
+    /* nothing at all */
+    reset();
+    for (int k = 0; k < GEAR_COUNT; k++) {
+        late.gear[k].equip = -1;
+        for (int i = 0; i < SHELF; i++) {
+            put(k, i, (RepairWeapon){0});
+        }
+    }
+    frame();
+    before = now_;
+    use_campfire();
+    menu_pick(PICK);
+    assert(phase == PICKER && !seen.rows && !strcmp(seen.hint, "Nothing here"));
+    press(ZN_BUTTON_DOWN);
+    press(ZN_BUTTON_A);
+    press(ZN_BUTTON_R);
+    untouched();
+}
+
+static void no_success(const char *hint) {
+    frames(500);
+    if (phase != CARD || strcmp(seen.hint, hint) != 0) {
+        (void)printf("expected %s, got phase %d: %s | %s\n", hint, (int)phase, seen.title, seen.hint);
+        abort();
+    }
+    assert(strcmp(seen.title, "Repaired") != 0 && seen.tone == TONE_BAD);
+    press(ZN_BUTTON_A);
+    frames(20);
+    assert(event_at == AT_MENU && phase == IDLE); /* no further repair from this prompt */
+    menu_pick(PICK);
+    frames(30);
+    assert(event_at == AT_OFF);
+}
+
+static void failing(void) {
+    /* the disarm refused, or failed: nothing was written */
+    for (int n = 1; n <= 2; n++) {
+        open_gear();
+        disarm_state = n;
+        press(ZN_BUTTON_A);
+        no_success("Nothing was changed.");
+        assert(same_world(&before, &now_) && !gear_writes);
+    }
+    /* a write the game swallows, stowed and equipped */
+    for (int n = 0; n < 2; n++) {
+        open_gear();
+        stuck_life = 1;
+        if (n) {
+            press(ZN_BUTTON_DOWN);
+        }
+        press(ZN_BUTTON_A);
+        no_success("Check its durability and what is equipped.");
+        assert(now_.gear[MELEE].row[0].life == 7 && now_.gear[MELEE].row[1].life == 7);
+    }
+    /* while a stowed item settles: it is equipped, another is equipped, its place gets another item, a third place
+       changes, the player leaves the fire */
+    for (int n = 0; n < 5; n++) {
+        open_gear();
+        press(ZN_BUTTON_DOWN);
+        press(ZN_BUTTON_A);
+        assert(phase == SETTLE);
+        frames(10);
+        assert(now_.gear[MELEE].row[1].life == 15);
+        if (n < 2) {
+            late.gear[MELEE].equip = n ? 3 : 1;
+        } else if (n == 2) {
+            put(MELEE, 1, item("Weapon_Sword_163", 15));
+        } else if (n == 3) {
+            late.gear[MELEE].row[4].life = 15;
+        } else {
+            pos = 3;
+        }
+        no_success(
+            n == 1 || n == 4 ? "Undone. The durability is as before." : "Check its durability and what is equipped."
+        );
+        assert(
+            now_.gear[MELEE].row[0].life == 7 && (n == 2 || now_.gear[MELEE].row[1].life == (n == 1 || n == 4 ? 7 : 15))
+        );
+    }
+    /* the event ends, the mod goes off, a save loads: no window, the controller back, a rollback seen to its end */
+    for (int n = 0; n < 3; n++) {
+        open_gear();
+        press(ZN_BUTTON_DOWN);
+        press(ZN_BUTTON_A);
+        frames(10);
+        if (n == 0) {
+            signal_now = signal_late = 0;
+            event_at = AT_FIELD;
+        }
+        on = n != 1;
+        loading = n == 2;
+        frame();
+        assert(!have_pad && seen.kind == UI_NONE && strstr(hud, "Stopped"));
+        frames(100);
+        assert(
+            phase == IDLE && now_.gear[MELEE].row[1].life == (n == 2 ? 15 : 7)
+            && strstr(hud, n == 2 ? "Check life" : "Undone")
+        );
+        on = 1;
+        loading = 0;
+        const int writes = gear_writes;
+        signal_now = signal_late = PICK;
+        frames(100);
+        assert(gear_writes == writes && !have_pad); /* never resumed */
+    }
+    /* the event just stops asking */
+    for (int n = 0; n < 2; n++) {
+        open_gear();
+        if (n) {
+            press(ZN_BUTTON_A);
+        }
+        event_at = AT_FIELD;
+        frames(LOST + 10);
+        assert(!have_pad && seen.kind == UI_NONE && (phase == IDLE || phase == ROLLBACK));
+    }
+    /* a new event at once after a lost one is offered again */
+    open_gear();
+    use_campfire();
+    menu_pick(PICK);
+    assert(phase == PICKER);
+    untouched();
+}
+
+static void open_trade(int w, int a) {
+    reset();
+    late.wood = w;
+    late.arrows = a;
+    frame();
+    before = now_;
+    use_campfire();
+    menu_pick(CRAFT);
+}
+
+static void preview(const char *w, const char *a, const char *hint) {
+    if (phase != PREVIEW || strcmp(seen.row[0].value, w) != 0 || strcmp(seen.row[1].value, a) != 0
+        || strcmp(seen.hint, hint) != 0) {
+        (void)printf(
+            "expected %s, %s, %s; got phase %d: %s, %s, %s\n",
+            w,
+            a,
+            hint,
+            (int)phase,
+            seen.row[0].value,
+            seen.row[1].value,
+            seen.hint
+        );
+        abort();
+    }
+}
+
+static void crafting(void) {
+    /* the preview alone changes nothing, however long; Back leaves it so */
+    open_trade(8, 69);
+    preview("8 \u2192 7", "69 \u2192 74", "");
+    assert(
+        !strcmp(seen.row[0].delta, "-1") && !strcmp(seen.row[1].delta, "+5") && !strcmp(seen.row[0].note, "Cost: 1")
+    );
+    assert(!strcmp(seen.row[0].name, "Wood") && !strcmp(seen.row[1].name, "Arrow"));
+    frames(1000);
+    untouched();
+    press(ZN_BUTTON_B);
+    frames(20);
+    assert(event_at == AT_MENU && phase == OFFER);
+    untouched();
+
+    /* confirmed: exactly one bundle for five arrows, the receipt from the counts read after it, then the preview anew
+     */
+    menu_pick(CRAFT);
+    press(ZN_BUTTON_A);
+    frames(10);
+    assert(
+        phase == CARD && !strcmp(seen.title, "Crafted") && !strcmp(seen.row[0].value, "8 \u2192 7")
+        && !strcmp(seen.row[1].value, "69 \u2192 74") && !strcmp(seen.row[0].delta, "-1")
+        && !strcmp(seen.row[1].delta, "+5")
+    );
+    assert(now_.wood == 7 && now_.arrows == 74 && trades_in == 1 && trades_out == 1);
+    press(ZN_BUTTON_A);
+    preview("7 \u2192 6", "74 \u2192 79", "");
+    assert(now_.wood == 7);
+    /* one confirmation, one trade: A kept down and hammered while it is under way */
+    held = ZN_BUTTON_A;
+    pressed = ZN_BUTTON_A;
+    frames(200);
+    assert(trades_in == 2 && now_.wood == 6 && now_.arrows == 79 && phase == CARD);
+    held = 0;
+    frames(2);
+    press(ZN_BUTTON_A);
+    preview("6 \u2192 5", "79 \u2192 84", "");
+    before.wood = 6;
+    before.arrows = 79;
+    assert(same_world(&before, &now_)); /* no gear was touched */
+
+    /* the ends: the last bundle, none, 994, 995, no arrows yet */
+    open_trade(1, 994);
+    preview("1 \u2192 0", "994 \u2192 999", "");
+    press(ZN_BUTTON_A);
+    frames(10);
+    assert(now_.wood == 0 && now_.arrows == 999);
+    press(ZN_BUTTON_A);
+    preview("0", "999", "You need 1 wood bundle.");
+    press(ZN_BUTTON_A);
+    frames(100);
+    assert(trades_in == 1 && now_.arrows == 999 && phase == PREVIEW && !strcmp(seen.foot, "B  Back"));
+    open_trade(4, 995);
+    preview("4", "995", "No room for 5 more arrows.");
+    press(ZN_BUTTON_A);
+    frames(100);
+    untouched();
+    open_trade(3, 0);
+    preview("3 \u2192 2", "0 \u2192 5", "");
+
+    /* the stock changes behind the preview: shown, and the press meant for the old numbers does nothing */
+    open_trade(8, 69);
+    late.wood = 3;
+    frame();
+    held = pressed = ZN_BUTTON_A; /* the numbers on the screen are still the old ones */
+    frames(5);
+    preview("3 \u2192 2", "69 \u2192 74", "Your stock changed. Check the new amounts.");
+    assert(!trades_in && !trades_out);
+    held = 0;
+    frames(2);
+    late.arrows = 996;
+    frames(2);
+    preview("3", "996", "No room for 5 more arrows.");
+    late.arrows = 10;
+    frames(3);
+    press(ZN_BUTTON_A);
+    frames(10);
+    assert(now_.wood == 2 && now_.arrows == 15 && trades_in == 1);
+    /* the two counts apart: nothing can be confirmed */
+    open_trade(8, 69);
+    disagree = 1;
+    press(ZN_BUTTON_A);
+    assert(phase == PREVIEW && !strcmp(seen.hint, "Checking your stock…"));
+    disagree = 0;
+    frames(3);
+    preview("8 \u2192 7", "69 \u2192 74", "");
+    untouched();
+}
+
+static void trades_failing(void) {
+    /* only the arrows, only the wood, neither: no receipt, the counts as before */
+    for (int n = 0; n < 3; n++) {
+        open_trade(8, 69);
+        stuck_wood = n != 1;
+        stuck_arrows = n != 0;
+        press(ZN_BUTTON_A);
+        frames(6);
+        stuck_wood = stuck_arrows = 0;
+        frames(60);
+        assert(phase == CARD && !strcmp(seen.title, "Not crafted") && !strcmp(seen.hint, "Nothing was changed."));
+        assert(same_world(&before, &now_));
+        press(ZN_BUTTON_A);
+        preview("8 \u2192 7", "69 \u2192 74", ""); /* and it can be tried again */
+        press(ZN_BUTTON_A);
+        frames(10);
+        assert(!strcmp(seen.title, "Crafted") && now_.wood == 7 && now_.arrows == 74);
+    }
+    /* never clear: said so, and no further trade */
+    open_trade(8, 69);
+    press(ZN_BUTTON_A);
+    disagree = 1;
+    phase = TRADE;
+    trade.state = SUBMITTED;
+    frames(120);
+    assert(phase == CARD && !strcmp(seen.hint, "Check your wood and arrows.") && strcmp(seen.title, "Crafted") != 0);
+    disagree = 0;
+    press(ZN_BUTTON_A);
+    frames(20);
+    const int before_ = trades_in;
+    menu_pick(CRAFT);
+    assert(phase == CARD && !strcmp(seen.hint, "Check your wood and arrows."));
+    press(ZN_BUTTON_A);
+    frames(20);
+    assert(event_at == AT_MENU && trades_in == before_);
+    /* another change in the very frame of the trade: the sum is not the trade's, so no receipt */
+    open_trade(8, 69);
+    late.wood = 3;
+    held = pressed = ZN_BUTTON_A;
+    frame();
+    held = 0;
+    frames(120);
+    assert(phase == CARD && !strcmp(seen.hint, "Check your wood and arrows.") && strcmp(seen.title, "Crafted") != 0);
+    /* the event ends in the middle: the trade is still seen to its end and told */
+    open_trade(8, 69);
+    held = pressed = ZN_BUTTON_A;
+    frame();
+    assert(phase == TRADE);
+    signal_now = signal_late = 0;
+    event_at = AT_FIELD;
+    frames(10);
+    assert(!have_pad && now_.wood == 7 && now_.arrows == 74 && strstr(hud, "Crafted") && trade.state == READY);
+}
+
+/* the cursor alone: 20 places, the window follows; a held direction repeats; the default without anything equipped */
+static void cursor_moves(void) {
+    static RepairShelf s[GEAR_COUNT];
+    Picker p;
+    for (int i = 0; i < SHELF; i++) {
+        s[SHIELD_GEAR].row[i] = item("Weapon_Shield_003", 1 + i);
+        s[SHIELD_GEAR].bar[i] = i % 2 ? BAR_NONE : BAR_FULL;
+    }
+    s[SHIELD_GEAR].size = SHELF;
+    s[SHIELD_GEAR].equip = 2; /* cannot be repaired: not the default */
+    picker_fill(&p, s);
+    assert(p.tab == SHIELD_GEAR && p.able[SHIELD_GEAR] == 10 && picker_slot(&p) == 1);
+    for (int i = 0; i < SHELF; i++) {
+        const int top = picker_top(&p, UI_ROWS);
+        assert(p.at[p.tab] == i && top <= i && i < top + UI_ROWS && top <= SHELF - UI_ROWS);
+        picker_move(&p, 1);
+    }
+    assert(p.at[p.tab] == 0 && picker_top(&p, UI_ROWS) == 0);
+    s[SHIELD_GEAR].equip = 5;
+    picker_fill(&p, s);
+    assert(picker_slot(&p) == 5);
+    Pad d = {.armed = 1};
+    ZNPadIn in = {.ly = -20000, .at = 1};
+    int moves = 0;
+    for (uint64_t t = 1; t < ZN_S(1); t += ZN_MS(16)) {
+        in.at = t;
+        moves += pad_ask(&d, &in, t) == PRESS_DOWN;
+    }
+    assert(moves == 7); /* at once, after 0.4 s, then nine a second */
+    in.at = 1;
+    assert(!pad_ask(&d, &in, ZN_S(2))); /* a controller no longer read */
+}
+
+int main(int argc, char **argv) {
+    (void)argv;
+    noisy = argc > 1;
+    assert(repair_limits("data/game/durability.txt") > 200 && repair_limit("Weapon_Sword_101") == 15);
     enabled = &on;
     bound = 1;
     selection.at.g_pouch_mgr = 0x39601e8;
+    selection.pouch_equip_selected = equip_selected;
     atomic_store(&label, 1);
-    tick(REQUEST);
-    tick(ASK);
-    tick(MENU);
-    tick(REQUEST);
-    assert(writes == 0);
-    atomic_store(&prompt, zn_now_ns() - ZN_S(8));
-    tick(ASK);
-    tick(MENU);
-    tick(REQUEST);
-    assert(writes == 0);
-    for (int i = 0; i < 7; i++) {
-        equipped_slot = 7;
-        pos = 0;
-        offer();
-        assert(valid);
-        switch (i) {
-            case 0:
-                equipped_slot = -1;
-                break;
-            case 1:
-                equipped_slot = 4;
-                break;
-            case 2:
-                pos = 3;
-                break;
-            case 3:
-                expires = 0;
-                break;
-            case 4:
-                plan.before.fusion[0] = 'Z';
-                break;
-            case 5:
-                plan.actor++;
-                break;
-            case 6:
-                plan.before.value++;
-                break;
-        }
-        tick(REQUEST);
-        assert(value == REFUSED);
-    }
-    offer();
-    loading = 1;
-    tick(REQUEST);
-    loading = 0;
-    int before = writes;
-    tick(REQUEST);
-    assert(value == REQUEST && writes == before);
-    offer();
-    tick(CRAFT);
-    tick(CRAFT);
-    tick(CRAFT);
-    assert(credits == 1 && debits == 1 && value == CRAFT);
-    --bundles;
-    stock += 5;
-    tick(CRAFT);
-    tick(CRAFT);
-    assert(value == MADE);
-    tick(MADE);
-    tick(CRAFT);
-    assert(credits == 2 && debits == 2);
-    stock += 5;
-    for (int i = 0; i < 7; ++i) tick(CRAFT);
-    assert(reversals == 1 && value == CRAFT);
-    stock -= 5;
-    tick(CRAFT);
-    tick(CRAFT);
-    assert(trade.state == READY);
-    offer();
-    tick(CRAFT);
-    --bundles;
-    for (int i = 0; i < 7; ++i) tick(CRAFT);
-    assert(refunds == 1 && value == CRAFT);
-    ++bundles;
-    tick(CRAFT);
-    tick(CRAFT);
-    assert(trade.state == READY);
-    offer();
-    stock = 995;
-    tick(CRAFT);
-    assert(value == FULL_ARROWS);
-    tick(FULL_ARROWS);
-    bundles = 0;
-    tick(CRAFT);
-    assert(value == EMPTY_WOOD && credits == 3 && debits == 3);
-    offer();
-    stale = 1;
-    tick(CRAFT);
-    assert(credits == 3 && debits == 3);
-    stale = 0;
-    before = writes;
-    tick(REQUEST);
-    assert(writes == before);
-    for (int i = 0; i < 7; ++i) {
-        equipped_slot = 7;
-        offer();
-        phase = i == 0 ? DISARM : i == 1 ? EQUIP : STORE;
-        before = writes;
-        on = i != 2;
-        loading = i == 3;
-        if (i == 5) {
-            equipped_slot = 4;
-        }
-        int checks = undo_checks;
-        if (i == 6) {
-            pos = 4;
-        }
-        tick(i == 0 ? MENU : i == 1 ? ASK : i == 4 ? 0 : REQUEST);
-        assert(warnings == i + 1 && !valid);
-        assert(writes == before + (i >= 5));
-        if (i == 6) {
-            assert(undo_checks == checks + 1);
-        }
-        on = 1;
-        loading = 0;
-        tick(REQUEST);
-        assert(warnings == i + 1 && notice_until == UINT64_MAX);
-    }
-    puts("PASS cancel, new event, disable, load, signal loss and target change without resume");
-    puts(
-        "PASS orphan request, stale/missing prompt, empty slot, replaced slot, location, timeout, fusion, actor, "
-        "bonus, load and "
-        "Craft"
-    );
+    prompts();
+    puts("PASS prompts: orphan and stale requests, Rest untouched, moved, reloaded, expired");
+    choosing();
+    puts("PASS picker: default, cancel, unequipped twin, equipped, bonus, bows alike, shield, repeat");
+    refusing();
+    puts("PASS refusals: every exclusion with its reason, changed pouch, no agreement, empty");
+    failing();
+    puts("PASS failures: disarm, swallowed write, changes while it settles, event gone, off, load, no resume");
+    crafting();
+    puts("PASS trade: preview, back, one for five, receipt, repeat, hammered A, 0, 1, 994, 995, changed stock");
+    trades_failing();
+    puts("PASS trade failures: partial and refused reversed, unclear blocked, event gone");
+    cursor_moves();
+    puts("PASS cursor: scrolling, repeat, defaults");
+    return 0;
 }
