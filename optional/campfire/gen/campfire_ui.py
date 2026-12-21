@@ -1,6 +1,6 @@
 #!/usr/bin/env python3.14
-"""Build a private campfire event overlay. Repair waits for one verified weapon.
-Craft remains unavailable. Only run with explicit source and output directories."""
+"""Build a private campfire event overlay for equipped gear and five-arrow bundles.
+Only run with explicit source and output directories."""
 from __future__ import annotations
 
 import argparse
@@ -30,7 +30,7 @@ ASK, ON_ANSWER = -7310, -7309  # the event's question whether its menu is on, th
 WAIT = 10  # frames the event waits for the mod's answer (it answers the next frame, the game applies it the one after)
 ASK_WAIT = 6  # frames the event waits for the switch's answer before its menu (none: the game's own talk)
 CRAFT_REQUEST, CRAFTED, NO_WOOD, NO_ROOM = -7302, -7303, -7304, -7305  # Craft Arrows: asked, and mods/campfire.c's
-# answers (a wood made into 3 arrows by the game's pouch, no wood, no room for 3 more arrows)
+# answers (a wood made into 5 arrows by the game's pouch, no wood, no room for 5 more arrows)
 NEVER_MIND = 1003  # the event's own "Never mind." (EventFlowMsg/DmF_SY_Camp 1003)
 CHOICES = (2000, 2001, 2002)  # Rest, Repair Gear, Craft Arrows
 REST, REPAIR, CRAFT, LEAVE = range(4)  # the menu's choices, by EventQueryTalkChoice4's answer
@@ -56,13 +56,13 @@ TEXTS = {
         "What would you like to do?",
         "Rest",
         "Repair Gear",
-        "Craft Arrows",
+        "Craft 5 Arrows",
         "Gear repaired: {n}",
         "Your gear doesn't need any repairs.",
         "Your gear can't be repaired right now.",
         "You don't have any wood.",
-        "You can't carry any more arrows.",
-        "You crafted 3 arrows from 1 wood.",
+        "You need room for 5 arrows.",
+        "You crafted 5 arrows from 1 wood.",
         "Arrows can't be crafted right now.",
     ),
     "de": (
@@ -70,13 +70,13 @@ TEXTS = {
         "Was möchtest du tun?",
         "Ausruhen",
         "Ausrüstung reparieren",
-        "Pfeile herstellen",
+        "5 Pfeile herstellen",
         "Ausrüstung repariert: {n}",
         "Deine Ausrüstung muss nicht repariert werden.",
         "Die Ausrüstung kann gerade nicht repariert werden.",
         "Du hast kein Holzbündel.",
-        "Du kannst keine weiteren Pfeile tragen.",
-        "Aus 1 Holzbündel hast du 3 Pfeile hergestellt.",
+        "Du brauchst Platz für 5 Pfeile.",
+        "Aus 1 Holzbündel hast du 5 Pfeile hergestellt.",
         "Pfeile können gerade nicht hergestellt werden.",
     ),
     "fr": (
@@ -84,13 +84,13 @@ TEXTS = {
         "Que voulez-vous faire{sp}?",
         "Se reposer",
         "Réparer l'équipement",
-        "Fabriquer des flèches",
+        "Fabriquer 5 flèches",
         "Équipement réparé{sp}: {n}",
         "Votre équipement n'a pas besoin d'être réparé.",
         "Impossible de réparer l'équipement pour le moment.",
         "Vous n'avez pas de fagot de bois.",
-        "Vous ne pouvez pas porter plus de flèches.",
-        "Vous avez fabriqué 3 flèches avec 1 fagot de bois.",
+        "Il faut de la place pour 5 flèches.",
+        "Vous avez fabriqué 5 flèches avec 1 fagot de bois.",
         "Impossible de fabriquer des flèches pour le moment.",
     ),
     "es": (
@@ -98,13 +98,13 @@ TEXTS = {
         "¿Qué quieres hacer?",
         "Descansar",
         "Reparar el equipo",
-        "Fabricar flechas",
+        "Fabricar 5 flechas",
         "Equipo reparado: {n}",
         "Tu equipo no necesita reparaciones.",
         "Ahora no se puede reparar el equipo.",
         "No tienes ningún montón de leña.",
-        "No puedes llevar más flechas.",
-        "Has fabricado 3 flechas con 1 montón de leña.",
+        "Necesitas espacio para 5 flechas.",
+        "Has fabricado 5 flechas con 1 montón de leña.",
         "Ahora no se pueden fabricar flechas.",
     ),
     "it": (
@@ -112,13 +112,13 @@ TEXTS = {
         "Cosa vuoi fare?",
         "Riposa",
         "Ripara l'equipaggiamento",
-        "Crea frecce",
+        "Crea 5 frecce",
         "Equipaggiamento riparato: {n}",
         "Il tuo equipaggiamento non ha bisogno di riparazioni.",
         "Al momento non è possibile riparare l'equipaggiamento.",
         "Non hai fasci di legna.",
-        "Non puoi portare altre frecce.",
-        "Hai creato 3 frecce con 1 fascio di legna.",
+        "Serve spazio per 5 frecce.",
+        "Hai creato 5 frecce con 1 fascio di legna.",
         "Al momento non è possibile creare frecce.",
     ),
     "nl": (
@@ -126,13 +126,13 @@ TEXTS = {
         "Wat wil je doen?",
         "Rusten",
         "Uitrusting repareren",
-        "Pijlen maken",
+        "5 pijlen maken",
         "Uitrusting gerepareerd: {n}",
         "Je uitrusting hoeft niet gerepareerd te worden.",
         "Je uitrusting kan nu niet gerepareerd worden.",
         "Je hebt geen houtbundel.",
-        "Je kunt niet meer pijlen dragen.",
-        "Je hebt 3 pijlen gemaakt van 1 houtbundel.",
+        "Je hebt ruimte nodig voor 5 pijlen.",
+        "Je hebt 5 pijlen gemaakt van 1 houtbundel.",
         "Er kunnen nu geen pijlen gemaakt worden.",
     ),
     "ru": (
@@ -140,13 +140,13 @@ TEXTS = {
         "Что будем делать?",
         "Отдохнуть",
         "Починить снаряжение",
-        "Сделать стрелы",
+        "Сделать 5 стрел",
         "Починено предметов: {n}",
         "Снаряжение не нуждается в починке.",
         "Сейчас починить снаряжение нельзя.",
         "У вас нет дров.",  # noqa: RUF001 (Russian: a Cyrillic U)
-        "Больше стрел не унести.",
-        "Из 1 вязанки дров сделаны 3 стрелы.",
+        "Нужно место для 5 стрел.",
+        "Из 1 вязанки дров сделаны 5 стрел.",
         "Сейчас сделать стрелы нельзя.",
     ),
     "pt": (
@@ -154,13 +154,13 @@ TEXTS = {
         "O que você quer fazer?",
         "Descansar",
         "Consertar equipamento",
-        "Fazer flechas",
+        "Fazer 5 flechas",
         "Equipamentos consertados: {n}",
         "Seu equipamento não precisa de conserto.",
         "Não é possível consertar o equipamento agora.",
         "Você não tem madeira.",
-        "Você não pode carregar mais flechas.",
-        "Você fez 3 flechas com 1 madeira.",
+        "Você precisa de espaço para 5 flechas.",
+        "Você fez 5 flechas com 1 madeira.",
         "Não é possível fazer flechas agora.",
     ),
     "ja": (
@@ -168,13 +168,13 @@ TEXTS = {
         "なにをしよう？",  # noqa: RUF001 (Japanese: its own question mark, as the game's texts)
         "ひまをつぶす",
         "装備を修理する",
-        "矢を作る",
+        "矢を5本作る",
         "{n}個の装備を修理した",
         "修理が必要な装備はない",
         "いまは 装備を修理できない",
         "薪の束を 持っていない",
-        "これ以上 矢を持てない",
-        "薪の束 1つで 矢を3本 作った",
+        "矢を5本持てる空きが必要だ",
+        "薪の束 1つで 矢を5本 作った",
         "いまは 矢を作れない",
     ),
     "ko": (
@@ -182,13 +182,13 @@ TEXTS = {
         "무엇을 할까?",
         "시간 때우기",
         "장비 수리",
-        "화살 만들기",
+        "화살 5개 만들기",
         "장비 {n}개를 수리했다",
         "수리할 장비가 없다",
         "지금은 장비를 수리할 수 없다",
         "장작 묶음이 없다",
-        "더 이상 화살을 가질 수 없다",
-        "장작 묶음 1개로 화살 3개를 만들었다",
+        "화살 5개를 넣을 공간이 필요하다",
+        "장작 묶음 1개로 화살 5개를 만들었다",
         "지금은 화살을 만들 수 없다",
     ),
     "cn": (
@@ -196,13 +196,13 @@ TEXTS = {
         "你想做什么？",  # noqa: RUF001 (Chinese: its own question mark, as the game's texts)
         "消磨时间",
         "修理装备",
-        "制作箭",
+        "制作5支箭",
         "修理了{n}件装备。",
         "没有需要修理的装备。",
         "现在无法修理装备。",
         "没有木柴捆。",
-        "无法再携带更多的箭了。",
-        "用1个木柴捆制作了3支箭。",
+        "需要能容纳5支箭的空间。",
+        "用1个木柴捆制作了5支箭。",
         "现在无法制作箭。",
     ),
     "tw": (
@@ -210,13 +210,13 @@ TEXTS = {
         "你想做什麼？",  # noqa: RUF001 (Chinese: its own question mark, as the game's texts)
         "消磨時間",
         "修理裝備",
-        "製作箭",
+        "製作5支箭",
         "修理了{n}件裝備。",
         "沒有需要修理的裝備。",
         "現在無法修理裝備。",
         "沒有木柴捆。",
-        "無法再攜帶更多的箭了。",
-        "用1個木柴捆製作了3支箭。",
+        "需要能容納5支箭的空間。",
+        "用1個木柴捆製作了5支箭。",
         "現在無法製作箭。",
     ),
 }
@@ -400,7 +400,7 @@ class Menu:
     def craft(self) -> int:
         """Craft Arrows: its first event.
 
-        CRAFT_REQUEST written, WAIT frames, then mods/campfire.c's answer said: CRAFTED (a wood made into 3 arrows by
+        CRAFT_REQUEST written, WAIT frames, then mods/campfire.c's answer said: CRAFTED (a wood made into 5 arrows by
         the game's pouch), NO_WOOD, NO_ROOM; none: the request taken back, it cannot be done now.
         """
         unanswered = self.signal_set(0, self.say("craft_off", CRAFT))

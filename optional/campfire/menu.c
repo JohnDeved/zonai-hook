@@ -2,6 +2,7 @@
    the menu. A repair requires a fresh prompt, an answered ASK, then the Repair choice. */
 #include "sdk/repair.h"
 #include "selection.h"
+#include "craft.h"
 
 #include <math.h>
 #include <stdatomic.h>
@@ -40,7 +41,8 @@ static void at_label(ZNContext *c) {
 }
 
 static uint64_t manager, notice_until;
-static int bound, reverting;
+static int bound, reverting, craft_reply;
+static uint64_t offer_player;
 
 static void clear_notice(void) {
     if (notice_until) {
@@ -214,8 +216,17 @@ static void step(void) {
     }
 }
 
+static int menu_choice(void) {
+    return previous == MENU || (craft_reply && previous == craft_reply);
+}
+
 static void menu_frame_tick(void) {
     uint64_t now = zn_now_ns();
+    int result = 0;
+    if (trade.state == SUBMITTED || trade.state == UNDO) {
+        result = trade_poll(!sdk_loading() && offer_player && offer_player == sdk_player_actor()
+                            && manager && selection_manager() == manager);
+    }
     if (reverting) {
         /* Observe only. Do not retry or process a new offer during rollback. */
         if (!same_inventory()) {
@@ -284,16 +295,40 @@ static void menu_frame_tick(void) {
             elapsed = 0;
             expires = now + ZN_S(90);
             clear_notice();
+            offer_player = sdk_player_actor();
+            craft_reply = 0;
             manager = bound ? selection_manager() : 0;
-            valid = manager && sdk_player_pos(origin) && capture(&plan);
+            if (!manager || !offer_player || !sdk_player_pos(origin)) {
+                offer_player = 0;
+            }
+            valid = offer_player && capture(&plan);
             ZN_LOG("campfire offer eligible=%d", valid);
         }
+    } else if (v == CRAFT && phase == OFFER) {
+        if (menu_choice() && now < expires && offer_player && offer_player == sdk_player_actor()
+            && selection_manager() == manager) {
+            float pos[3];
+            int near = sdk_player_pos(pos);
+            for (int i = 0; near && i < 3; i++) {
+                near = isfinite(pos[i]) && isfinite(origin[i]) && fabsf(pos[i] - origin[i]) <= 0.6f;
+            }
+            craft_reply = 0;
+            if (near) {
+                result = trade_start();
+            }
+        }
+        if (result && sdk_gd_set_int(signal_path, result)) {
+            craft_reply = result;
+            ZN_LOG("craft answer=%d", result);
+        }
+    } else if (phase == OFFER && craft_reply && v == craft_reply) {
+        /* The game's answer returns to the same menu, including repeated Craft. */
     } else if (v == REQUEST) {
-        if (phase == OFFER && previous == MENU && now < expires) {
+        if (phase == OFFER && menu_choice() && now < expires) {
             begin();
         } else if (phase >= DISARM && phase <= EQUIP) {
             step();
-        } else if (phase == OFFER && previous == MENU) {
+        } else if (phase == OFFER && menu_choice()) {
             respond(0);
         } else if (phase != DONE) {
             phase = IDLE; /* No handshake: leave even the shared signal untouched. */
@@ -306,7 +341,7 @@ static void menu_frame_tick(void) {
 
 static const ZNSite sites[] = {ZN_AFTER("docommand_killtime_label", at_label, ZN_OPTIONAL)};
 
-ZN_MOD(campfire, 80, "campfire", "Campfire menu: Rest and Repair Gear", "Campfire", NULL) {
+ZN_MOD(campfire, 80, "campfire", "Campfire menu: Rest, Repair Gear and Craft Arrows", "Campfire", NULL) {
     enabled = h->sw("campfire");
     bound = selection_init() && h->hud;
     ZN_LOG("campfire exact selection ready=%d", bound);

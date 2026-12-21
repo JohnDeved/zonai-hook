@@ -153,6 +153,33 @@ static void offer(void) {
     tick(MENU);
 }
 
+static int bundles = 16, stock = 69, credits, debits, refunds, reversals, stale;
+int sdk_pouch_count_now(const char *item) {
+    return !strcmp(item, wood) ? bundles : stock;
+}
+int sdk_pouch_count(const char *item) {
+    return sdk_pouch_count_now(item) + stale;
+}
+int sdk_pouch_add(const char *item, int n) {
+    if (!strcmp(item, arrows) && n == 5) {
+        ++credits;
+    } else {
+        assert(!strcmp(item, wood) && n == 1);
+        ++refunds;
+    }
+    return 1;
+}
+int sdk_pouch_remove(const char *item, int n, int reason) {
+    if (!strcmp(item, wood)) {
+        assert(n == 1 && reason == POUCH_REASON_MAKE);
+        ++debits;
+    } else {
+        assert(!strcmp(item, arrows) && n == 5 && reason == POUCH_REASON_SCRIPT);
+        ++reversals;
+    }
+    return 1;
+}
+
 int main(void) {
     enabled = &on;
     bound = 1;
@@ -207,7 +234,47 @@ int main(void) {
     tick(REQUEST);
     assert(value == REQUEST && writes == before);
     offer();
-    tick(-7302);
+    tick(CRAFT);
+    tick(CRAFT);
+    tick(CRAFT);
+    assert(credits == 1 && debits == 1 && value == CRAFT);
+    --bundles;
+    stock += 5;
+    tick(CRAFT);
+    tick(CRAFT);
+    assert(value == MADE);
+    tick(MADE);
+    tick(CRAFT);
+    assert(credits == 2 && debits == 2);
+    stock += 5;
+    for (int i = 0; i < 7; ++i) tick(CRAFT);
+    assert(reversals == 1 && value == CRAFT);
+    stock -= 5;
+    tick(CRAFT);
+    tick(CRAFT);
+    assert(trade.state == READY);
+    offer();
+    tick(CRAFT);
+    --bundles;
+    for (int i = 0; i < 7; ++i) tick(CRAFT);
+    assert(refunds == 1 && value == CRAFT);
+    ++bundles;
+    tick(CRAFT);
+    tick(CRAFT);
+    assert(trade.state == READY);
+    offer();
+    stock = 995;
+    tick(CRAFT);
+    assert(value == FULL_ARROWS);
+    tick(FULL_ARROWS);
+    bundles = 0;
+    tick(CRAFT);
+    assert(value == EMPTY_WOOD && credits == 3 && debits == 3);
+    offer();
+    stale = 1;
+    tick(CRAFT);
+    assert(credits == 3 && debits == 3);
+    stale = 0;
     before = writes;
     tick(REQUEST);
     assert(writes == before);
