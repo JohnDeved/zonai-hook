@@ -16,8 +16,9 @@ enum {
     PRIORITY = 1,           /* the queue most callers use */
 };
 
-static inline int spawn_type(const char *name) {
-    return name && (!strcmp(name, "Item_Fruit_A") || !strcmp(name, "SkyObj_Pot_A_M_Act_01"));
+/* The game resolves the ID. The SDK requires a nonempty C string. */
+static inline int spawn_name(const char *name) {
+    return name && name[0];
 }
 
 /* A nearby point in the loaded scene. The caller must check clearance and terrain. */

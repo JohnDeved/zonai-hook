@@ -278,7 +278,7 @@ int sdk_actor_spawn(const char *name, const float *xyz) {
 int sdk_actor_spawn_awake(const char *name, const float *xyz) {
     uint8_t arg[CREATE_ARG];
     float player[3];
-    if (!spawn_type(name) || sdk_loading() || !sdk_player_actor() || !sdk_player_pos(player)
+    if (!spawn_name(name) || sdk_loading() || !sdk_player_actor() || !sdk_player_pos(player)
         || !spawn_arg(arg, xyz, player)) {
         return 0;
     }

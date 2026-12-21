@@ -633,11 +633,10 @@ static void spawn(void) {
     uint8_t arg[CREATE_ARG];
     const float p[] = {1, 2, 3};
     float at[] = {2, 2, 3};
-    check("spawn types", spawn_type("Item_Fruit_A") && spawn_type("SkyObj_Pot_A_M_Act_01"));
-    check(
-        "reject other types",
-        !spawn_type("Item_Fruit_B") && !spawn_type("Item_Fruit_A ") && !spawn_type("") && !spawn_type(NULL)
-    );
+    check("missing ID", !spawn_name("") && !spawn_name(NULL));
+    check("original IDs", spawn_name("Item_Fruit_A") && spawn_name("SkyObj_Pot_A_M_Act_01"));
+    check("other IDs", spawn_name("Item_Ore_F") && spawn_name("Barrel") && spawn_name("SpObj_FlashLight_A_01"));
+    check("game resolves IDs", spawn_name("Zn_Unlisted_FutureActor_22") && spawn_name("Mixed-Case_01"));
     check("missing or overlapping", !spawn_arg(arg, NULL, p) && !spawn_arg(arg, at, NULL) && !spawn_arg(arg, p, p));
     memset(arg, 0xff, sizeof arg);
     check("near point", spawn_arg(arg, at, p) && !memcmp(arg, at, sizeof at));

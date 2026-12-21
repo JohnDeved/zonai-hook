@@ -34636,7 +34636,7 @@ interface Game {
     spawn<Name extends ActorName | AnyString>(name: Named<Name, ActorName>, xyz: Vec3): number;
     /** the material fused onto an arrow while it is on it (64 bytes): 1 when there is one (any thread) */
     arrow_material(arrow: Actor): string | undefined;
-    /** request an awake Item_Fruit_A or SkyObj_Pot_A_M_Act_01 at a clear point 0.5 to 5 metres from the player. 1 accepted, 0 refused. No terrain check, completion guarantee or request ID. Requires the matching SDK */
+    /** request an awake actor by game ID at a clear point 0.5 to 5 metres from the player. 1 accepted, 0 refused. No terrain check, completion guarantee or request ID. Requires the matching SDK */
     spawn_awake<Name extends ActorName | AnyString>(name: Named<Name, ActorName>, xyz: Vec3): number;
   };
   store: {
