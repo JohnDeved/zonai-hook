@@ -460,6 +460,9 @@ ZN_MOD(sdk, 1, "sdk", "SDK: natives and script nodes for the mods (off: the scri
     menu_init(h);
     map_init(h);
     shapes_init(h);
+    if (!shapes_provide(h)) { /* the maps' icons work without it */
+        ZN_LOG("no map_icons (markers in the world off)");
+    }
     h->on_frame(shapes_frame);
     blips_init(h);
     h->on_frame(blips_frame); /* the map's blips handed to the loader's marks */

@@ -429,6 +429,144 @@ Arguments: float; returns int.
 
 Arguments: string; returns actor (a pointer; the socket and JavaScript take `player`).
 
+## map.cursor
+
+`int map_cursor(float *xyz, int *layer)`: where the full map's cursor points (not the player): xyz the world's x (east), y (the height of the map's own height tile under it, NaN when the game has none loaded there or the layer has no ground there), z (south), as actors' positions (the map's readout shows x, -z, y - 105.5); layer 0 sky, 1 surface, 2 depths (the map's tab): 1 while valid (map.state 4, 5 or 6), else 0 (read only: no hook, nothing written) (any thread).
+
+Arguments: float[3] out, int out; returns int.
+
+## map.state
+
+`int map_state(void)`: the full map's state: 0 no map screen, 1 its update off (loading, a warp, handing over to another menu), 2 closed (the minimap), 3 a large dungeon's floor map, 4 open, 5 open with its stamp box, action window or sensor box up, 6 a message dialog over it (sdk.h's SDK_MAP_*; read only: no hook, nothing written) (any thread).
+
+Arguments: none; returns int.
+
+## map.blip_add
+
+`int map_blip_add(const char *owner, float x, float z, int layer)`: a map blip: a mark of the mod's (owner: its name, 31 bytes) at the world's x, z on a layer (0 sky, 1 surface, 2 depths), drawn over the full map where the game draws that place while the map shows that layer; kept by the SDK only (never saved; not a pin or a stamp of the player's): its id, 0 when 64 are in use or the place is off the world (any thread).
+
+Arguments: string, float, float, int; returns int.
+
+## map.blip_move
+
+`int map_blip_move(int id, float x, float z, int layer)`: a map blip moved to the world's x, z on a layer: 1 when there is that blip (any thread).
+
+Arguments: int, float, float, int; returns int.
+
+## map.blip_remove
+
+`int map_blip_remove(int id)`: a map blip taken away: 1 when there was that blip (any thread).
+
+Arguments: int; returns int.
+
+## map.blip_clear
+
+`int map_blip_clear(const char *owner)`: every map blip of owner's taken away: how many (any thread).
+
+Arguments: string; returns int.
+
+## map.blip_place
+
+`int map_blip_place(int id, float *xyz)`: where a map blip is drawn now: xyz its place in the game's UI (x, y: 1920 x 1080, 0, 0 its centre, y up, as the map puts its cursor) and the map's zoom scale: 1 while it is drawn (the full map shown on its layer, not under a dialog, the place on the screen), else 0 and NaNs (any thread).
+
+Arguments: int, float[3] out; returns int.
+
+## reserved.legacy
+
+`int reserved_legacy(int category, int index, int value)`: reserved SDK v1 compatibility slot before map.icon_add; always returns zero.
+
+Arguments: int, int, int; returns int.
+
+## map.icon_add
+
+`int map_icon_add(const char *owner, float x, float z, int layer, int rgba)`: a map icon of the mod's (owner: its name, 31 bytes): a dot at the world's x, z on a layer (0 sky, 1 surface, 2 depths) in a colour 0xRRGGBBAA (0: the SDK's), drawn on the full map and the minimap where the game draws that place while it shows that layer; kept by the SDK only (never saved; not a pin or a stamp of the player's; through a reload of sdk.dylib): its id, 0 when 64 shapes are in use or the place is off the world (any thread).
+
+Arguments: string, float, float, int, int; returns int.
+
+## map.icon_move
+
+`int map_icon_move(int id, float x, float z, int layer)`: a map icon moved to the world's x, z on a layer: 1 when there is that icon (any thread).
+
+Arguments: int, float, float, int; returns int.
+
+## map.poly_add
+
+`int map_poly_add(const char *owner, const char *points, int layer, int fill, int line)`: a map polygon of the mod's: its corners "x,z x,z ..." (the world's, 3 to 32) on a layer, its inside and outline 0xRRGGBBAA (0: the SDK's), drawn like an icon (on the minimap cut to it): its id, 0 when 64 shapes are in use or the corners are not that (any thread).
+
+Arguments: string, string, int, int, int; returns int.
+
+## map.poly_set
+
+`int map_poly_set(int id, const char *points, int layer)`: a map polygon's corners and layer set again: 1 when there is that polygon (any thread).
+
+Arguments: int, string, int; returns int.
+
+## map.shape_color
+
+`int map_shape_color(int id, int fill, int line)`: a map icon's or polygon's colours (0xRRGGBBAA: its inside, its ring or outline): 1 when there is that shape (any thread).
+
+Arguments: int, int, int; returns int.
+
+## map.shape_remove
+
+`int map_shape_remove(int id)`: a map icon or polygon taken away: 1 when there was it (any thread).
+
+Arguments: int; returns int.
+
+## map.shape_clear
+
+`int map_shape_clear(const char *owner)`: every map icon and polygon of owner's taken away: how many (any thread).
+
+Arguments: string; returns int.
+
+## map.shape_place
+
+`int map_shape_place(int id, float *xyz)`: where a map shape is drawn now: xyz its place (an icon's, a polygon's first corner on the map) in the game's UI (1920 x 1080, 0, 0 its centre, y up) and the map it is on (1 the full map, 2 the minimap): 1 while it is drawn (its map shown on its layer, not under a dialog, it on the screen or in the minimap), else 0 and NaNs (any thread).
+
+Arguments: int, float[3] out; returns int.
+
+## map.icon_edge
+
+`int map_icon_edge(int id, int clamp)`: minimap icon behavior: 0 hide outside (default), 1 clamp along its bearing inside the padded edge. 1 for a current icon and valid mode, 0 otherwise. Does not change polygons or the full map..
+
+Arguments: int, int; returns int.
+
+## quest.count
+
+`int quest_count(void)`: how many quests the game has (<data>/zonai/quests.txt's, data/game/quests.txt), each one's index for quest.item: 0 when the list is unavailable (any thread).
+
+Arguments: none; returns int.
+
+## quest.item
+
+`int quest_item(int index, char *id, char *category, char *step, int *selected)`: the quest at index (0 to quest.count - 1) while the journal has it (listed, begun, its text shown, not complete): its id (the game's challenge name), category (Main, ImportantMini, Sub, Mini: the journal's tabs in order), its step now, and selected (1 the journal's selected quest, 0 not, -1 unknown); 1 when the journal has it, read only (any thread).
+
+Arguments: int, char[64] out, char[64] out, char[64] out, int out; returns int.
+
+## quest.text
+
+`int quest_text(const char *id, char *shown, char *tab, char *title, char *objective)`: a quest the journal has, in the game's language as the journal shows it: the step whose text it shows (its step now, or the last one before with a text of its own), the journal's tab, the quest's title and that text (tags left out); 1 when the journal has it and its title was found, read only.
+
+Arguments: string, char[64] out, char[256] out, char[256] out, char[4096] out; returns int.
+
+## quest.tracked
+
+`int quest_tracked(char *id, char *shown, char *title, char *objective)`: the yellow tracking marker, independent of journal focus: 1 for an open quest with localized text, 0 for no marker, -1 when unavailable or stale. Outputs empty unless 1. Main thread..
+
+Arguments: char[64] out, char[64] out, char[256] out, char[4096] out; returns int.
+
+## quest.clear
+
+`int quest_clear(const char *expected)`: clear tracking only for the specified currently tracked open ID, on the game thread. 1 confirmed, 0 refused, 2 awaiting hash commit, -1 uncertain. Read quest.tracked again, never auto-retry..
+
+Arguments: string; returns int.
+
+## pouch.material_page
+
+`int pouch_material_page(int first, int *next, char *rows)`: material stock from slot first as lines "index name count" including stacks after gaps. Continue at next until -1 in the same main-thread handler. Returns 0 during a load or for an invalid page.
+
+Arguments: int, int out, char[4096] out; returns int.
+
 ## actor.spawn_awake
 
 `int actor_spawn_awake(const char *name, const float *xyz)`: request an awake actor by game ID at a clear point 0.5 to 5 metres from the player. 1 accepted, 0 refused. No terrain check, completion guarantee or request ID. Requires the matching SDK.
@@ -464,4 +602,22 @@ Arguments: string, float[3] (x,y,z; [x, y, z] in JavaScript); returns int.
 `int actor_spawn_state(int request, char *out)`: a tracked spawn: 1 accepted (the game took it this frame), 2 pending, 3 materialized ("materialized <entity id or -> <type> x y z": its own handle's actor in the world), 4 failed ("failed <type>: why"), 5 timeout; 0 unknown (any thread).
 
 Arguments: int, char[4096] out; returns int.
+
+## map.icon_add3
+
+`int map_icon_add3(const char *owner, const float *xyz, int layer, int rgba, int options)`: a map icon as map.icon_add's, at a place in the world with its height: xyz as actors' positions (y NaN: not known). options (sdk.h's SDK_ICON_*, 0 none): 1 a static chevron inside its dot, up or down, while it is more than 4 metres above or below the player (it goes under 2.5; a plain dot between and when a height is not known), 2 a small marker over it in the world with its distance, only while it can be seen. Its id as map.icon_add's, for every map.icon_ and map.shape_ call, 0 when refused (any thread).
+
+Arguments: string, float[3] (x,y,z; [x, y, z] in JavaScript), int, int, int; returns int.
+
+## map.icon_move3
+
+`int map_icon_move3(int id, const float *xyz, int layer)`: a map icon moved with its height (y NaN: not known) on a layer: 1 when there is that icon. map.icon_move leaves its height not known (any thread).
+
+Arguments: int, float[3] (x,y,z; [x, y, z] in JavaScript), int; returns int.
+
+## map.icon_options
+
+`int map_icon_options(int id, int options)`: a map icon's options set (map.icon_add3's), its height kept: 1 when there is that icon (any thread).
+
+Arguments: int, int; returns int.
 

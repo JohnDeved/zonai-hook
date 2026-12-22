@@ -14,6 +14,8 @@ natives and events are made from. Every mod library, the loader, the SDK and the
 | `sdk.h` | the SDK's surface for C mods: the `SDK` table (one entry per native), `sdk_use`, the text out sizes, printf-style game data paths and store keys (`sdk_gd_intf`, `sdk_store_setf`, ...), the script nodes as typed calls (`ZNNodes`, `sdk_nodes`), game data fields (`GDFields`) and the pouch's items (`sdk_pouch_items`) |
 | `natives.def` | the SDK's natives, one `NATIVE(area, name, return, (parameters), signature, doc)` line each, only ever appended to: it makes the `SDK` table, the socket's `call`, the scripts' `game.<area>.<name>`, the typings and the docs |
 | `events.def` | the SDK's events, one `EVENT(name, C data, TypeScript handler, thread, what)` line each: the scripts take every one, and the docs and typings are made from it |
+| `bulk_markers.h` | the surface of `optional/bulk_markers`: thousands of dots on the map as one batch (`replace`, `clear`, `count`) |
+| `map_icons.h` | the map icons that ask for a marker in the world, from the SDK to the library that draws it (the surface `map_icons`) |
 | `vec.h` | small 3D math (doubles), the same as the scripts' `game.vec`: `ZNVec3` and its add, sub, scale, dot, cross, length, norm and lerp, the game's directions (`zn_dir`, `zn_yaw_pitch`), `zn_clamp`, frame-rate free easing (`zn_ease`, `zn_dt`) and a stick's dead zone (`zn_axis`) |
 
 How to use them: [your first C mod](../../docs/c/getting-started.md), [patching](../../docs/c/patching.md),

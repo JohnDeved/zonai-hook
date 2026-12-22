@@ -258,3 +258,14 @@ NATIVE(actor, spawn_state, int, (int request, char *out), "i:iT",
        "a tracked spawn: 1 accepted (the game took it this frame), 2 pending, 3 materialized (\"materialized <entity "
        "id or -> <type> x y z\": its own handle's actor in the world), 4 failed (\"failed <type>: why\"), 5 timeout; "
        "0 unknown (any thread)")
+NATIVE(map, icon_add3, int, (const char *owner, const float *xyz, int layer, int rgba, int options), "i:sviii",
+       "a map icon as map.icon_add's, at a place in the world with its height: xyz as actors' positions (y NaN: not "
+       "known). options (sdk.h's SDK_ICON_*, 0 none): 1 a static chevron inside its dot, up or down, while it is more "
+       "than 4 metres above or below the player (it goes under 2.5; a plain dot between and when a height is not "
+       "known), 2 a small marker over it in the world with its distance, only while it can be seen. Its id as "
+       "map.icon_add's, for every map.icon_ and map.shape_ call, 0 when refused (any thread)")
+NATIVE(map, icon_move3, int, (int id, const float *xyz, int layer), "i:ivi",
+       "a map icon moved with its height (y NaN: not known) on a layer: 1 when there is that icon. map.icon_move leaves "
+       "its height not known (any thread)")
+NATIVE(map, icon_options, int, (int id, int options), "i:ii",
+       "a map icon's options set (map.icon_add3's), its height kept: 1 when there is that icon (any thread)")

@@ -122,6 +122,12 @@ enum {
     SDK_MAP_DIALOG = 6,  /* a message dialog over the full map (game data MapData.IsOpenMessageDialog) */
 };
 
+/* A map icon's options (map.icon_add3, map.icon_options), each opted in on its own. */
+enum {
+    SDK_ICON_ALTITUDE = 1, /* on the maps: a chevron inside its dot while it is above or below the player */
+    SDK_ICON_WORLD = 2,    /* in the world: a small marker over it with its distance, while it can be seen */
+};
+
 /* Game data fields answered by a library instead of the game: the SDK replaces the game data getters (int, bool,
    float, enum, string, a struct's field) once, and asks each library's fn for its fields first.
      const GDFields *f = sdk_gdfields(h);   f->add(record, -1, GD_HASH_NAME, GD_FIELD_STRING, my_name);

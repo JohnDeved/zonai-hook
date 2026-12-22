@@ -31,6 +31,9 @@ game's main without the game: `dis --static`, `strings`, `xref --static`, `calle
 | `code` | `<hex bytes, ?? any>` | the only place in main's code with these bytes |
 | `panel` | `[open\|close\|up\|down\|left\|right\|press\|page <n>]` | the Zonai Hook panel driven as by the pad |
 | `hud` | | the HUD's rows, a line each in the log: its label, value, text |
+| `renderer` | `reload \| rollback \| good \| status` | map renderer generation |
+| `runtime` | `reload \| rollback \| good \| status` | marks runtime generation |
+| `marks` | | the marks over the game (the SDK's map blips), each a line in the log |
 | `mark` | `<text>` | a line in the log (the checks' phases) |
 | `dev-hooks` | | the socket's traces applied (the socket's own) |
 

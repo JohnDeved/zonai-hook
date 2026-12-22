@@ -96,10 +96,10 @@ static struct {
     char key[32];
     size_t size;
     void *mem;
-} kept[4];
+} kept[8];
 
 static void *keep(const char *key, size_t size) {
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 8; i++) {
         if (kept[i].mem && kept[i].size == size && strcmp(kept[i].key, key) == 0) {
             return kept[i].mem;
         }
@@ -133,10 +133,22 @@ int sdk_gd_get_bool(const char *path, int *value) {
     return 1;
 }
 
+/* the player's place, as the SDK's player.pos gives it: asked how often, there or not */
+static float player_at[3];
+static int player_there = 1, player_asked;
+
+int sdk_player_pos(float *xyz) {
+    player_asked++;
+    if (player_there) {
+        memcpy(xyz, player_at, sizeof player_at);
+    }
+    return player_there;
+}
+
 /* the loader's marks: what it was told last, and how often */
 static int told_times, told_n, told_points;
-static ZNShapeMark told_mark[SHAPES_MOST];
-static float told_xy[SHAPES_MOST * CUT_POINTS * 2], told_clip[4], told_alpha;
+static ZNShapeMark told_mark[MARKS_AT_MOST];
+static float told_xy[POINTS_AT_MOST * 2], told_clip[4], told_alpha;
 
 static void marks_here(const char *owner, const ZNMarkSet *s) {
     told_times++;
@@ -543,6 +555,8 @@ static void reload(void) {
 /* ---- nothing written in the game ---- */
 static void read_only(void) {
     world_new(MAP_VIEW_MINI, 0, 0, 0.28F, 20);
+    const float high[3] = {5, 90, 5};
+    (void)sdk_map_icon_add3("m", high, SDK_MAP_SURFACE, 0, SDK_ICON_ALTITUDE);
     World *before = malloc(sizeof *w);
     if (!before) {
         check("memory", 0);
@@ -566,6 +580,213 @@ static void read_only(void) {
     }
     check("nothing written in the game", changed == 0);
     free(before);
+}
+
+/* ---- an icon's height: the static chevron inside its dot ---- */
+/* the chevron told after dot number nth (from 0): 1 up, -1 down, 0 none, 9 one that is not right (a corner outside the
+   dot's fill, an outline, a colour not opaque) */
+static int told_chevron(int nth) {
+    int i = 0;
+    while (i < told_n && (told_mark[i].count != 1 || nth-- > 0)) {
+        i++;
+    }
+    if (i + 1 >= told_n || told_mark[i + 1].count != ZN_CHEVRON_POINTS) {
+        return 0;
+    }
+    const float *dot = &told_xy[(size_t)2 * told_mark[i].first];
+    const float *c = &told_xy[(size_t)2 * told_mark[i + 1].first];
+    int right = told_mark[i + 1].size == 0.0F && (told_mark[i + 1].fill & 0xffU) == 0xffU && told_mark[i + 1].line == 0;
+    for (int k = 0; k < ZN_CHEVRON_POINTS; k++) {
+        right = right && hypotf(c[2 * k] - dot[0], c[(2 * k) + 1] - dot[1]) <= (ICON_SIZE / 2) - 1.0F;
+    }
+    const float tip = c[1] - dot[1]; /* its first corner: the tip */
+    return !right ? 9 : tip > 0 ? 1 : -1;
+}
+
+/* frames till the player's height is asked again, then the icon's chevron */
+static int chevron_at(float player_y) {
+    player_at[1] = player_y;
+    for (int i = 0; i < ZN_HEIGHT_AGAIN; i++) {
+        shapes_frame();
+    }
+    return told_chevron(0);
+}
+
+static void height_steps(int view) {
+    world_new(view, 0, 0, 0.28F, 0);
+    shapes_init(zn_host);
+    clear_all();
+    const float at[3] = {20, 100, -20};
+    const int id = sdk_map_icon_add3("h", at, SDK_MAP_SURFACE, 0, SDK_ICON_ALTITUDE);
+    check("an icon with a height", id > 0);
+    check("the same height: a plain dot", chevron_at(100) == 0 && told_n == 1);
+    check("a little under 4 above: plain", chevron_at(96.1F) == 0);
+    check("4 above: up", chevron_at(96) == 1 && told_n == 2 && told_points == 1 + ZN_CHEVRON_POINTS);
+    check("back to 2.6: still up", chevron_at(97.4F) == 1);
+    check("under 2.5: plain", chevron_at(97.6F) == 0);
+    check("again to 3.9: still plain", chevron_at(96.1F) == 0);
+    check("4 below: down", chevron_at(104) == -1);
+    check("back to 2.6 below: still down", chevron_at(102.6F) == -1);
+    check("at once from below to 3 above: plain, not kept", chevron_at(97) == 0);
+    check("far above", chevron_at(-900) == 1);
+    int flips = 0;
+    int was = chevron_at(100);
+    for (int i = 0; i < 40; i++) { /* a target bobbing about the threshold */
+        const int now = chevron_at(100 - 3.5F - (i % 2 ? 0.8F : 0.0F));
+        flips += now != was;
+        was = now;
+    }
+    check("bobbing 3.5 to 4.3 above: one change, no flicker", flips == 1);
+    const int times = told_times;
+    for (int i = 0; i < 30; i++) {
+        shapes_frame();
+    }
+    check("static: nothing told while nothing changes", told_times == times);
+    player_there = 0;
+    check("no player: plain", chevron_at(0) == 0 && told_n == 1);
+    player_there = 1;
+    check("there again: up", chevron_at(0) == 1);
+    (void)sdk_map_shape_clear("h");
+}
+
+static void height_moves(void) {
+    world_new(MAP_VIEW_MINI, 0, 0, 0.28F, 0);
+    shapes_init(zn_host);
+    const float level[3] = {20, 0, -20};
+    const float up[3] = {30, 50, -20};
+    const float down[3] = {40, -50, -20};
+    const float nowhere[3] = {20, NAN, -20};
+    const float endless[3] = {20, INFINITY, -20};
+    const float off[3] = {9000, 0, 0};
+    const int id = sdk_map_icon_add3("h", level, SDK_MAP_SURFACE, 0, SDK_ICON_ALTITUDE);
+    check("level", chevron_at(0) == 0);
+    check("the target climbs: up, the dot with it", sdk_map_icon_move3(id, up, SDK_MAP_SURFACE) && chevron_at(0) == 1
+          && fabsf(told_xy[0] - (GAME_MINI_X + (30 * 0.28F * 3 * GAME_MINI_SCALE))) < 0.02F);
+    check("it falls: down", sdk_map_icon_move3(id, down, SDK_MAP_SURFACE) && chevron_at(0) == -1);
+    check("its height not known: plain", sdk_map_icon_move3(id, nowhere, SDK_MAP_SURFACE) && chevron_at(0) == 0);
+    check("no number's height: plain", sdk_map_icon_move3(id, endless, SDK_MAP_SURFACE) && chevron_at(0) == 0);
+    check("off the world: refused", !sdk_map_icon_move3(id, off, SDK_MAP_SURFACE) && !sdk_map_icon_move3(id, up, 3)
+          && !sdk_map_icon_move3(id, NULL, 1));
+    check("up again", sdk_map_icon_move3(id, up, SDK_MAP_SURFACE) && chevron_at(0) == 1);
+    check("moved by the 2D call: its old height forgotten", sdk_map_icon_move(id, 30, -20, SDK_MAP_SURFACE)
+          && chevron_at(0) == 0);
+    check("switched off", sdk_map_icon_move3(id, up, 1) && sdk_map_icon_options(id, 0) && chevron_at(0) == 0);
+    check("and on: its height kept", sdk_map_icon_options(id, SDK_ICON_ALTITUDE) && chevron_at(0) == 1);
+    check("only the world marker asked: plain", sdk_map_icon_options(id, SDK_ICON_WORLD) && chevron_at(0) == 0);
+    check("no such option", !sdk_map_icon_options(id, 4) && !sdk_map_icon_options(id, -1)
+          && !sdk_map_icon_add3("h", up, 1, 0, 8));
+    const int poly = sdk_map_poly_add("h", "0,0 10,0 10,10", 1, 0, 0);
+    check("a polygon has no height", !sdk_map_icon_options(poly, 1) && !sdk_map_icon_move3(poly, up, 1));
+    (void)sdk_map_shape_clear("h");
+    check("gone: not set", !sdk_map_icon_options(id, 1) && !sdk_map_icon_move3(id, up, 1));
+}
+
+/* the calls from before: the same marks, the player never asked */
+static void height_opt_in(void) {
+    world_new(MAP_VIEW_FULL, 0, 0, 0.28F, 0);
+    shapes_init(zn_host);
+    player_asked = 0;
+    const int old = sdk_map_icon_add("h", 30, -40, SDK_MAP_SURFACE, 0);
+    const float at[3] = {60, 500, -40};
+    const int plain = sdk_map_icon_add3("h", at, SDK_MAP_SURFACE, 0, 0);
+    check("not opted in: plain dots", old && plain && chevron_at(0) == 0 && told_n == 2 && told_points == 2);
+    check("and the player not asked", player_asked == 0);
+    check("a 2D icon opted in without a height: plain", sdk_map_icon_options(old, 1) && chevron_at(0) == 0);
+    check("then given one", sdk_map_icon_move3(old, at, 1) && chevron_at(0) == 1 && told_chevron(1) == 0);
+    const int asked = player_asked;
+    for (int i = 0; i < 10 * ZN_HEIGHT_AGAIN; i++) {
+        shapes_frame();
+    }
+    check("the player asked every fourth frame", player_asked - asked == 10);
+    (void)sdk_map_shape_remove(old);
+    const int next = sdk_map_icon_add("h", 30, -40, SDK_MAP_SURFACE, 0);
+    check("its slot's next icon: no height from it", next && chevron_at(0) == 0 && told_points == 2);
+    shapes_init(zn_host);
+    const int kept_id = sdk_map_icon_add3("h", at, SDK_MAP_SURFACE, 0, SDK_ICON_ALTITUDE);
+    shapes_init(zn_host);
+    check("through a reload: its height and option", chevron_at(0) == 0 && told_chevron(2) == 1 && kept_id);
+    (void)sdk_map_shape_clear("h");
+}
+
+/* the minimap's rim: the chevron goes with the clamped dot, inside the circle, upright whatever the heading */
+static void height_rim(void) {
+    world_new(MAP_VIEW_MINI, 0, 0, 1.0F, 0);
+    shapes_init(zn_host);
+    const float far[3] = {1000, 80, 0};
+    const int id = sdk_map_icon_add3("h", far, SDK_MAP_SURFACE, 0, SDK_ICON_ALTITUDE);
+    check("past the rim, not clamped: neither", chevron_at(0) == 0 && told_n == 0);
+    (void)sdk_map_icon_edge(id, 1);
+    int in = 1;
+    for (int h = -180; h <= 180; h += 15) {
+        wf(w->screen, MAP_SCREEN_HEADING, (float)h);
+        in = in && chevron_at(0) == 1 && told_n == 2;
+        for (int i = 0; i < told_points; i++) {
+            in = in && hypotf(told_xy[(size_t)2 * (size_t)i] - GAME_MINI_X, told_xy[((size_t)2 * (size_t)i) + 1] - GAME_MINI_Y)
+                 < (GAME_MINI_SIZE / 2) - 1.0F;
+        }
+        const float turn = (float)-h / DEGREES;
+        in = in && fabsf(told_xy[0] - (GAME_MINI_X + (114.5F * cosf(turn)))) < 0.02F
+          && fabsf(told_xy[1] - (GAME_MINI_Y + (114.5F * sinf(turn)))) < 0.02F;
+    }
+    check("clamped: on its bearing, up, wholly inside the circle, at every heading", in);
+    const float dark[3] = {5, 80, 0};
+    (void)sdk_map_shape_clear("h");
+    const uint32_t fills[][2] = {{0xffffffffU, 0x000000ffU}, {0x000000ffU, 0xffffffffU}, {ICON_RGBA, 0x000000ffU},
+                                 {0x1f3fbfffU, 0xffffffffU}, {0xffd23cffU, 0x000000ffU}, {0x00c04080U, 0x000000ffU}};
+    int stands_out = 1;
+    for (size_t i = 0; i < sizeof fills / sizeof fills[0]; i++) {
+        (void)sdk_map_icon_add3("h", dark, SDK_MAP_SURFACE, (int)fills[i][0], SDK_ICON_ALTITUDE);
+        stands_out = stands_out && chevron_at(0) == 1 && told_mark[1].fill == fills[i][1];
+        (void)sdk_map_shape_clear("h");
+    }
+    check("black on light, white on dark", stands_out);
+    (void)sdk_map_icon_add3("h", dark, SDK_MAP_SURFACE, 0x11223300, SDK_ICON_ALTITUDE);
+    check("an unseen dot: no chevron alone", chevron_at(0) == 0);
+    (void)sdk_map_shape_clear("h");
+    int all = 1;
+    for (int i = 0; i < SHAPES_MOST; i++) {
+        all = all && sdk_map_icon_add3("h", dark, SDK_MAP_SURFACE, 0, SDK_ICON_ALTITUDE);
+    }
+    check("64 with their chevrons", all && chevron_at(0) == 1 && told_n == MARKS_AT_MOST
+          && told_points == SHAPES_MOST * (1 + ZN_CHEVRON_POINTS));
+    (void)sdk_map_shape_clear("h");
+}
+
+/* the icons handed to the library that draws markers in the world: those that ask, with a height, and only those */
+static int provided;
+
+static int provide_here(const char *name, int version, const void *table, size_t bytes) {
+    provided += strcmp(name, "map_icons") == 0 && version == MAP_ICONS_VERSION && bytes == sizeof(ZNMapIcons) && table;
+    return 1;
+}
+
+static void world_marks(void) {
+    ZNHost h = {.provide = provide_here};
+    ZNWorldIcon out[SHAPES_MOST];
+    const float a[3] = {10, 20, 30};
+    const float b[3] = {11, 21, 31};
+    clear_all();
+    check("the surface provided", shapes_provide(&h) && provided == 1);
+    const int both = sdk_map_icon_add3("h", a, SDK_MAP_SURFACE, 0x01020304, SDK_ICON_WORLD | SDK_ICON_ALTITUDE);
+    const int map_only = sdk_map_icon_add3("h", b, SDK_MAP_SURFACE, 0, SDK_ICON_ALTITUDE);
+    (void)sdk_map_icon_add("h", 1, 2, SDK_MAP_SURFACE, 0);
+    check("one asks: its id, place and colour", world_icons(out, SHAPES_MOST) == 1 && out[0].id == both && out[0].xyz[0] == 10
+          && out[0].xyz[1] == 20 && out[0].xyz[2] == 30 && out[0].rgba == 0x01020304U);
+    check("moved", sdk_map_icon_move3(both, b, SDK_MAP_DEPTHS) && world_icons(out, SHAPES_MOST) == 1 && out[0].xyz[1] == 21);
+    check("the other too", sdk_map_icon_options(map_only, SDK_ICON_WORLD) && world_icons(out, SHAPES_MOST) == 2);
+    check("no more than asked for", world_icons(out, 1) == 1 && world_icons(NULL, 1) == 0);
+    check("its height not known: none", sdk_map_icon_move(both, 1, 1, SDK_MAP_SURFACE) && world_icons(out, SHAPES_MOST) == 1);
+    check("switched off", sdk_map_icon_options(map_only, 0) && world_icons(out, SHAPES_MOST) == 0);
+    (void)sdk_map_shape_clear("h");
+}
+
+static void heights_test(void) {
+    world_marks();
+    height_steps(MAP_VIEW_FULL);
+    height_steps(MAP_VIEW_MINI);
+    height_moves();
+    height_opt_in();
+    height_rim();
 }
 
 int main(void) {
@@ -592,10 +813,11 @@ int main(void) {
     minimap_cut();
     views();
     frames();
+    heights_test();
     reload();
     read_only();
     free(told);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 8; i++) {
         free(kept[i].mem);
     }
     free(w);

@@ -60,9 +60,10 @@ uint64_t map_screen_now(void);             /* the map screen, from the UI's inde
 int map_view(uint64_t screen, MapView *v); /* 1 while the full map or the minimap is drawn */
 void blips_init(const ZNHost *h);
 void blips_frame(void);
-void shapes_init(const ZNHost *h); /* shapes.c: the map shapes' table (kept across reloads) */
-void shapes_frame(void);           /* once a frame: the shapes on the drawn map handed to the loader's marks */
-void menu_closed(void);            /* events.c: the menu closed (its object let go) */
+void shapes_init(const ZNHost *h);   /* shapes.c: the map shapes' table (kept across reloads) */
+int shapes_provide(const ZNHost *h); /* "map_icons" provided (include/zonai/map_icons.h): 1, or 0 */
+void shapes_frame(void);             /* once a frame: the shapes on the drawn map handed to the loader's marks */
+void menu_closed(void);              /* events.c: the menu closed (its object let go) */
 
 /* ---- fields.c: game data fields answered by the SDK (the "gdfields" surface, gd.fake) ---- */
 int fields_init(const ZNHost *h); /* the getters replaced, the surface provided */

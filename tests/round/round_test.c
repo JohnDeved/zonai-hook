@@ -97,10 +97,10 @@ static struct {
     char key[32];
     size_t size;
     void *mem;
-} kept[4];
+} kept[8];
 
 static void *keep(const char *key, size_t size) {
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 8; i++) {
         if (kept[i].mem && kept[i].size == size && strcmp(kept[i].key, key) == 0) {
             return kept[i].mem;
         }
@@ -134,10 +134,22 @@ int sdk_gd_get_bool(const char *path, int *value) {
     return 1;
 }
 
+/* the player's place, as the SDK's player.pos gives it: asked how often, there or not */
+static float player_at[3];
+static int player_there = 1, player_asked;
+
+int sdk_player_pos(float *xyz) {
+    player_asked++;
+    if (player_there) {
+        memcpy(xyz, player_at, sizeof player_at);
+    }
+    return player_there;
+}
+
 /* the loader's marks: what it was told last, and how often */
 static int told_times, told_n, told_points;
-static ZNShapeMark told_mark[SHAPES_MOST];
-static float told_xy[SHAPES_MOST * CUT_POINTS * 2], told_clip[4], told_alpha;
+static ZNShapeMark told_mark[MARKS_AT_MOST];
+static float told_xy[POINTS_AT_MOST * 2], told_clip[4], told_alpha;
 
 static void marks_here(const char *owner, const ZNMarkSet *s) {
     told_times++;
@@ -641,7 +653,7 @@ int main(void) {
     reload();
     read_only();
     free(told);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 8; i++) {
         free(kept[i].mem);
     }
     free(w);

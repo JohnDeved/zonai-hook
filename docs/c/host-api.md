@@ -65,6 +65,8 @@ How to use them: [getting started](getting-started.md), [patching](patching.md),
 | `delay` | `int (*delay)(uint64_t ns, int where, void (*fn)(void *arg), void *arg);` | fn(arg) once ns have passed: on the game's main thread at the first frame after (ZN_ON_GAME), or on the Mac's (ZN_ON_MAC); dropped when its library is reloaded or unloaded. Its id, 0 when 64 wait already |
 | `cancel_delay` | `int (*cancel_delay)(int id);` | 1 when it had not run |
 | `hud` | `void (*hud)(const char *owner, const char *key, const char *spec);` | a row of the HUD, a box of rows over the game's bottom left (16 for all): key's row set from spec, a JSON object {"label", "value" (0..1: a bar), "text", "color" ("#rrggbb", green, red, yellow, blue, white)}, or taken out (spec NULL or ""; key NULL: all of owner's). owner: a string literal of the library's (ZN_LIB): its rows go with it. Any thread (drawn on the Mac's) |
+| `marks` | `void (*marks)(const char *owner, const ZNMark *marks, int n);` | marks over the game picture (the SDK's map shapes): owner's marks all replaced by the set's (NULL or none: no marks), in the game's UI fitted to the window as the picture is (the UI's 16:9 in it, centred), without animation. owner: a string literal of the library's (ZN_LIB): its marks go with it. Any thread (drawn on the Mac's main thread at its next turn) |
+| `shape_marks` | `void (*shape_marks)(const char *owner, const ZNMarkSet *set);` |  |
 
 ## Types, registration and helpers
 
@@ -315,6 +317,43 @@ enum {
 
 ```c
 typedef void (*ZNSlope)(void *trigger, float start, float end, float lo, float hi);
+```
+
+### `ZNMark`
+
+
+
+```c
+typedef struct {
+    float x, y;
+    uint32_t rgb;
+} ZNMark;
+```
+
+### `ZNShapeMark`
+
+a mark over the game picture (marks): a dot or a polygon, its points in the game's UI (1920 x 1080, 0, 0 its centre, y up, as its layouts place panes), its colours 0xRRGGBBAA (alpha 0: none)
+
+```c
+typedef struct {
+    uint32_t fill, line;   /* the dot's or the polygon's inside, its outline */
+    float size;            /* a dot's diameter, an outline's width, in UI units */
+    uint16_t first, count; /* its points in the set's xy (x, y pairs): 1 a dot, 3 or more a polygon */
+} ZNShapeMark;
+```
+
+### `ZNMarkSet`
+
+a library's marks at one time (marks)
+
+```c
+typedef struct {
+    const ZNShapeMark *marks;
+    const float *xy; /* the marks' points, x, y pairs */
+    int n, points;
+    float clip[4]; /* x, y (its centre), width, height in the UI: the marks cut to it (width 0: the whole picture) */
+    float alpha;   /* all of them, 0..1 (the game's own panes' fade) */
+} ZNMarkSet;
 ```
 
 ### `ZNMod`

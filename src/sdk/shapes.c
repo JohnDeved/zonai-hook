@@ -11,8 +11,14 @@
      about (765, -360), cut to the minimap's 249 x 249 (AppMap_00_MiniMap.bflan's end: Pa_Map_00 scaled 0.9, N_Cut_00
      at 765, -360, 249 x 249);
    polygons cut to that rectangle here (Sutherland-Hodgman), minimap dot centres tested against its inscribed circle.
-   The loader is told only when that changes. Nothing in the game is written, and nothing read but the map screen. */
+   An icon with a height (icon_add3, icon_move3: world x, y, z) that opted in (SDK_ICON_ALTITUDE) carries a static
+   chevron inside its dot while its target is above or below the player (chevron_now); a plain dot at about the same
+   height or when either height is not known.
+   The loader is told only when that changes. Nothing in the game is written, and nothing read but the map screen (and
+   the player's place, while an icon asks for its height). */
+#include "chevron.h"
 #include "sdk_int.h"
+#include <zonai/map_icons.h>
 
 #include <math.h>
 #include <os/lock.h>
@@ -27,6 +33,8 @@ enum {
     SHAPES_VERSION = 1,       /* the kept table's layout (another one: the table cleared) */
     SCREEN_AGAIN = 30,        /* frames the map screen found is kept before it is looked up again */
     ID_GENERATIONS = 1 << 22, /* ids: a generation of the table times SHAPES_MOST, plus the slot's place and 1 */
+    MARKS_AT_MOST = 2 * SHAPES_MOST, /* each shape, and an icon's chevron */
+    POINTS_AT_MOST = (SHAPES_MOST * CUT_POINTS) + (SHAPES_MOST * ZN_CHEVRON_POINTS),
 };
 
 static const uint32_t ICON_RGBA = 0xff4fd8ffU; /* an icon's colour: none of the map's own */
@@ -46,7 +54,6 @@ static const uint32_t POLY_LINE = 0xff4fd8ffU; /* its outline */
 #define WORLD_X     6000.0F
 #define WORLD_Z     5000.0F
 #define DEGREES     57.2957795F
-
 typedef struct {
     int id; /* 0: a free slot */
     char owner[OWNER];
@@ -62,17 +69,26 @@ typedef struct {
     Shape shape[SHAPES_MOST];
 } Table;
 
-/* A separate kept array preserves the existing table layout. Access only under t->lock. */
+/* an icon's third dimension: its options and world height, its own while id is its shape's */
+typedef struct {
+    int id, options;
+    float y;   /* metres, NaN: not known */
+    int shown; /* the chevron drawn last: 1 up, -1 down, 0 none */
+} Height;
+
+/* Separate kept arrays preserve the existing table layout. Access only under t->lock. */
 static int *edge_ids;
+static Height *heights;
 static Table *t; /* the host's kept memory */
 
 /* the frame's side (the game's main thread): the screen found, what the loader was last told */
 static uint64_t found;
 static int found_age;
+static int height_age; /* frames till the player's height is asked again */
 
 typedef struct {
-    ZNShapeMark mark[SHAPES_MOST];
-    float xy[SHAPES_MOST * CUT_POINTS * 2];
+    ZNShapeMark mark[MARKS_AT_MOST];
+    float xy[POINTS_AT_MOST * 2];
     ZNMarkSet set;
 } Marks;
 
@@ -80,8 +96,9 @@ static Marks *told;   /* NULL: nothing told yet (since this library came in) */
 static int told_none; /* the loader told there are none */
 
 void shapes_init(const ZNHost *h) {
-    edge_ids = h->keep("sdk.map_icon_edge", SHAPES_MOST * sizeof *edge_ids);
-    t = h->keep("sdk.map_shapes", sizeof *t);
+    edge_ids = h->keep(ZN_LIB ".map_icon_edge", SHAPES_MOST * sizeof *edge_ids);
+    heights = h->keep(ZN_LIB ".map_icon_height", SHAPES_MOST * sizeof *heights);
+    t = h->keep(ZN_LIB ".map_shapes", sizeof *t); /* (its own library's: another built on this file has its own) */
     if (t && t->version != SHAPES_VERSION) {
         memset(t, 0, sizeof *t); /* new, or another build's layout */
         t->version = SHAPES_VERSION;
@@ -91,6 +108,7 @@ void shapes_init(const ZNHost *h) {
     told_none = 0;
     found = 0;
     found_age = 0;
+    height_age = 0;
 }
 
 /* ---- the table ---- */
@@ -178,6 +196,51 @@ int sdk_map_icon_add(const char *owner, float x, float z, int layer, int rgba) {
     return place_ok(x, z) && layer_ok(layer) ? shape_add(owner, &s) : 0;
 }
 
+static int options_ok(int options) {
+    return (options & ~(SDK_ICON_ALTITUDE | SDK_ICON_WORLD)) == 0;
+}
+
+/* a height as given: NaN (not known) for one that is no place in the world */
+static float height_of(float y) {
+    return fabsf(y) <= ZN_HEIGHT_MOST ? y : NAN;
+}
+
+/* an icon's options, and its height with set_y (under the lock): 1 when it is an icon */
+static int height_set(int id, int options, float y, int set_y) {
+    const int s = slot_of(id);
+    if (s < 0 || t->shape[s].count != 1 || !heights) {
+        return 0;
+    }
+    if (heights[s].id != id) {
+        heights[s] = (Height){.id = id, .y = NAN};
+    }
+    heights[s].options = options;
+    if (set_y) {
+        heights[s].y = y;
+    }
+    return 1;
+}
+
+int sdk_map_icon_add3(const char *owner, const float *xyz, int layer, int rgba, int options) {
+    const int id = xyz && heights && options_ok(options) ? sdk_map_icon_add(owner, xyz[0], xyz[2], layer, rgba) : 0;
+    if (id) {
+        ZN_LOCKED(&t->lock) {
+            (void)height_set(id, options, height_of(xyz[1]), 1);
+        }
+    }
+    return id;
+}
+
+int sdk_map_icon_options(int id, int options) {
+    int ok = 0;
+    if (t && options_ok(options)) {
+        ZN_LOCKED(&t->lock) {
+            ok = height_set(id, options, NAN, 0);
+        }
+    }
+    return ok;
+}
+
 int sdk_map_poly_add(const char *owner, const char *points, int layer, int fill, int line) {
     Shape s = {.layer = layer, .fill = fill ? (uint32_t)fill : POLY_FILL, .line = line ? (uint32_t)line : POLY_LINE};
     s.count = points_of(points, s.pt);
@@ -203,6 +266,7 @@ typedef struct {
     float pt[POLY_POINTS][2];
     int count, layer;
     uint32_t fill, line;
+    float y; /* an icon's height (NaN: not known) */
 } Change;
 
 static int set_points(Shape *s, const void *arg) {
@@ -210,6 +274,9 @@ static int set_points(Shape *s, const void *arg) {
     memcpy(s->pt, c->pt, sizeof s->pt);
     s->count = c->count;
     s->layer = c->layer;
+    if (heights && heights[s - t->shape].id == s->id) {
+        heights[s - t->shape].y = c->y;
+    }
     return 1;
 }
 
@@ -227,10 +294,30 @@ static int take_away(Shape *s, const void *arg) {
 }
 
 int sdk_map_icon_move(int id, float x, float z, int layer) {
-    Change c = {.count = 1, .layer = layer};
+    Change c = {.count = 1, .layer = layer, .y = NAN}; /* moved in two dimensions: its old height is no longer known */
     c.pt[0][0] = x;
     c.pt[0][1] = z;
     return place_ok(x, z) && layer_ok(layer) && shape_change(id, 1, set_points, &c);
+}
+
+int sdk_map_icon_move3(int id, const float *xyz, int layer) {
+    if (!xyz || !heights || !place_ok(xyz[0], xyz[2]) || !layer_ok(layer)) {
+        return 0;
+    }
+    int ok = 0;
+    if (t) {
+        ZN_LOCKED(&t->lock) {
+            const int s = slot_of(id);
+            const int options = s >= 0 && heights[s].id == id ? heights[s].options : 0;
+            ok = height_set(id, options, height_of(xyz[1]), 1);
+            if (ok) {
+                t->shape[s].pt[0][0] = xyz[0];
+                t->shape[s].pt[0][1] = xyz[2];
+                t->shape[s].layer = layer;
+            }
+        }
+    }
+    return ok;
 }
 
 int sdk_map_poly_set(int id, const char *points, int layer) {
@@ -262,6 +349,29 @@ int sdk_map_shape_clear(const char *owner) {
         }
     }
     return n;
+}
+
+/* ---- the icons that ask for a marker in the world: the surface "map_icons" ---- */
+static int world_icons(ZNWorldIcon *out, int most) {
+    int n = 0;
+    if (!t || !heights || !out) {
+        return 0;
+    }
+    ZN_LOCKED(&t->lock) {
+        for (int s = 0; s < SHAPES_MOST && n < most; s++) {
+            const Shape *p = &t->shape[s];
+            const Height *h = &heights[s];
+            if (p->id && h->id == p->id && (h->options & SDK_ICON_WORLD) && !isnan(h->y)) {
+                out[n++] = (ZNWorldIcon){.id = p->id, .xyz = {p->pt[0][0], h->y, p->pt[0][1]}, .rgba = p->fill};
+            }
+        }
+    }
+    return n;
+}
+
+int shapes_provide(const ZNHost *h) {
+    static const ZNMapIcons ICONS = {world_icons};
+    return h->provide("map_icons", MAP_ICONS_VERSION, &ICONS, sizeof ICONS);
 }
 
 /* ---- the map's projection: a world place to the game's UI, as the map drawn now places it ---- */
@@ -396,6 +506,53 @@ int sdk_map_shape_place(int id, float *xyz) {
     return on;
 }
 
+/* ---- an icon's height ---- */
+/* an icon's chevron (under the lock) after its dot at xy: its mark into m, its corners into out; how many (0: none).
+   player: the player's height, NaN when not known */
+static int chevron_now(int s, float player, const float *xy, float (*out)[2], ZNShapeMark *m) {
+    if (!heights || heights[s].id != t->shape[s].id || !(t->shape[s].fill & 0xffU)) {
+        return 0;
+    }
+    Height *h = &heights[s];
+    h->shown = h->options & SDK_ICON_ALTITUDE ? zn_chevron_of(h->y - player, h->shown) : 0;
+    if (!h->shown) {
+        return 0;
+    }
+    for (int i = 0; i < ZN_CHEVRON_POINTS; i++) {
+        out[i][0] = xy[0] + ZN_CHEVRON[i][0];
+        out[i][1] = xy[1] + ((float)h->shown * ZN_CHEVRON[i][1]);
+    }
+    *m = (ZNShapeMark){.fill = zn_chevron_colour(t->shape[s].fill), .count = ZN_CHEVRON_POINTS};
+    return ZN_CHEVRON_POINTS;
+}
+
+/* 1 while an icon asks for its height */
+static int any_height(void) {
+    int any = 0;
+    ZN_LOCKED(&t->lock) {
+        for (int s = 0; s < SHAPES_MOST && !any && heights; s++) {
+            any = t->shape[s].id && heights[s].id == t->shape[s].id && (heights[s].options & SDK_ICON_ALTITUDE);
+        }
+    }
+    return any;
+}
+
+/* the player's height, NaN while there is no player: asked of the game every ZN_HEIGHT_AGAIN frames, and only while an
+   icon needs it */
+static float player_height(void) {
+    static float kept = NAN;
+    if (!any_height()) {
+        height_age = 0;
+        return NAN;
+    }
+    if (height_age-- <= 0) {
+        float at[3] = {NAN, NAN, NAN};
+        kept = sdk_player_pos(at) ? height_of(at[1]) : NAN;
+        height_age = ZN_HEIGHT_AGAIN - 1;
+    }
+    return kept;
+}
+
 /* ---- each frame: the shapes on the map drawn, handed to the loader when they changed ---- */
 /* the marks of the map drawn now into m: 1 when a map is drawn and a shape is on it */
 static int marks_now(Marks *m) {
@@ -409,6 +566,7 @@ static int marks_now(Marks *m) {
     if (!drawn_now(found, &v, &f)) {
         return 0;
     }
+    const float player = player_height();
     int points = 0;
     ZN_LOCKED(&t->lock) {
         for (int s = 0; s < SHAPES_MOST; s++) {
@@ -423,6 +581,12 @@ static int marks_now(Marks *m) {
                     .count = (uint16_t)n
                 };
                 points += n;
+                float (*const at)[2] = (float (*)[2]) & m->xy[(size_t)2 * (size_t)points];
+                const int more = icon ? chevron_now(s, player, at[-1], at, &m->mark[m->set.n]) : 0;
+                if (more) {
+                    m->mark[m->set.n++].first = (uint16_t)points;
+                    points += more;
+                }
             }
         }
     }
