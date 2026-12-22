@@ -1,0 +1,22 @@
+{
+  "singleQuote": true,
+  "semi": false,
+  "printWidth": 100,
+  "tabWidth": 2,
+  "trailingComma": "es5",
+  "arrowParens": "avoid",
+  "ignorePatterns": [
+    "build/**",
+    "third_party/**",
+    "types/**",
+    "examples/scripts/lib/food.ts",
+    "**/*.inc",
+    "examples/scripts/lib/*-data.js",
+    "tests/scripts/syntax.ts",
+    "**/*.md",
+    "**/*.toml",
+    "**/*.yml",
+    "**/*.yaml",
+    "data/**"
+  ]
+}

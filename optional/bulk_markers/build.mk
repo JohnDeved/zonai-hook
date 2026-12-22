@@ -4,7 +4,7 @@
 include Makefile
 
 BULK := optional/bulk_markers
-BULK_SRC := $(addprefix $(BULK)/,store.c labels.c select.c heights.c routes.c hover.c owned.c armor.c view.c frames.c draw.m picture.m overlay.m bulk_markers.m)
+BULK_SRC := $(addprefix $(BULK)/,store.c labels.c select.c heights.c routes.c hover.c owned.c layers.c view.c frames.c draw.m picture.m overlay.m bulk_markers.m)
 BULK_DEPS := $(wildcard $(BULK)/*.[chm]) src/sdk/map.c src/sdk/chevron.h src/sdk/sdk_int.h $(LIB) $(API) Makefile $(BULK)/build.mk
 BULK_FRAMEWORKS := -framework AppKit -framework QuartzCore -framework Metal -framework CoreText -framework CoreGraphics \
   -framework ImageIO -framework UniformTypeIdentifiers

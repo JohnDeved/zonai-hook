@@ -33,3 +33,5 @@ EVENT(pouch_tag, "JSON {\"category\", \"index\", \"mod\", \"value\", \"to\"} (C 
       "(e: { category: PouchCategoryMember; index: number; mod: string; value: string; to: number }) => void",
       "the game's main thread, the frame after the change",
       "a tagged item moved in the pouch (to: its new place) or gone (to: -1, the tag dropped)")
+EVENT(map_overlays, "none", "() => void", "the game's main thread",
+      "the bulk_markers library is in, or in again, without anything of map.overlay_set's: its owners give theirs now")

@@ -269,3 +269,45 @@ NATIVE(map, icon_move3, int, (int id, const float *xyz, int layer), "i:ivi",
        "its height not known (any thread)")
 NATIVE(map, icon_options, int, (int id, int options), "i:ii",
        "a map icon's options set (map.icon_add3's), its height kept: 1 when there is that icon (any thread)")
+NATIVE(map, overlay_set, int, (const char *owner, const char *text), "i:ss",
+       "markers and routes of the mod's own on the maps, in place of what owner (its name, 1 to 31 letters without "
+       "spaces) had there; no other owner's change: text as optional/bulk_markers/README.md's file, form 2 (heights, "
+       "labels under the cursor, routes, armor markers that go once it is had). Drawn in the game's own picture, "
+       "never saved. 1 when taken, 0 refused whole (map.overlay_state says why) or the bulk_markers library is not "
+       "in; it goes with that library, whose event map_overlays says when it is in again (any thread)")
+NATIVE(map, overlay_clear, int, (const char *owner), "i:s",
+       "owner's markers and routes of map.overlay_set taken away, nobody else's: 1 when it had some (any thread)")
+NATIVE(map, overlay_state, int, (const char *owner, int *markers, int *routes, int *hidden, char *why), "i:sIIIL",
+       "what owner has on the maps by map.overlay_set: how many markers and routes, how many of the markers are left "
+       "out now (their armor is had), why its last was refused (\"\": it was not): 1 while the bulk_markers library "
+       "is in, else 0 (any thread)")
+NATIVE(rail, find, int, (const char *actor, int index, char *id, int *points, int *closed), "i:siSII",
+       "the index'th (from 0) of the rails the map files give an actor (Enemy_Dragon_Fire: the way it flies): its id "
+       "(text: past 53 bits), how many points it has, 1 when it is closed. As authored, not where the actor is now: "
+       "1 when there is one, 0 also without <data>/zonai/rails.txt (tools/gen/world.py) (any thread)")
+NATIVE(rail, points, int, (const char *id, int first, int *next, char *rows), "i:siIT",
+       "a rail's points from first on as lines \"x y z\", or \"x y z x0 y0 z0 x1 y1 z1\" with the two handles of a "
+       "cubic curve (before the point, after it); as many as fit: continue at next until it is -1. 1 when there are "
+       "some (any thread)")
+NATIVE(place, near, int, (const char *kind, const float *xyz, float radius, char *id, float *at, char *name), "i:svfSVL",
+       "the named place nearest to a point on the map (x and z), within radius metres, of one category (\"\": any; "
+       "data/game/locations.txt: CaveEntranceSpecial the chasms, Shrine, Tower ...): its id, position and English name. "
+       "1 when there is one, 0 also without <data>/zonai/places.txt (tools/gen/world.py) (any thread)")
+NATIVE(place, find, int, (const char *id, char *kind, float *at, char *name), "i:sSVL",
+       "a named place by its id (data/game/locations.txt): its category, position and English name: 1 when the map "
+       "files have it (any thread)")
+NATIVE(item, places, int, (const char *item, int first, int *next, char *rows), "i:siIT",
+       "where the map files put an item (\"Armor_*\": every one that begins so), as lines \"item how x y z layer "
+       "price access quest\": how chest (in one) or sale (on a stand, for price rupees), layer 0 sky, 1 surface, 2 "
+       "depths; access what the files prove: open (for sale, always there), quest (there by a flag of that quest's), "
+       "gated (by another flag), unknown (always there, but how it is reached nothing says; quest \"-\"); from "
+       "first on (0) as many as fit: continue at next until it is -1. As authored: not whether it is taken. Not what "
+       "people give, enemies drop or a shop's list has. 1 when there are some, 0 also without "
+       "<data>/zonai/finds.txt (tools/gen/world.py) (any thread)")
+NATIVE(item, ranks, int, (const char *item, char *rows), "i:sT",
+       "an armor piece's IDs one a line, as found first, then as each upgrade makes it, asked by any of them: 1 when "
+       "it is one (finds.txt) (any thread)")
+NATIVE(quest, start, int, (const char *id, char *who, float *at, int *layer), "i:sSVI",
+       "where the one who gives a quest stands: the actor, its position and map layer, only where the map files have it at a single "
+       "place by the quest's own location: 1 when it is known, 0 otherwise, also without <data>/zonai/finds.txt (tools/gen/world.py). "
+       "Not whether they are there now (any thread)")

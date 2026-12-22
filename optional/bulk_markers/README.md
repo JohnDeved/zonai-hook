@@ -6,8 +6,8 @@ always either a dot or in exactly one count. A marker may have a label: on the f
 mark the map's cursor is on. No marker in the world. Not in `make all`: a candidate.
 Drawn into the game's own picture ([below](#in-step-with-the-map)) it was in a game on 2026-12-22: no trailing against 103
 of the game's own icons, panned and zoomed, and the 6671 ores with their groups. The heights, the routes and the armor
-markers (those of pieces in the inventory left out) were seen there the same day; a piece acquired while they are shown
-has not been yet.
+markers were seen there the same day, and in a disposable copy of the game a chest opened (its marker gone 0.2 s after the
+piece was in the inventory) and several owners' overlays put in and taken out.
 
 A library of its own beside the loader and the SDK that are in: no code patched, nothing written in the game, no hook
 space used, the loader's marks and the SDK's icons (`map.icon_add`: 64 for all mods) neither used nor changed. While a
@@ -21,6 +21,15 @@ make -f optional/bulk_markers/build.mk bulk-picture-checked   # that under the t
 make -f optional/bulk_markers/build.mk bulk-render-test       # reads the drawing back, pictures in PICTURES
 make -f optional/bulk_markers/build.mk bulk-markers-bench     # BENCH_SECONDS, BENCH_HIGH, BATCHES
 ```
+
+## Whose markers
+
+The batch below is the search's. Beside it any library or script has markers and routes of its own: `map.overlay_set
+<owner> <text>` takes the text of a form 2 file, `overlay_clear` takes them out, `overlay_state` says how many there are and
+why the last text was refused. Scripts have it as `game.map.overlay()`. 16 owners at most. All are drawn as one, so they
+share the budgets, the groups and the one label, but nobody's leave with another's: a new batch, `load` and `clear` touch
+only the search's, an owner's only its own, and what stays is in every picture meanwhile. A reload of the library starts
+with none; it then says so (the event `map_overlays`) and the owners give theirs again.
 
 ## Use
 
@@ -200,6 +209,8 @@ matrix would fit better. The map has to be panned fast and turned round while it
 | `heights.c` | the marks' chevrons for the player's height |
 | `routes.c` | the routes' pieces for a view |
 | `hover.c` | the mark under the cursor, and where its box goes |
+| `owned.c` | what is left of the owners' batches once the armor that is had is taken out, as one |
+| `layers.c` | each owner's batch as given, put in and out alone; the inventory read on a thread of its own |
 | `view.c` | the map drawn now, by the SDK's own `src/sdk/map.c`; the pins' matrix; the game's icons, read |
 | `frames.c` | which picture shows which view |
 | `picture.m` | the way into the game's picture; `status`, `trace`, `shots` |

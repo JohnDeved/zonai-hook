@@ -24,6 +24,18 @@ the fixtures in `mods/` and `scripts/` into it ([the tools](../docs/re/tools.md#
 | `zn_test.c` | `zonai.h`'s helpers against a host of its own: places by name (a missing one refused and logged), a sites table installed in order, the vector registers, an optional site left out, `zn_every` with threads asking at once, `ZN_LOCKED` unlocking on an early return (a mutex and an unfair lock), `vec.h`'s math (directions both ways, easing, `zn_dt`, dead zones) | the thread sanitizer |
 | `shapes_test.c` | the SDK's map shapes (`src/sdk/shapes.c`, `map.c`) against a map screen of its own: the full map and the minimap, cutting, the rim, reloads; icons with a height: the chevron's thresholds, both maps, moving targets, the calls from before unchanged | the address and undefined-behaviour sanitizers |
 
+## The scripts' side
+
+`npm test` runs what needs only node, `make scripts-parity-test` the built libraries too; `make scripts-check` both, with
+the lint and the types.
+
+| File | What it tests |
+| --- | --- |
+| [parity](parity/README.md) | the scripts against the whole public contract, and the map examples over the renderer's own library |
+| `map_icons.test.ts` | the scripts' prelude over natives that note their calls: `map.icon_add` and `icon_move` with x, z as before, and with a place `[x, y, z]` |
+| `cooking.test.ts` | the example scripts' materials and cooking, over the recipe data made from the installed game (`tools/gen/cooking.py`; skipped without it), and through the compiler the runtime embeds |
+| `game.d.ts`, `tsconfig.json` | what the example modules under test take for `game`, and the tests' compiler options |
+
 ## mods: two test libraries
 
 `tools/zn.py check --reload-test` builds these (`tools/zonai/check/variants.py`), loads them together into the running

@@ -1,0 +1,116 @@
+# Every function of the public headers, and how scripts have it (tests/parity/check.ts fails on one that is not here):
+#   <type>.<function>  js      <where in the runtime, several with ", "> (anything else about it)
+#   <type>.<function>  native  <why it stays C's>
+#   <type>.<function>  gap     <what scripts cannot do for want of it>
+# The SDK's natives and events are not listed: natives.def and events.def make the runtime, the typings and the docs, and
+# runtime_test calls every one.
+
+# ---- the loader (zonai.h) ----
+ZNHost.word            js      game.mem.u32 (of game.sym(place))
+ZNHost.expect          native  scripts patch only named places, whose words the loader has checked
+ZNHost.space           native  machine code beside main
+ZNHost.put             native  machine code beside main
+ZNHost.patch           js      game.patch.word, game.patch.nop
+ZNHost.jump            native  machine code beside main
+ZNHost.hook            js      game.patch.hook
+ZNHost.replace         native  a C function in a game function's place; game.patch.prefix with ctx.ret does its work
+ZNHost.keep            js      game.keep
+ZNHost.keep_fresh      js      game.keep (init when it was just made)
+ZNHost.sw              gap     another mod's switch read (a script's own: game.switch)
+ZNHost.add_switch      js      game.switch
+ZNHost.value           js      game.value
+ZNHost.read            js      game.mem.read, game.mem.u8, game.mem.f32, game.mem.cstr
+ZNHost.write           js      game.mem.write, game.mem.set_u8
+ZNHost.upstream        js      game.upstream
+ZNHost.log             js      game.note (and console.log, a line without the note)
+ZNHost.note            js      game.note
+ZNHost.game_input      gap     whether the settings panel has the input (game.input.free says it for key 0 and the touchpad)
+ZNHost.on_pad          native  the game's own pad record changed in place, on its thread; game.pad takes and reads it
+ZNHost.on_key          js      game.on (key)
+ZNHost.on_tick         js      game.on (tick)
+ZNHost.on_prompt       gap     a button prompt's glyph chosen by a script
+ZNHost.glyph_default   gap     with on_prompt
+ZNHost.on_slope        js      game.dualsense.onSlope
+ZNHost.on_trigger_off  js      game.dualsense.onOff
+ZNHost.on_command      js      game.on (command)
+ZNHost.on_request      gap     a tools/zn word that answers (game.on("command") takes one without an answer)
+ZNHost.prefix          js      game.patch.prefix
+ZNHost.postfix         js      game.patch.postfix
+ZNHost.after           js      game.patch.after
+ZNHost.on_game_thread  js      game.later
+ZNHost.on_frame        js      game.on (frame)
+ZNHost.delay           js      game.after (on the game's thread)
+ZNHost.cancel_delay    js      game.cancel
+ZNHost.provide         native  a table of C functions; scripts share objects: game.shared, game.emit
+ZNHost.use             native  a table of C functions; the SDK's are game.<area>, others through game.call
+ZNHost.on_event        js      game.on
+ZNHost.emit            js      game.emit
+ZNHost.sym             js      game.sym
+ZNHost.find            gap     a place found by a byte pattern
+ZNHost.data_path       gap     a file of the script's own (values are kept by game.keep and game.store)
+ZNHost.path            gap     with data_path
+ZNHost.post            gap     a loader command from a script
+ZNHost.take_pad        js      game.pad.take
+ZNHost.pad_read        js      game.pad.read
+ZNHost.pad_now         js      game.pad.read
+ZNHost.hold_back       js      game.pad.holdBack
+ZNHost.input_free      js      game.input.free
+ZNHost.on_toggle       js      game.on, game.input.free (key 0 and a tap from key and tick, the command from command)
+ZNHost.hud             js      game.hud.set, game.hud.clear
+ZNHost.marks           gap     marks over the picture that are not on a map (on the maps: game.map.icon_add, overlay)
+ZNHost.shape_marks     gap     with marks
+
+# ---- the script nodes (sdk.h) ----
+ZNNodes.begin          js      game.node
+ZNNodes.set_int        js      game.node (its params, each in the schema's type)
+ZNNodes.set_bool       js      game.node
+ZNNodes.set_float      js      game.node
+ZNNodes.set_vec3       js      game.node
+ZNNodes.set_string     js      game.node
+ZNNodes.set_ptr        js      game.node
+ZNNodes.set_text       js      game.node
+ZNNodes.run            js      game.node
+ZNNodes.start          js      game.node.start
+ZNNodes.get_int        js      game.node (its result's fields)
+ZNNodes.get_bool       js      game.node
+ZNNodes.get_float      js      game.node
+ZNNodes.get_vec3       js      game.node
+ZNNodes.get_string     js      game.node
+ZNNodes.get_ptr        js      game.node
+ZNNodes.end            js      game.node (by itself)
+ZNNodes.why            js      game.node (thrown)
+ZNNodes.params         native  the typings have every node's parameters
+GDFields.add           js      game.gd.fake (a value, not a function's answer)
+GDFields.remove        js      game.gd.unfake
+
+# ---- sdk.h's helpers ----
+sdk_use                js      game.pouch (every area is there)
+sdk_nodes              js      game.node
+sdk_gdfields           js      game.gd.fake
+sdk_gd_intf            js      game.gd.get_int (a template string is the format)
+sdk_gd_stringf         js      game.gd.get_string
+sdk_gd_enumf           js      game.gd.get_enum
+sdk_store_getf         js      game.store.get
+sdk_store_setf         js      game.store.set
+sdk_store_putf         js      game.store.set
+sdk_store_scanf        js      game.store.get
+sdk_pouch_items        js      game.pouch.items
+
+# ---- the maps (bulk_markers.h, map_icons.h) ----
+ZNBulkMarkers.replace        native  the search's one batch, for the tool that owns it; scripts have layers of their own
+ZNBulkMarkers.replace_all    native  the same: game.map.overlay has its markers, heights, labels, routes and armor
+ZNBulkMarkers.clear          native  the same
+ZNBulkMarkers.count          native  the same
+ZNBulkMarkers.overlay_set    js      game.map.overlay, game.map.overlay_set
+ZNBulkMarkers.overlay_clear  js      game.map.overlay_clear
+ZNBulkMarkers.overlay_state  js      game.map.overlay_state
+ZNMapIcons.world             native  between the SDK and the library that draws world markers (scripts: icon_add's world)
+
+# ---- the entities' binding (entity_feed.h): between a hooking library and the SDK ----
+EntityFeed.created       native  the binding's
+EntityFeed.destroyed     native  the binding's
+EntityFeed.reset         native  the binding's
+EntityFeed.spawn_done    native  the binding's
+EntitySource.info        native  the binding's
+EntitySource.pos         native  the binding's (scripts: game.entity.pos)
+EntitySource.submit      native  the binding's (scripts: game.actor.spawn_track)

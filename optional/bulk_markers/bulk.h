@@ -55,7 +55,7 @@ typedef struct {
 typedef struct {
     _Atomic int refs;
     uint32_t serial;            /* a snapshot's number, never 0 */
-    uint32_t family;            /* the batch's: its first snapshot's; the same for all made of it (owned.c) */
+    uint32_t family;            /* the batch's: its first snapshot's; the same while what is drawn goes on (layers.c) */
     int n;                      /* its dots: every one given */
     int first[BULK_LAYERS + 1]; /* a layer's dots are dot[first[layer]] to dot[first[layer + 1] - 1] */
     uint32_t text;              /* bytes of text after the dots: "", then each label once, its end with it; 1: none */
@@ -137,14 +137,31 @@ int owned_init(BulkOwned *o, const BulkSnap *s); /* 1, 0 for no memory */
 void owned_free(BulkOwned *o);
 int owned_forget(BulkOwned *o, const BulkSnap *s);
 int owned_read(BulkOwned *o, const BulkSnap *s, const char (*name)[BULK_ID], int n);
-BulkSnap *owned_left(const BulkSnap *s, const BulkOwned *o, int *hidden);
 
-/* ---- armor.c: the inventory, on a thread of its own ---- */
-int armor_init(const ZNHost *h);
-void armor_publish(BulkSnap *s); /* in place of snap_publish: any thread, one at a time */
-void armor_stop(void);
-int armor_count(void);
-int armor_status(char *out, size_t n);
+/* ---- owners: each one's batch as given ---- */
+enum {
+    BULK_OWNER = 32,  /* an owner's name with its end */
+    BULK_OWNERS = 17, /* the search's batch ("") and 16 more */
+};
+
+typedef struct {
+    char owner[BULK_OWNER];
+    BulkSnap *whole; /* NULL: none */
+    BulkOwned owned;
+    int hidden; /* its markers left out now */
+} BulkLayer;
+
+BulkSnap *layers_left(BulkLayer *l, int n, char *why, size_t size);
+
+/* ---- layers.c: the owners' batches put together and published, the inventory on a thread of its own ---- */
+int layers_init(const ZNHost *h);
+/* s (one reference, taken over) is owner's batch from now on: 1, or 0, why, and the one before stays */
+int layers_put(const char *owner, BulkSnap *s, char *why, size_t size);
+int layers_drop(const char *owner); /* 1 when it had one */
+void layers_drop_all(void);
+void layers_stop(void); /* unloaded: none, now or later, and no reading under way */
+int layers_state(const char *owner, int *markers, int *routes, int *hidden); /* 1 while it has one */
+int layers_status(char *out, size_t n);
 
 /* ---- select.c: a view's marks ---- */
 enum {

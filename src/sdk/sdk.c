@@ -446,6 +446,15 @@ ZN_MOD(sdk, 1, "sdk", "SDK: natives and script nodes for the mods (off: the scri
     } else {
         ZN_LOG("quest catalog unavailable");
     }
+    h->data_path("rails.txt", path, sizeof path);
+    const int rails = rails_load(path);
+    h->data_path("places.txt", path, sizeof path);
+    const int places = places_load(path);
+    h->data_path("finds.txt", path, sizeof path);
+    if (rails < 0 || places < 0 || finds_load(path) < 0) {
+        ZN_LOG("no rails.txt, places.txt, finds.txt (tools/gen/world.py): rail.*, place.*, item.* answer 0");
+    }
+    overlays_init(h);
     h->on_request("call", answer_call);
     h->on_request("enums", answer_enums);
     h->on_request("natives", answer_natives);

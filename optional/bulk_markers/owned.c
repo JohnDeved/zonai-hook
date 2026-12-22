@@ -1,7 +1,7 @@
 /* A batch whose markers know what is to be had there: a marker goes while the player has all of it, and comes back when
-   he has not (sold, another save). Plain logic, no thread and no game: armor.c reads the inventory. The batch as given
-   is kept; what is shown is another snapshot made of it (owned_left), published in its place, so the drawing knows
-   nothing of inventories and its marks, groups, counts and labels are right by themselves. What is not certain hides
+   he has not (sold, another save). Plain logic, no thread and no game: layers.c reads the inventory. The batches as given
+   are kept; what is shown is another snapshot made of them (layers_left), published in its place, so the drawing knows
+   nothing of inventories or owners and its marks, groups, counts and labels are right by themselves. What is not certain hides
    nothing: no inventory to be read, a save loading: every marker is there. */
 #include "bulk.h"
 
@@ -99,59 +99,83 @@ static uint32_t label_left(const BulkOwned *o, const BulkSnap *s, const BulkWant
     return used ? labels_add(labels, text, used) : 0;
 }
 
-/* the batch without the markers whose things he has all of: a snapshot of its own (one reference), of the same family;
-   hidden: how many went. NULL: no memory */
-BulkSnap *owned_left(const BulkSnap *s, const BulkOwned *o, int *hidden) {
-    const size_t room = (size_t)s->n + 1;
-    BulkDot *dot = malloc(room * sizeof *dot);
-    uint8_t *layer = malloc(room);
-    const BulkWant **want = calloc(room, sizeof *want);
-    BulkLabels labels = {0};
-    BulkSnap *left = NULL;
-    char why[128] = "";
-    int n = 0;
-    *hidden = 0;
-    if (dot && layer && want) {
-        for (int i = 0; i < s->wants; i++) {
-            want[s->want[i].place] = &s->want[i];
-        }
-        int ok = 1;
-        for (int l = 0; l < BULK_LAYERS && ok; l++) { /* (each layer's in the batch's order, as they are) */
-            for (int i = s->first[l]; i < s->first[l + 1] && ok; i++) {
-                const BulkWant *w = want[s->dot[i].place];
-                const int to_get = w ? left_of(o, w) : 1;
-                if (!to_get) {
-                    (*hidden)++;
-                    continue;
-                }
-                dot[n] = s->dot[i];
-                const char *text = snap_label(s, s->dot[i].label);
-                const uint32_t part = w && to_get < w->count ? label_left(o, s, w, &labels) : 0;
-                dot[n].label = part ? part : *text ? labels_add(&labels, text, strlen(text)) : 0;
-                ok = !*text || dot[n].label;
-                layer[n++] = (uint8_t)l;
+/* what a layer leaves to be drawn, appended to the arrays: 1, or 0 for no memory */
+static int dots_left(BulkLayer *l, const BulkWant **want, BulkDot *dot, uint8_t *layer, int *n, BulkLabels *labels) {
+    const BulkSnap *s = l->whole;
+    memset(want, 0, sizeof *want * (size_t)s->n);
+    for (int i = 0; i < s->wants; i++) {
+        want[s->want[i].place] = &s->want[i];
+    }
+    l->hidden = 0;
+    for (int k = 0; k < BULK_LAYERS; k++) { /* (each layer's in the batch's order, as they are) */
+        for (int i = s->first[k]; i < s->first[k + 1]; i++) {
+            const BulkWant *w = want[s->dot[i].place];
+            const int to_get = w ? left_of(&l->owned, w) : 1;
+            if (!to_get) {
+                l->hidden++;
+                continue;
             }
-        }
-        left = ok ? snap_make_any(
-                        dot,
-                        layer,
-                        n,
-                        labels.text,
-                        labels.bytes,
-                        s->route,
-                        s->routes,
-                        s->point,
-                        why,
-                        sizeof why
-                    )
-                  : NULL;
-        if (left) {
-            left->family = s->family;
+            const char *text = snap_label(s, s->dot[i].label);
+            const uint32_t part = w && to_get < w->count ? label_left(&l->owned, s, w, labels) : 0;
+            dot[*n] = s->dot[i];
+            dot[*n].label = part ? part : *text ? labels_add(labels, text, strlen(text)) : 0;
+            if (*text && !dot[*n].label) {
+                return 0;
+            }
+            layer[(*n)++] = (uint8_t)k;
         }
     }
+    return 1;
+}
+
+/* the layers as one batch, the markers whose things he has all of left out (counted in each layer's hidden): a snapshot
+   of its own (one reference). NULL: too much together, or no memory (why) */
+BulkSnap *layers_left(BulkLayer *l, int n, char *why, size_t size) {
+    size_t dots = 0;
+    int routes = 0;
+    int points = 0;
+    for (int i = 0; i < n; i++) {
+        dots += l[i].whole ? (size_t)l[i].whole->n : 0;
+        routes += l[i].whole ? l[i].whole->routes : 0;
+        points += l[i].whole ? l[i].whole->points : 0;
+    }
+    if (dots > BULK_DOTS_MOST || routes > BULK_ROUTES || points > BULK_POINTS) {
+        snprintf(why, size, "too many markers, routes or places together with the other owners'");
+        return NULL;
+    }
+    BulkDot *dot = malloc((dots + 1) * sizeof *dot);
+    uint8_t *layer = malloc(dots + 1);
+    const BulkWant **want = malloc((dots + 1) * sizeof *want);
+    BulkRoute *route = malloc(((size_t)routes + 1) * sizeof *route);
+    BulkPoint *point = malloc(((size_t)points + 1) * sizeof *point);
+    BulkLabels labels = {0};
+    BulkSnap *s = NULL;
+    int ok = dot && layer && want && route && point;
+    int d = 0;
+    routes = points = 0;
+    for (int i = 0; i < n && ok; i++) {
+        const BulkSnap *w = l[i].whole;
+        if (!w) {
+            continue;
+        }
+        ok = dots_left(&l[i], want, dot, layer, &d, &labels);
+        for (int r = 0; r < w->routes; r++) {
+            route[routes] = w->route[r];
+            route[routes++].first += points;
+        }
+        for (int p = 0; p < w->points; p++) {
+            point[points++] = w->point[p];
+        }
+    }
+    snprintf(why, size, "no memory");
+    if (ok) {
+        s = snap_make_any(dot, layer, d, labels.text, labels.bytes, route, routes, point, why, size);
+    }
     labels_free(&labels);
+    free(point);
+    free(route);
     free(want);
     free(layer);
     free(dot);
-    return left;
+    return s;
 }

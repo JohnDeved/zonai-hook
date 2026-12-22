@@ -22,174 +22,196 @@
 // verified: a companion's message (it showed nothing without a companion).
 
 // the weather's numbers, as checked live (the game's list Invalid, Bluesky, Cloudy, ... less one)
-const WEATHER = { Bluesky: 0, Cloudy: 1, Rain: 2, HeavyRain: 3, Snow: 4, HeavySnow: 5, ThunderStorm: 6, ThunderRain: 7 };
-type Weather = keyof typeof WEATHER;
+const WEATHER = {
+  Bluesky: 0,
+  Cloudy: 1,
+  Rain: 2,
+  HeavyRain: 3,
+  Snow: 4,
+  HeavySnow: 5,
+  ThunderStorm: 6,
+  ThunderRain: 7,
+}
+type Weather = keyof typeof WEATHER
 
-const say = (text: string): void => console.log(`recipes: ${text}`);
-const round = (v: readonly number[]): string => v.map((x) => x.toFixed(1)).join(" ");
+const say = (text: string): void => console.log(`recipes: ${text}`)
+const round = (v: readonly number[]): string => v.map(x => x.toFixed(1)).join(' ')
 const on = (o: object): string =>
   Object.entries(o)
     .filter(([, v]) => v)
     .map(([k]) => k)
-    .join(" ");
+    .join(' ')
 
-let weather: Running<"HoldWmSetWeather"> | undefined;
-let gravity: Running<"TriggerSetGravityMasterScale"> | undefined;
-let battle: Running<"HoldSoundForceBattleBgm"> | undefined;
-let saving = false;
+let weather: Running<'HoldWmSetWeather'> | undefined
+let gravity: Running<'TriggerSetGravityMasterScale'> | undefined
+let battle: Running<'HoldSoundForceBattleBgm'> | undefined
+let saving = false
 
 function where(): void {
-  const here = game.query.GetResidentPlayerPos(); // as game.player.pos(): [x, y, z]
-  const held = (["Weapon", "Bow", "Shield"] as const).map((slot) => {
-    const actor = game.player.equipped(slot);
-    return `${slot} ${actor ? game.actor.name(actor) : "none"}`;
-  });
-  say(`where ${here.IsValid ? round(here.Pos) : "unknown"}, ${held.join(", ")}`);
+  const here = game.query.GetResidentPlayerPos() // as game.player.pos(): [x, y, z]
+  const held = (['Weapon', 'Bow', 'Shield'] as const).map(slot => {
+    const actor = game.player.equipped(slot)
+    return `${slot} ${actor ? game.actor.name(actor) : 'none'}`
+  })
+  say(`where ${here.IsValid ? round(here.Pos) : 'unknown'}, ${held.join(', ')}`)
 }
 
 function time(hour: number, minute: number): void {
-  game.execute.WmSetTime({ TimeHour: hour, TimeMin: minute }).then((s) => {
-    const now = game.seq.query.GetCurrentTime();
-    say(`time ${s.state}, now ${now.Hour}:${String(now.Minute).padStart(2, "0")}`);
-  });
+  game.execute.WmSetTime({ TimeHour: hour, TimeMin: minute }).then(s => {
+    const now = game.seq.query.GetCurrentTime()
+    say(`time ${s.state}, now ${now.Hour}:${String(now.Minute).padStart(2, '0')}`)
+  })
 }
 
 function warp(by: [number, number, number]): void {
-  const from = game.player.pos();
+  const from = game.player.pos()
   if (!from) {
-    say("warp: no player");
-    return;
+    say('warp: no player')
+    return
   }
-  const to = game.vec.add(from, by);
-  game.execute.ActorForceSetPos({ Destination: to }, "player").then((s) => {
+  const to = game.vec.add(from, by)
+  game.execute.ActorForceSetPos({ Destination: to }, 'player').then(s => {
     game.after(300, () => {
-      const now = game.player.pos(); // the player is placed as the game's frame runs, then lands
-      say(`warp ${s.state}, moved ${now ? game.vec.len(game.vec.sub(now, from)).toFixed(1) : "?"}`);
-    });
-  });
+      const now = game.player.pos() // the player is placed as the game's frame runs, then lands
+      say(`warp ${s.state}, moved ${now ? game.vec.len(game.vec.sub(now, from)).toFixed(1) : '?'}`)
+    })
+  })
 }
 
 function rupees(more: number): void {
-  const was = game.data.PlayerStatus.CurrentRupee;
+  const was = game.data.PlayerStatus.CurrentRupee
   if (more > 0) {
-    game.oneshot.IncreaseRupee({ Value: more }, "player"); // the game's own, the counter as a chest's
+    game.oneshot.IncreaseRupee({ Value: more }, 'player') // the game's own, the counter as a chest's
   } else {
-    game.data.PlayerStatus.CurrentRupee = Math.max(was + more, 0);
+    game.data.PlayerStatus.CurrentRupee = Math.max(was + more, 0)
   }
-  game.after(100, () => say(`rupees ${was} -> ${game.data.PlayerStatus.CurrentRupee}`)); // a frame on
+  game.after(100, () => say(`rupees ${was} -> ${game.data.PlayerStatus.CurrentRupee}`)) // a frame on
 }
 
 function pouch(give: boolean, item: string, n: number): void {
-  const was = game.pouch.count(item);
-  const ran = give ? game.pouch.add(item, n) : game.pouch.remove(item, n, "Use");
-  game.after(100, () => say(`${give ? "give" : "take"} ${item} ${ran}: ${was} -> ${game.pouch.count(item)}`));
+  const was = game.pouch.count(item)
+  const ran = give ? game.pouch.add(item, n) : game.pouch.remove(item, n, 'Use')
+  game.after(100, () =>
+    say(`${give ? 'give' : 'take'} ${item} ${ran}: ${was} -> ${game.pouch.count(item)}`)
+  )
 }
 
 function spawn(actor: string): void {
-  const p = game.player.pos();
-  const at = p ? game.vec.add(p, [1.5, 1, 0]) : undefined;
-  say(`spawn ${actor} ${at ? game.actor.spawn(actor, at) : "no player"}`);
-  game.after(500, () => say(`spawned ${actor} found ${game.actor.find(actor) !== 0}`)); // made within frames
+  const p = game.player.pos()
+  const at = p ? game.vec.add(p, [1.5, 1, 0]) : undefined
+  say(`spawn ${actor} ${at ? game.actor.spawn(actor, at) : 'no player'}`)
+  game.after(500, () => say(`spawned ${actor} found ${game.actor.find(actor) !== 0}`)) // made within frames
 }
 
 function flag(name: string, value: number): void {
-  const was = game.gd.get_int(name); // any path; a named one is game.data.<name> too
-  game.gd.set_int(name, value);
-  game.after(100, () => say(`flag ${name} ${was} -> ${game.gd.get_int(name)}`));
+  const was = game.gd.get_int(name) // any path; a named one is game.data.<name> too
+  game.gd.set_int(name, value)
+  game.after(100, () => say(`flag ${name} ${was} -> ${game.gd.get_int(name)}`))
 }
 
 function life(quarters: number): void {
-  const was = game.player.life()?.now;
-  game.player.set_life(quarters);
-  const now = game.player.life();
-  say(`life ${was ?? "?"} -> ${now ? `${now.now} of ${now.max}` : "?"}`);
+  const was = game.player.life()?.now
+  game.player.set_life(quarters)
+  const now = game.player.life()
+  say(`life ${was ?? '?'} -> ${now ? `${now.now} of ${now.max}` : '?'}`)
 }
 
 function stamina(n: number): void {
-  const was = game.player.stamina()?.now;
-  game.player.set_stamina(n);
-  say(`stamina ${was?.toFixed(0) ?? "?"} -> ${game.player.stamina()?.now.toFixed(0) ?? "?"}`);
+  const was = game.player.stamina()?.now
+  game.player.set_stamina(n)
+  say(`stamina ${was?.toFixed(0) ?? '?'} -> ${game.player.stamina()?.now.toFixed(0) ?? '?'}`)
 }
 
 function setWeather(name: string): void {
-  weather?.stop();
-  weather = undefined;
+  weather?.stop()
+  weather = undefined
   if (!(name in WEATHER)) {
-    say(`weather ${name === "off" ? "off" : `: no ${name} (${Object.keys(WEATHER).join(", ")}, off)`}`);
-    return;
+    say(
+      `weather ${name === 'off' ? 'off' : `: no ${name} (${Object.keys(WEATHER).join(', ')}, off)`}`
+    )
+    return
   }
   game.after(50, () => {
     // a frame after the last one let go: a stop and a start in one frame, the stop wins
-    weather = game.hold.WmSetWeather({ BootUp: true, Weather: WEATHER[name as Weather] });
-    const icon = game.hold.WmCheckCurrentIconWeather();
+    weather = game.hold.WmSetWeather({ BootUp: true, Weather: WEATHER[name as Weather] })
+    const icon = game.hold.WmCheckCurrentIconWeather()
     game.after(2500, () => {
-      say(`weather ${name}: the game's ${game.query.Weather().Weather}, its icon ${on(icon.outputs)}`);
-      icon.stop();
-    });
-  });
+      say(
+        `weather ${name}: the game's ${game.query.Weather().Weather}, its icon ${on(icon.outputs)}`
+      )
+      icon.stop()
+    })
+  })
 }
 
 function setGravity(scale: string): void {
-  gravity?.stop();
-  gravity = scale === "off" ? undefined : game.hold.TriggerSetGravityMasterScale({ IsDrive: true, GrabityScale: +scale });
-  say(`gravity ${scale}`);
+  gravity?.stop()
+  gravity =
+    scale === 'off'
+      ? undefined
+      : game.hold.TriggerSetGravityMasterScale({ IsDrive: true, GrabityScale: +scale })
+  say(`gravity ${scale}`)
 }
 
 function fall(): void {
-  const p = game.player.pos();
+  const p = game.player.pos()
   if (!p) {
-    return;
+    return
   }
-  game.oneshot.WarpToTargetPosAndRot({ Position: [p[0], p[1] + 30, p[2]] }, "player");
+  game.oneshot.WarpToTargetPosAndRot({ Position: [p[0], p[1] + 30, p[2]] }, 'player')
   game.after(300, () => {
-    const top = game.player.pos()?.[1] ?? 0;
-    game.after(700, () => say(`fell ${(top - (game.player.pos()?.[1] ?? 0)).toFixed(1)} m in 0.7 s`));
-  });
+    const top = game.player.pos()?.[1] ?? 0
+    game.after(700, () =>
+      say(`fell ${(top - (game.player.pos()?.[1] ?? 0)).toFixed(1)} m in 0.7 s`)
+    )
+  })
 }
 
 function tips(type: number): void {
-  const ran = game.oneshot.OpenInstantTips({ InstantTipsType: type }, "player");
+  const ran = game.oneshot.OpenInstantTips({ InstantTipsType: type }, 'player')
   game.after(500, () => {
-    const shown = !game.seq.query.IsScreenClosed({ ScreenName: "InstantTips_00" }).Bool;
-    say(`tips ${ran.ok}, shown ${shown}`);
-  });
+    const shown = !game.seq.query.IsScreenClosed({ ScreenName: 'InstantTips_00' }).Bool
+    say(`tips ${ran.ok}, shown ${shown}`)
+  })
 }
 
 function music(force: boolean): void {
-  battle?.stop();
-  battle = force ? game.hold.SoundForceBattleBgm({ IsForceBattle: true }) : undefined;
-  const check = game.hold.SoundCheckInBattle();
+  battle?.stop()
+  battle = force ? game.hold.SoundForceBattleBgm({ IsForceBattle: true }) : undefined
+  const check = game.hold.SoundCheckInBattle()
   game.after(1500, () => {
-    say(`music ${force ? "on" : "off"}: in battle ${check.outputs.InBattle}`);
-    check.stop();
-  });
+    say(`music ${force ? 'on' : 'off'}: in battle ${check.outputs.InBattle}`)
+    check.stop()
+  })
 }
 
 function event(name: string): void {
-  const before = game.event.played(name);
-  const asked = game.event.request(name);
-  let waited = 0;
+  const before = game.event.played(name)
+  const asked = game.event.request(name)
+  let waited = 0
   const over = (): void => {
     if (game.event.playing() && (waited += 250) < 10000) {
-      game.after(250, over); // till it is over (10 s at most)
-      return;
+      game.after(250, over) // till it is over (10 s at most)
+      return
     }
-    say(`event ${name} ${asked}: played ${before} -> ${game.event.played(name)}, playing ${game.event.playing()}`);
-  };
-  game.after(250, over);
+    say(
+      `event ${name} ${asked}: played ${before} -> ${game.event.played(name)}, playing ${game.event.playing()}`
+    )
+  }
+  game.after(250, over)
 }
 
 function save(): void {
-  saving = true;
-  say(`save ${game.oneshot.AutoSaveMgrRequestAutoSave({}, "player").ok}`);
+  saving = true
+  say(`save ${game.oneshot.AutoSaveMgrRequestAutoSave({}, 'player').ok}`)
 }
 
-game.on("save_write", (path) => {
-  if (saving && path.endsWith("progress.sav")) {
-    saving = false;
-    say(`saved ${path}`);
+game.on('save_write', path => {
+  if (saving && path.endsWith('progress.sav')) {
+    saving = false
+    say(`saved ${path}`)
   }
-});
+})
 
 const RECIPES: Record<string, (args: string[]) => void> = {
   where: () => where(),
@@ -202,24 +224,24 @@ const RECIPES: Record<string, (args: string[]) => void> = {
   flag: ([name, v]) => name && flag(name, Number(v ?? 1)),
   life: ([n]) => life(Number(n ?? 40)),
   stamina: ([n]) => stamina(Number(n ?? 1400)),
-  weather: ([name]) => setWeather(name ?? "off"),
-  gravity: ([scale]) => setGravity(scale ?? "off"),
+  weather: ([name]) => setWeather(name ?? 'off'),
+  gravity: ([scale]) => setGravity(scale ?? 'off'),
   fall: () => fall(),
   tips: ([type]) => tips(Number(type ?? 1)),
-  music: ([state]) => music(state !== "off"),
+  music: ([state]) => music(state !== 'off'),
   event: ([name]) => name && event(name),
   save: () => save(),
-};
+}
 
-game.on("command", (line) => {
-  const [word, name, ...args] = line.split(" ");
-  if (word !== "recipe") {
-    return;
+game.on('command', line => {
+  const [word, name, ...args] = line.split(' ')
+  if (word !== 'recipe') {
+    return
   }
-  const recipe = name ? RECIPES[name] : undefined;
+  const recipe = name ? RECIPES[name] : undefined
   if (recipe) {
-    recipe(args);
+    recipe(args)
   } else {
-    say(`no recipe "${line}" (${Object.keys(RECIPES).join(", ")})`);
+    say(`no recipe "${line}" (${Object.keys(RECIPES).join(', ')})`)
   }
-});
+})

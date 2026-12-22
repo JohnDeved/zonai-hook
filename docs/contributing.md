@@ -37,7 +37,8 @@ brew install llvm shellcheck shfmt   # clang-format, clang-tidy; shell checks an
 make dev-tools                       # .venv (Python 3.14): ruff, mypy, vulture, lizard (tools/requirements-dev.txt)
 ```
 
-`make lint-ts` also needs `node` and the TypeScript that VS Code ships (or `TYPESCRIPT_JS=<path to typescript.js>`),
+`make lint-ts` also needs `node` 22.18 or newer and what `npm ci` puts into `node_modules` (versions pinned in
+`package-lock.json`; `make` runs it when it is missing),
 and the game data an install writes; without them it says it skipped.
 
 ## Building
@@ -62,13 +63,35 @@ debug info, so the same source gives the same build and the loader skips an unch
 | `lint-c` | clang-tidy (`.clang-tidy`: every family that applies to C and Objective-C, the ones off listed with the reason), with the build's own flags from `build/compile_commands.json` |
 | `lint-py` | `ruff check` (`ruff.toml`: every rule, the preview ones too, the exceptions with their reasons); `mypy --strict` with its optional error codes, for Python 3.9 (`tools/zn.py`, `tools/zonai`, the generators that run there) and 3.14 (the ones that read the game's files); `vulture` for unused Python |
 | `lint-sh` | `shellcheck` with every optional check (`.shellcheckrc`, the exceptions with their reasons) |
-| `lint-ts` | the example scripts, the check's scripts and the script template type-checked by TypeScript (`tools/tscheck.js`) against typings made from the installed game data |
+| `lint-ts` | the TypeScript (the scripts' prelude, the example scripts, the check's scripts, the tests, the tools, the script template) and the JavaScript that is left: `oxlint` and `oxfmt` with the [oxc-standard](https://github.com/JohnDeved/ox-standard) preset, `tsc` over each folder's `tsconfig.json`, `prelude.inc` current with `prelude.ts` |
 | `lint-size` | `lizard`: no function over complexity 15, 80 lines or 7 parameters (a `#lizard forgives` comment with the reason exempts one), no duplicate blocks; and no file over 900 lines (split it) |
 | `lint-templates` | `zn.py new`'s mod template compiled as it is written |
 | `lint-docs` | `tools/gen/reference.py --check`: the generated pages current, every switch named in [using the mods](using.md), every folder README naming each of its files, no relative link in the docs leading nowhere |
 | `deadcode` | no global symbol defined in `src` or `mods` that nothing uses (the libraries' exports `zn_abi`, `zn_module`, `zn_stop` and Objective-C's metadata aside) |
 
 clang-tidy also holds functions to cognitive complexity 15, 80 lines, nesting 4 and 7 parameters.
+
+### TypeScript
+
+Everything for JavaScript engines is written in TypeScript; JavaScript is what is made from it. `npm run check` (or
+`make scripts-check`) runs all of its checks: the preset's lint and format, the types, the tests, and the scripts'
+[parity](../tests/parity/README.md) with the public SDK. `npm run lint` fixes and formats, `npm run build` makes:
+
+- `src/scripts/prelude.inc` from `src/scripts/prelude.ts` (kept in git, so `make` needs no node);
+- `build/scripts/`: the example scripts as plain JavaScript. The game's scripts folder takes either; the library compiles
+  TypeScript itself.
+
+What stays JavaScript, and why:
+
+| File | Why |
+| --- | --- |
+| `third_party/sucrase/sucrase.min.js` | not ours: the bundled compiler |
+| `tests/scripts/check.js`, `broken.js`, `modular.js`, `clash.js` | they test that plain `.js` scripts run, are reported by their line, may import, and win over a `.ts` of their name: as TypeScript they would test something else |
+| `examples/scripts/lib/*-data.js` | made from the installed game by `tools/gen/cooking.py`, not in git; their types are in the `.d.ts` beside them |
+
+The preset is used as it comes (`.oxlintrc.json` extends it) but for: `new-cap` lets the game's nodes be called
+(`game.query.GetTime()`); `unicorn/number-literal-case` is off, as it wants `0xFF` where the preset's own formatter writes
+`0xff`; and `prelude.ts` may be one function in parentheses with the runtime's `__` names, which is what it is.
 
 ## `make test`
 

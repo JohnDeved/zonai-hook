@@ -2,3 +2,6 @@ build/
 __pycache__/
 .venv/
 .cache/
+node_modules/
+# made from the installed game (tools/gen/cooking.py)
+examples/scripts/lib/*-data.js

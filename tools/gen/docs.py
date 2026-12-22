@@ -324,13 +324,21 @@ def events_ts() -> list[str]:
 
 
 GAME_H = ROOT / "include/zonai/game.h"
+ANSWERS = [ROOT / "include/zonai/sdk.h", ROOT / "include/zonai/entity_feed.h"]  # what natives take and answer, named
+ANSWER = re.compile(r"SDK_MAP_|SDK_ICON_|SPAWN_STATE_")
 OFFSET = re.compile(r"^\s*([A-Z][A-Z0-9_]+)\s*=\s*([^,]+?),?\s*(?:/\*\s*(.*?)\s*\*/)?\s*$")
 
 
 def offsets() -> list[tuple[str, str]]:
-    """game.h's named offsets and constants (its anonymous enums): (name, what it is)."""
+    """game.h's named offsets and constants (its anonymous enums), and the natives' (sdk.h): (name, what it is)."""
+    answers = [c for h in ANSWERS for c in constants(h) if ANSWER.match(c[0])]
+    return [*constants(GAME_H), *answers]
+
+
+def constants(header: Path) -> list[tuple[str, str]]:
+    """A header's anonymous enums' members: (name, what it is)."""
     out: list[tuple[str, str]] = []
-    lines = GAME_H.read_text(encoding="utf-8").splitlines()
+    lines = header.read_text(encoding="utf-8").splitlines()
     inside = False
     for i, line in enumerate(lines):
         if line.startswith("enum {"):
@@ -343,10 +351,10 @@ def offsets() -> list[tuple[str, str]]:
 
 
 def offsets_inc() -> str:
-    """src/scripts/game_offsets.inc: game.h's names for scripts (game.offsets); the compiler checks each one."""
+    """src/scripts/game_offsets.inc: game.h's and the natives' names for scripts (game.offsets); the compiler checks each one."""
     rows = [f'{{"{n}", {n}}},' for n, _ in offsets()]
     return (
-        "/* Made by tools/gen/docs.py from include/zonai/game.h (make docs): game.offsets in scripts. */\n"
+        "/* Made by tools/gen/docs.py from include/zonai/game.h, sdk.h and entity_feed.h (make docs): game.offsets in scripts. */\n"
         + "\n".join(rows)
         + "\n"
     )
@@ -413,7 +421,7 @@ def inputs_ts() -> list[str]:
 def offsets_ts() -> list[str]:
     """game.offsets' typings: each name with game.h's comment."""
     rows = [
-        "/** game.h's named offsets and constants (include/zonai/game.h; docs/c/game-objects.md) */",
+        "/** game.h's named offsets and constants (docs/c/game-objects.md), and what natives take and answer (sdk.h) */",
         "interface GameOffsets {",
     ]
     for name, what in offsets():
@@ -503,6 +511,16 @@ def catalogs_ts() -> list[str]:
     ]
 
 
+MAP_EXTRA = [
+    "    /** the script's own markers and routes on the maps (one a name): map.overlay_set for scripts, gone with it */",
+    "    overlay(name?: string): MapOverlay;",
+    "    /** a map icon at a place in the world, with its height: each option is off unless it is asked for */",
+    "    icon_add(owner: string, at: Vec3, options?: MapIconOptions): number;",
+    "    /** a map icon moved with its height ([x, y, z]; y NaN: not known) on a layer */",
+    "    icon_move(id: number, at: Vec3, layer: number): number;",
+]
+
+
 def dts(nodes: Path, enums_path: Path, gamedata: Path) -> str:
     """game.d.ts."""
     enums = read_enums(enums_path)
@@ -536,6 +554,8 @@ def dts(nodes: Path, enums_path: Path, gamedata: Path) -> str:
             if area == "mem"
             else GD_EXTRA
             if area == "gd"
+            else MAP_EXTRA
+            if area == "map"
             else []
         )
         rows += [f"  {area}: {{", *methods, *extra, "  };"]

@@ -10,7 +10,7 @@ how they are used together: [the RE workflow](../docs/re/workflow.md).
 | --- | --- |
 | `zn` | `tools/zn <command>`: a request to the running game's socket (`<data>/zonai/dev.sock`, `ZONAI_SOCK`), and the static commands on `main.patched.bin` (`strings`, `xref --static`, `callers`, `func`, `scan --static`, `dis --static`, `funcs`, `diff`, `decomp`, `name`, `romfs`) |
 | `zn.py` | `tools/zn.py <command>` (`install`, `check`, `session`, `update`, `bench`, `new`): runs `zonai/cli.py` |
-| `tscheck.js` | `make lint-ts`'s checker: the TypeScript compiler's checks over each folder's `tsconfig.json`, with the TypeScript VS Code bundles (`node tools/tscheck.js <typescript.js> <folder>...`), no npm |
+| `build.ts` | what is made from the repository's TypeScript (`npm run build`): `src/scripts/prelude.inc` from `prelude.ts`, the example scripts as plain JavaScript in `build/scripts`; `--check`: whether `prelude.inc` is current |
 | `vendor-sucrase.sh` | `third_party/sucrase/sucrase.min.js` made again from npm (Sucrase bundled for JavaScriptCore by esbuild), with its licenses; for whoever updates it |
 | `requirements-dev.txt` | the Python tools `make dev-tools` puts in `.venv`: ruff, mypy, vulture, lizard |
 
@@ -49,6 +49,7 @@ how they are used together: [the RE workflow](../docs/re/workflow.md).
 | File | What it does |
 | --- | --- |
 | `gen/reference.py` | the reference pages made from the sources (`docs/c/host-api.md`, `docs/c/game-objects.md`, `docs/sdk/natives.md`, `docs/sdk/events.md`, `docs/reference/places.md`, `docs/reference/socket.md`), the game's (`gamedocs.py`) and `types/game.d.ts`; `--check` (`make lint-docs`): pages current, every switch in `docs/using.md`, every file named in its folder's README, no dead link |
+| `gen/world.py` | `rails.txt`, `places.txt` and `finds.txt` for the SDK's `rail`, `place` and `item` natives, from the installed game's map files: made on the player's own Mac (`zn.py install`, the first time), not in git |
 | `gen/docs.py` | the scripts' typings (`types/game.d.ts` through `reference.py`; `--dts <dir>`: `game.d.ts` and `tsconfig.json` there, at install) |
 | `gen/gamedocs.py` | the game's reference pages from `data/game`: `docs/reference/nodes`, `gamedata`, `messages`, `enums.md`, `actors.md`, `items.md`, `locations.md` |
 | `gen/game.py` | `data/game` again from a copy of the game app (`make game-data`): runs `nodes.py`, `enums.py data`, `catalogs.py`, `gdschema.py` |

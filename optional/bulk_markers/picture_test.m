@@ -647,6 +647,12 @@ static const double *h_value_(const char *key, const char *title, double lo, dou
     return strcmp(key, "bulk_markers.reach") == 0 ? &reach : &hold;
 }
 
+static int said_in; /* "map_overlays": the library is in, the owners may give theirs */
+
+static void h_emit_(const char *name, const void *data, size_t n) {
+    said_in += strcmp(name, "map_overlays") == 0 && !data && !n;
+}
+
 static uint64_t sym_all(const char *name) {
     return strcmp(name, "ui_screens") == 0 ? AT_UI_SCREENS : 0x180;
 }
@@ -1078,6 +1084,7 @@ static void marks_went(const char *what, int from, int to, int pictures_) {
     check("the pictures' record", ask(line));
     static int marks[4096];
     static int bad[4096];
+    char last_why[32] = "-";
     int n = 0;
     FILE *f = fopen(path, "r");
     char row[600];
@@ -1085,7 +1092,11 @@ static void marks_went(const char *what, int from, int to, int pictures_) {
     while (fgets(row, sizeof row, f) && n < 4096) {
         char why[32] = "";
         if (sscanf(row, "%*u %*d %*u %*u %31s %*d %d", why, &marks[n]) == 2) {
-            bad[n++] = strcmp(why, "drawn") != 0;
+            bad[n] = strcmp(why, "drawn") != 0;
+            if (bad[n]) {
+                snprintf(last_why, sizeof last_why, "%s", why);
+            }
+            n++;
         }
     }
     fclose(f);
@@ -1097,7 +1108,7 @@ static void marks_went(const char *what, int from, int to, int pictures_) {
         turns += i > first && marks[i] != marks[i - 1];
     }
     if (wrong || turns != (from != to)) {
-        printf("%s: %d of %d pictures not %d or %d marks, %d changes\n", what, wrong, n - first, from, to, turns);
+        printf("%s: %d of %d pictures not %d or %d marks, %d changes; without marks last: %s\n", what, wrong, n - first, from, to, turns, last_why);
         for (int i = first; i < n; i++) {
             printf("%d%s ", marks[i], bad[i] ? "!" : "");
         }
@@ -1189,6 +1200,74 @@ static void armor(void) {
     check("then nothing is read", atomic_load(&pouch_reads) == after && !says("armor:"));
 }
 
+/* owners' overlays beside the search's batch: in and out while the map is shown, no picture without the others' */
+static int overlay_beside(const char *owner, const char *text) { /* (as a script's thread gives it) */
+    __block int ok = 0;
+    dispatch_group_t g = dispatch_group_create();
+    dispatch_group_async(g, dispatch_get_global_queue(0, 0), ^{
+        ok = text ? lib_surface->overlay_set(owner, text) : lib_surface->overlay_clear(owner);
+    });
+    dispatch_group_wait(g, DISPATCH_TIME_FOREVER);
+    return ok;
+}
+
+/* played till so many more pictures had marks (a sanitizer's build shows fewer a frame) */
+static void pictures_of(int n) {
+    ask("bulk_markers status");
+    const unsigned long long till = number_after("own picture: ") + (unsigned long long)n;
+    for (int i = 0; i < 4000; i++) {
+        play(1);
+        ask("bulk_markers status");
+        if (number_after("own picture: ") >= till) {
+            return;
+        }
+    }
+    check("pictures with marks go on", 0);
+}
+
+static void overlays(void) {
+    static const char DRAGON[] =
+        "zonai-markers\t2\ncategory\tff5a36ff\tA\n-600\t900\t-300\t1\t0\tDinraal - Enter Depths\n600\t-20\t300\t1\t0\tExit\n"
+        "route\t1\t0\t4\tsolid\t-600\t-300\t0\t200\t600\t300\nroute\t2\t0\t4\tsolid\t-600\t-300\t600\t300\nend\t2\t2\n";
+    static const char CAMP[] = "zonai-markers\t2\ncategory\tffffffff\tA\n30\t-\t-60\t1\t0\tCamp\nend\t1\n";
+    int markers = 0;
+    int routes = 0;
+    int hidden = 0;
+    char why[256];
+    check("armor", load_beside(batch_of_armor()));
+    soon("drawn", says("drawn on the full map"));
+    pictures_of(45);
+    const int shown = says("1 of 63 markers hidden") ? 62 : 63;
+    check("a script's beside it", overlay_beside("dragon_routes", DRAGON));
+    pictures_of(10);
+    marks_went("an owner's in: the others' stay in every picture", shown, shown + 2, 40);
+    soon("its line drawn", says("dragon_routes's own: 2 markers, 2 routes") && says("2 pieces"));
+    one_picture("overlay");
+    pictures_of(45);
+    check("another's", overlay_beside("camp", CAMP));
+    pictures_of(10);
+    marks_went("a second owner's in", shown + 2, shown + 3, 40);
+    check("refused: what it had stays, and why", !overlay_beside("camp", "zonai-markers\t2\nend\t3\n")
+          && lib_surface->overlay_state("camp", &markers, &routes, &hidden, why) && markers == 1 && why[0]);
+    pictures_of(45);
+    check("the first out", overlay_beside("dragon_routes", NULL) && !overlay_beside("dragon_routes", NULL));
+    pictures_of(10);
+    marks_went("an owner's out: the others' stay", shown + 3, shown + 1, 40);
+    pictures_of(45);
+    check("the search's cleared", ask("bulk_markers clear") && number_after("") == 63);
+    pictures_of(10);
+    marks_went("the search's out: the owner's stays", shown + 1, 1, 40);
+    map_scale = 0.14F;
+    map_is(1);
+    soon("on the minimap", says("drawn on the minimap: 1 in view"));
+    map_is(0);
+    map_scale = 0.1F;
+    calc(0);
+    check("the last out", overlay_beside("camp", NULL));
+    play(3);
+    check("nothing in the port's way", original());
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc != 5) {
@@ -1256,6 +1335,7 @@ int main(int argc, char **argv) {
             .shape_marks = marks_here,
             .on_frame = h_on_frame_,
             .on_request = h_on_request_,
+            .emit = h_emit_,
             .on_event = h_on_event_,
             .sw = h_sw_,
             .value = h_value_,
@@ -1377,6 +1457,7 @@ int main(int argc, char **argv) {
         check("no colours: refused, the batch stays", !lib_surface->replace_all(&(ZNBulkBatch){.nplaces = 1}));
 
         armor();
+        overlays();
         check("ore", load(batch("ore.tsv", 6700, "Erz")) && number_after("") == 6700);
         const int asked_then = link_asked;
         play(20);

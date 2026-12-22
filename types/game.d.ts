@@ -1,277 +1,343 @@
 // The scripts' API, the part written by hand (src/scripts/game.base.d.ts). tools/gen/docs.py --dts appends the generated
 // part: the natives by area (merged into Game), the game's enums, script nodes, game data paths, the SDK's events and
 // game.h's offsets. docs/js/api.md.
-type Vec3 = [number, number, number];
+type Vec3 = [number, number, number]
 /** an actor: its address, or "player" */
-type Actor = number | "player";
-type AnyString = string & {};
+type Actor = number | 'player'
+type AnyString = string & {}
 /** one of U's names when written as a literal (a misspelt one is an error), or any string from a variable */
-type Named<T extends string, U extends string> = string extends T ? T : T extends U ? T : U;
-interface PouchItem { index: number; name: string; count: number; effect?: string; value?: number }
+type Named<T extends string, U extends string> = string extends T ? T : T extends U ? T : U
+/** game.map.icon_add's options for an icon at a place in the world, each off unless given */
+interface MapIconOptions {
+  /** 0 sky, 1 surface (the default), 2 depths */
+  layer?: 0 | 1 | 2
+  /** 0xRRGGBBAA (0 or none: the SDK's) */
+  color?: number
+  /** on the maps: a static chevron inside its dot while it is above or below the player */
+  altitude?: boolean
+  /** in the world: a small marker over it with its distance, only while it can be seen (needs the world_marker library) */
+  world?: boolean
+  /** on the minimap: held at the rim along its bearing while it is outside (map.icon_edge) */
+  edge?: boolean
+}
+interface PouchItem {
+  index: number
+  name: string
+  count: number
+  effect?: string
+  value?: number
+}
+/** a marker of game.map.overlay's */
+interface MapOverlayMarker {
+  /** its place in the world: [x, y, z], or [x, z] when its height is not known (then no chevron above or below) */
+  at: Vec3 | [x: number, z: number]
+  /** 0 sky, 1 surface (the default), 2 depths */
+  layer?: 0 | 1 | 2
+  /** 0xRRGGBBAA */
+  color?: number
+  /** said while the full map's cursor is on it: one line, 255 bytes at most */
+  label?: string
+  /** what is to be had there: each piece by the IDs it has as found and upgraded (Armor_...). The marker goes once all
+   * are in the inventory; till then its label names those still missing */
+  armor?: { label?: string; ids: string[] }[]
+}
+/** an open line of game.map.overlay's, under its markers */
+interface MapOverlayRoute {
+  /** its places in order, two or more: [x, y, z] or [x, z] */
+  points: (Vec3 | [x: number, z: number])[]
+  /** 0 sky, 1 surface (the default), 2 depths */
+  layer?: 0 | 1 | 2
+  /** 0xRRGGBBAA, drawn opaque */
+  color?: number
+  /** 1 to 24 pixels of a 1080p picture (3) */
+  width?: number
+  dashed?: boolean
+}
+/** markers and routes of a script's own on the full map and the minimap, drawn with the map itself by the bulk_markers
+ * library; nobody else's change with them, and they go with the script */
+interface MapOverlay {
+  /** its name for map.overlay_*: the script's, or <script>.<name> */
+  readonly owner: string
+  /** all of these in place of what it had: true when drawn, false while the bulk_markers library is not in (given again
+   * by itself when it is). Throws why they are refused; what it had stays */
+  set(all: { markers?: MapOverlayMarker[]; routes?: MapOverlayRoute[] }): boolean
+  /** true when it had some */
+  clear(): boolean
+  /** what is there now (map.overlay_state), undefined while the library is not in */
+  readonly state: { markers: number; routes: number; hidden: number; why: string } | undefined
+}
 interface PatchContext {
   /** a register x0..x30 */
-  x(i: number): number;
+  x(i: number): number
   /** its low 32 bits, unsigned: w0..w30 */
-  w(i: number): number;
-  setX(i: number, v: number): void;
+  w(i: number): number
+  setX(i: number, v: number): void
   /** a hook: the instruction there not run (on after it) */
-  skip(): void;
+  skip(): void
   /** the stack pointer as the game's code has it there */
-  sp(): number;
+  sp(): number
   /** the condition flags N Z C V as 8 4 2 1 */
-  flags(): number;
-  setFlags(nzcv: number): void;
+  flags(): number
+  setFlags(nzcv: number): void
   /** a prefix: return v at once (the function is not run) */
-  ret(v: number): void;
+  ret(v: number): void
   /** a postfix: the function's argument i */
-  arg(i: number): number;
+  arg(i: number): number
   /** a vector register as its float, s0..s31 */
-  s(i: number): number;
+  s(i: number): number
   /** s<i> set as the scalar instruction sets it (the rest of the register 0); a prefix returning a float: setS(0, v),
    * then ret(0) */
-  setS(i: number, v: number): void;
+  setS(i: number, v: number): void
   /** a vector register as its double, d0..d31 */
-  d(i: number): number;
-  setD(i: number, v: number): void;
+  d(i: number): number
+  setD(i: number, v: number): void
 }
 /** a patch as game.patch.* made it */
 interface PatchHandle {
   /** false: the patch returns before any JavaScript (it costs nothing) */
-  enabled: boolean;
+  enabled: boolean
   /** the calls into its function so far */
-  readonly calls: number;
+  readonly calls: number
   /** left out: called more than its rate a second */
-  readonly left: boolean;
+  readonly left: boolean
 }
 interface PatchOptions {
   /** the calls a second it may take before it is left out: 2000, at most 20000 */
-  rate?: number;
+  rate?: number
 }
 /** a DualSense trigger's slope effect as the game sets it */
 interface TriggerSlope {
   /** the trigger (pass it back to game.dualsense.slope) */
-  trigger: number;
-  start: number;
-  end: number;
-  lo: number;
-  hi: number;
+  trigger: number
+  start: number
+  end: number
+  lo: number
+  hi: number
 }
 interface NodeState<N extends keyof ExecuteNodes> {
-  state: string;
-  done: boolean;
-  head: string;
-  outputs: Partial<ExecuteNodes[N]["out"]>;
+  state: string
+  done: boolean
+  head: string
+  outputs: Partial<ExecuteNodes[N]['out']>
 }
 interface Running<N extends keyof ExecuteNodes> {
-  id: number;
-  readonly state: string;
-  readonly done: boolean;
-  readonly outputs: Partial<ExecuteNodes[N]["out"]>;
-  stop(): number;
-  then(fn: (s: NodeState<N>) => void): void;
+  id: number
+  readonly state: string
+  readonly done: boolean
+  readonly outputs: Partial<ExecuteNodes[N]['out']>
+  stop(): number
+  then(fn: (s: NodeState<N>) => void): void
 }
 interface NodeFn {
   /** a Query or OneShot node run once by its full name: its outputs and ok (game.query.<Name> and the rest: the same) */
   <N extends keyof OneShotNodes>(
     name: N,
-    params?: OneShotNodes[N]["in"],
-    owner?: Actor,
-  ): OneShotNodes[N]["out"] & { ok: boolean };
+    params?: OneShotNodes[N]['in'],
+    owner?: Actor
+  ): OneShotNodes[N]['out'] & { ok: boolean }
+  /** a started node's state and outputs as text, by its id (what game.node.start gives has them typed) */
+  state(id: number): string | undefined
+  /** a started node stopped by its id: 1 when it was running */
+  stop(id: number): number
   /** an Execute node over frames */
-  start<N extends keyof ExecuteNodes>(name: N, params?: ExecuteNodes[N]["in"], owner?: Actor): Running<N>;
+  start<N extends keyof ExecuteNodes>(
+    name: N,
+    params?: ExecuteNodes[N]['in'],
+    owner?: Actor
+  ): Running<N>
 }
 /** the scripts' own events; the SDK's (events.def) are added to Events by the generated part */
 interface Events {
-  frame: () => void;
+  frame: () => void
   /** the first frame after the scripts installed: the SDK's natives answer from here */
-  ready: () => void;
+  ready: () => void
   /** before the scripts install again (unloading false: game.keep's objects go on) or are unloaded (true: false asks
    * again later, a second at most); natives marked "any thread" only */
-  stop: (unloading: boolean) => boolean | void;
+  stop: (unloading: boolean) => boolean | void
   /** a Mac key down: its code (game.keys) */
-  key: (code: number) => void;
+  key: (code: number) => void
   /** 120 times a second: each Mac controller's touchpad (1 on a tap's tick, -1: it has none) and analog triggers */
-  tick: (pads: { touchpad: number; lt: number; rt: number }[]) => void;
+  tick: (pads: { touchpad: number; lt: number; rt: number }[]) => void
   /** a command line (the command file, tools/zn) no command of the loader's took */
-  command: (line: string) => void;
+  command: (line: string) => void
 }
 /** the controller as game.pad.read() gives it */
 interface PadState {
   /** the scripts take it (game.pad.take) */
-  taken: boolean;
+  taken: boolean
   /** the buttons held, those pressed since the last read (game.buttons' bits) */
-  held: number;
-  pressed: number;
+  held: number
+  pressed: number
   /** the sticks, -1..1 (game.vec.axis takes a dead zone out) */
-  lx: number;
-  ly: number;
-  rx: number;
-  ry: number;
+  lx: number
+  ly: number
+  rx: number
+  ry: number
   /** the analog triggers, 0..1 (a Mac controller's; 0 without one) */
-  lt: number;
-  rt: number;
+  lt: number
+  rt: number
   /** when the game last read the controller, in ms */
-  at: number;
+  at: number
 }
 /** the event sequences' nodes (Seq...): game.seq.query.GetCameraFocusActorInfo() */
 interface SeqCalls {
-  query: SeqQueryCalls;
-  oneshot: SeqOneShotCalls;
-  execute: SeqExecuteCalls;
+  query: SeqQueryCalls
+  oneshot: SeqOneShotCalls
+  execute: SeqExecuteCalls
 }
 interface Game {
   /** the Query nodes as calls, on the game's thread (in a handler): game.query.GetResidentPlayerPos() gives its
    * outputs in their types and ok, false when the node reported a failure; throws why it cannot run
    * (docs/reference/nodes) */
-  query: QueryCalls;
+  query: QueryCalls
   /** the OneShot nodes, as game.query's */
-  oneshot: OneShotCalls;
+  oneshot: OneShotCalls
   /** the Execute nodes, run over frames: each call starts one ({state, done, outputs, stop(), then(fn)}) */
-  execute: ExecuteCalls;
+  execute: ExecuteCalls
   /** the logic graphs' Trigger nodes, run once (their work runs as their IsDrive input rises), as game.query's */
-  trigger: TriggerCalls;
+  trigger: TriggerCalls
   /** the logic graphs' Hold nodes: each call starts one, held over frames till stopped (state "held"); a script's
    * nodes stop with it */
-  hold: HoldCalls;
-  seq: SeqCalls;
+  hold: HoldCalls
+  seq: SeqCalls
   /** the game's named events (docs/reference/events), on the game's thread */
   event: {
     /** an event started by its name (game.seq.oneshot.RequestEvent): it takes control of the game, and one that waits
      * for the player (a message) waits till they go on */
-    request<E extends EventName | AnyString>(name: Named<E, EventName>): boolean;
+    request<E extends EventName | AnyString>(name: Named<E, EventName>): boolean
     /** whether an event plays now (game.query.IsPlayingMainEvent) */
-    playing(): boolean;
+    playing(): boolean
     /** whether the save has played that event (game.query.HavePlayedEvent) */
-    played<E extends EventName | AnyString>(name: Named<E, EventName>): boolean;
-  };
+    played<E extends EventName | AnyString>(name: Named<E, EventName>): boolean
+  }
   /** game data as properties: game.data.Pouch.Bow.Content[0].Life, game.data.DemonStatue_MeetCount = 2 (written on the
    * game's thread, in a handler); an enum by its member's name (docs/reference/gamedata) */
-  data: GameData;
-  node: NodeFn;
+  data: GameData
+  node: NodeFn
   /** the game's enums: game.enum.PouchCategory.Bow */
-  enum: Enums;
+  enum: Enums
   /** at a script's top level: fn on each event */
-  on<E extends keyof Events>(event: E, fn: Events[E]): boolean;
+  on<E extends keyof Events>(event: E, fn: Events[E]): boolean
   /** a library's or another script's own event (game.emit, h->emit): its data (JSON made an object) */
-  on(event: string, fn: (data: unknown) => void): boolean;
+  on(event: string, fn: (data: unknown) => void): boolean
   /** fn on the game's main thread at its next frame */
-  later(fn: () => void): void;
+  later(fn: () => void): void
   /** a live number in the Zonai Hook panel (as <script>.<key>): a function reading it */
-  value(key: string, title: string, lo: number, hi: number, fallback: number): () => number;
+  value(key: string, title: string, lo: number, hi: number, fallback: number): () => number
   /** at a script's top level: a switch of its own in the Zonai Hook panel, under Scripts (as <script>.<key>, key "on"
    * by default; saved in zonai-mods.txt; off with Scripts): a function reading it */
-  switch(title: string, key?: string): () => boolean;
+  switch(title: string, key?: string): () => boolean
   /** fn on the game's main thread once ms have passed (to about a frame): its id */
-  after(ms: number, fn: () => void): number;
+  after(ms: number, fn: () => void): number
   /** a timer of game.after's taken back */
-  cancel(id: number): void;
+  cancel(id: number): void
   /** game.h's named offsets and constants: game.offsets.WEAPON_FUSED */
-  offsets: GameOffsets;
+  offsets: GameOffsets
   /** small 3D math on [x, y, z] (as <zonai/vec.h> in C); the game's directions: yaw about +y from +z, pitch up */
   vec: {
-    add(a: Vec3, b: Vec3): Vec3;
-    sub(a: Vec3, b: Vec3): Vec3;
-    scale(a: Vec3, s: number): Vec3;
-    dot(a: Vec3, b: Vec3): number;
-    cross(a: Vec3, b: Vec3): Vec3;
-    len(a: Vec3): number;
+    add(a: Vec3, b: Vec3): Vec3
+    sub(a: Vec3, b: Vec3): Vec3
+    scale(a: Vec3, s: number): Vec3
+    dot(a: Vec3, b: Vec3): number
+    cross(a: Vec3, b: Vec3): Vec3
+    len(a: Vec3): number
     /** length 1 (0 stays 0) */
-    norm(a: Vec3): Vec3;
+    norm(a: Vec3): Vec3
     /** t 0 is a, 1 is b */
-    lerp(a: Vec3, b: Vec3, t: number): Vec3;
+    lerp(a: Vec3, b: Vec3, t: number): Vec3
     /** the direction of a yaw and a pitch (radians) */
-    dir(yaw: number, pitch: number): Vec3;
+    dir(yaw: number, pitch: number): Vec3
     /** a direction's [yaw, pitch] */
-    yawPitch(d: Vec3): [number, number];
-    clamp(v: number, lo: number, hi: number): number;
+    yawPitch(d: Vec3): [number, number]
+    clamp(v: number, lo: number, hi: number): number
     /** how far toward a target to move in dt seconds at rate per second */
-    ease(dt: number, rate: number): number;
+    ease(dt: number, rate: number): number
     /** a stick axis with its dead zone taken out */
-    axis(v: number, deadzone: number): number;
-  };
+    axis(v: number, deadzone: number): number
+  }
   /** at a script's top level, fn on the game's thread there (2000 calls a second at most, then left out) */
   patch: {
     /** fn before the instruction at the place */
     hook<P extends Place | AnyString>(
       place: Named<P, Place>,
       fn: (ctx: PatchContext) => void,
-      options?: PatchOptions,
-    ): PatchHandle;
+      options?: PatchOptions
+    ): PatchHandle
     /** fn after the instruction at the place (a load's result in its register) */
     after<P extends Place | AnyString>(
       place: Named<P, Place>,
       fn: (ctx: PatchContext) => void,
-      options?: PatchOptions,
-    ): PatchHandle;
+      options?: PatchOptions
+    ): PatchHandle
     /** fn before the function at the place: it may change the arguments, or return at once (ctx.ret) */
     prefix<P extends Place | AnyString>(
       place: Named<P, Place>,
       fn: (ctx: PatchContext) => void,
-      options?: PatchOptions,
-    ): PatchHandle;
+      options?: PatchOptions
+    ): PatchHandle
     /** fn when the function at the place returns: x0 / s0 / d0 its result, ctx.arg(i) its arguments */
     postfix<P extends Place | AnyString>(
       place: Named<P, Place>,
       fn: (ctx: PatchContext) => void,
-      options?: PatchOptions,
-    ): PatchHandle;
+      options?: PatchOptions
+    ): PatchHandle
     /** a word of the game's code at the place (from the commit; taken back with the scripts) */
-    word<P extends Place | AnyString>(place: Named<P, Place>, word: number): boolean;
+    word<P extends Place | AnyString>(place: Named<P, Place>, word: number): boolean
     /** the instruction at the place made a nop */
-    nop<P extends Place | AnyString>(place: Named<P, Place>): boolean;
-  };
+    nop<P extends Place | AnyString>(place: Named<P, Place>): boolean
+  }
   /** a place's address (main + its offset), 0 for none */
-  sym<P extends Place | AnyString>(place: Named<P, Place>): number;
+  sym<P extends Place | AnyString>(place: Named<P, Place>): number
   /** an export of upstream's runtime by name: its address, 0 for none */
-  upstream(name: string): number;
+  upstream(name: string): number
   /** a game function (a place, or an address) by a natives.def-style signature ("i:si": returns i, p, u or v; ins i f
    * d s p u v, outs I U F D V S L T); in a handler, or in a patch on the thread it hit */
-  call(place: string | number, sig: string, ...args: unknown[]): unknown;
+  call(place: string | number, sig: string, ...args: unknown[]): unknown
   /** one object a name, the same for every script (until they install again) */
-  shared(name: string): Record<string, unknown>;
+  shared(name: string): Record<string, unknown>
   /** an event to every library and script (h->emit): data as text (an object: its JSON) */
-  emit(name: string, data?: unknown): boolean;
+  emit(name: string, data?: unknown): boolean
   /** the DualSense's adaptive triggers */
   dualsense: {
     /** at a script's top level: fn each time the game sets a trigger's slope effect, on the thread it sets it from
      * (natives marked "any thread" only); true takes it over (the game's own effect is not applied) */
-    onSlope(fn: (effect: TriggerSlope) => boolean | void): boolean;
+    onSlope(fn: (effect: TriggerSlope) => boolean | void): boolean
     /** at a script's top level: fn each time the game turns a trigger's effect off */
-    onOff(fn: (trigger: number) => void): boolean;
+    onOff(fn: (trigger: number) => void): boolean
     /** a slope effect on a trigger the handlers saw, as the game would set it (on the Mac's main thread, soon) */
-    slope(trigger: number, start: number, end: number, lo: number, hi: number): boolean;
-  };
-  note(text: string, bad?: boolean): void;
+    slope(trigger: number, start: number, end: number, lo: number, hi: number): boolean
+  }
+  note(text: string, bad?: boolean): void
   /** rows of the HUD, a box over the game's bottom left (16 for all mods): a row set (its label, a bar for a value
    * 0..1, a text, a colour: "#rrggbb", green, red, yellow, blue, white), or taken out (clear(): all of the script's).
    * They go when the script stops */
   hud: {
-    set(key: string, row: { label?: string; value?: number; text?: string; color?: string }): void;
-    clear(key?: string): void;
-  };
+    set(key: string, row: { label?: string; value?: number; text?: string; color?: string }): void
+    clear(key?: string): void
+  }
   /** the controller: taken from the game (it gets one at rest; buttons held as it is given back stay away until let
    * go), read, buttons kept from the game until each is let go */
   pad: {
-    take(on: boolean): void;
-    read(): PadState;
-    holdBack(buttons: number): void;
-  };
+    take(on: boolean): void
+    read(): PadState
+    holdBack(buttons: number): void
+  }
   /** whether the game has an input free: no settings panel, the player's layouts do not use it */
-  input: { free(input: "key0" | "touchpad"): boolean };
+  input: { free(input: 'key0' | 'touchpad'): boolean }
   /** zonai.h's controller buttons: game.buttons.ZL */
-  buttons: GameButtons;
+  buttons: GameButtons
   /** zonai.h's Mac key codes: game.keys.DIGIT_0 */
-  keys: GameKeys;
+  keys: GameKeys
   /** an object kept across the scripts' installs (an edit, a reload): this one's last value, or init the first time;
    * its fields as JSON (at most 64 KB, all scripts) */
-  keep<T extends object>(key: string, init: T): T;
+  keep<T extends object>(key: string, init: T): T
 }
-declare const game: Game;
+declare const game: Game
 declare const console: {
-  log(...parts: unknown[]): void;
-  warn(...parts: unknown[]): void;
-  error(...parts: unknown[]): void;
-};
+  log(...parts: unknown[]): void
+  warn(...parts: unknown[]): void
+  error(...parts: unknown[]): void
+}
 // ---- generated (tools/gen/docs.py --dts: natives.def, the game's enums, nodes and game data names) ----
 type PouchCategoryMember = "Weapon" | "Bow" | "Arrow" | "Shield" | "Armor" | "Material" | "Food" | "SpecialParts" | "KeyItem" | "Rupee" | "Grain" | "SpecialPower";
 type PouchReasonMember = "PickUp" | "Make" | "Use" | "Put" | "Break" | "Sell" | "Buy" | "Scrap" | "Upgrade" | "Event" | "Script" | "ScraBuild" | "AutoBuilder";
@@ -34224,7 +34290,7 @@ type MsgFile = "ActorMsg/Attachment" | "ActorMsg/AutoBuilderDraft" | "ActorMsg/B
 /** a named place in the world */
 type LocationName = "AagetoMt" | "AdeyaLake" | "AdeyaVillage" | "AgePlateau" | "AgunaiLake" | "AkazaMt" | "AkkareBigBridge" | "AkkareGarrison" | "AkkareZhai" | "AkkareZhaiBridge" | "Akkare_OctaPond" | "AmimePlateau" | "AmonenePlateau" | "AnbonBeach" | "AnchoBeach" | "AncientLabo" | "AncientTimeShrine" | "AnoleLake" | "AnoleTunnel" | "ArafuraPlain" | "AraisoBeach" | "ArmorOfLambda_01" | "ArmorOfLambda_04" | "ArmorOfLambda_07" | "Assassin" | "AzimetosPlateau" | "BachimakuMt" | "BaconCliff" | "BameHill" | "BanmezaLake" | "BantaValley" | "Bar" | "BarakkiPlain" | "BarumePlain" | "BaseCamp_Shelter" | "BatteryExchangeShop_00" | "BatteryExchangeShop_01" | "BeginningIsland" | "BigBrotherBridge" | "BigTree" | "BigalLake" | "BiginaTrees" | "BiridinHill" | "BironSnow" | "BituoValley" | "BlindForest" | "BlizzarValley" | "BokoboLake" | "BonrasForest" | "BoraraCape" | "BottuBay" | "BraveFountain" | "BrostarPlain" | "BuhaIslands" | "BuibuiTrees" | "BuichadaPlateau" | "BuidaLake" | "BumiPlain" | "BuramuPlateau" | "CDungeon" | "CastleTownMark" | "Cave_Akkala_0000" | "Cave_Akkala_0003" | "Cave_Akkala_0005" | "Cave_Akkala_0007" | "Cave_Akkala_0010" | "Cave_Akkala_0011" | "Cave_Akkala_0014" | "Cave_Akkala_0017" | "Cave_CentralHyrule_0008" | "Cave_CentralHyrule_0009" | "Cave_CentralHyrule_0011" | "Cave_CentralHyrule_0013" | "Cave_CentralHyrule_0017" | "Cave_CentralHyrule_0018" | "Cave_CentralHyrule_0019" | "Cave_CentralHyrule_0020" | "Cave_CentralHyrule_0021" | "Cave_CentralHyrule_0022" | "Cave_CentralHyrule_0023" | "Cave_CentralHyrule_0030" | "Cave_Eldin_0020" | "Cave_Eldin_0021" | "Cave_Eldin_0022" | "Cave_Eldin_0023" | "Cave_Eldin_0025" | "Cave_Eldin_0026" | "Cave_Eldin_0027" | "Cave_Eldin_0028" | "Cave_Eldin_0029" | "Cave_Eldin_0030" | "Cave_Eldin_0031" | "Cave_Eldin_0033" | "Cave_Eldin_0034" | "Cave_Eldin_0035" | "Cave_Eldin_0037" | "Cave_Eldin_0038" | "Cave_Eldin_0039" | "Cave_Firone_0002" | "Cave_Firone_0008" | "Cave_Firone_0009" | "Cave_Firone_0016" | "Cave_Firone_0020" | "Cave_Firone_0022" | "Cave_Firone_0023" | "Cave_Firone_0024" | "Cave_Firone_0029" | "Cave_FirstPlateau_0001" | "Cave_FirstPlateau_0002" | "Cave_GerudoDesert_0007" | "Cave_GerudoDesert_0008" | "Cave_GerudoDesert_0015" | "Cave_GerudoDesert_0022" | "Cave_GerudoDesert_0030" | "Cave_GerudoDesert_0031" | "Cave_GerudoDesert_0032" | "Cave_GerudoDesert_0035" | "Cave_GerudoDesert_0036" | "Cave_GerudoDesert_0037" | "Cave_GerudoDesert_0039" | "Cave_GerudoDesert_0040" | "Cave_GerudoDesert_0041" | "Cave_GerudoDesert_0043" | "Cave_GerudoDesert_0044" | "Cave_GerudoDesert_0045" | "Cave_GerudoDesert_0046" | "Cave_GerudoDesert_0049" | "Cave_GerudoDesert_0050" | "Cave_GerudoDesert_0051" | "Cave_GerudoHighlands_0002" | "Cave_GerudoHighlands_0008" | "Cave_GerudoHighlands_0014" | "Cave_GerudoHighlands_0017" | "Cave_HateruEast_0000" | "Cave_HateruEast_0002" | "Cave_HateruEast_0006" | "Cave_HateruEast_0007" | "Cave_HateruEast_0008" | "Cave_HateruEast_0009" | "Cave_HateruEast_0013" | "Cave_HateruEast_0014" | "Cave_HateruEast_0016" | "Cave_HateruWest_0002" | "Cave_HateruWest_0005" | "Cave_HateruWest_0006" | "Cave_HateruWest_0008" | "Cave_HateruWest_0011" | "Cave_HateruWest_0012" | "Cave_Hebra_0000" | "Cave_Hebra_0013" | "Cave_Hebra_0015" | "Cave_Hebra_0016" | "Cave_Hebra_0019" | "Cave_Hebra_0021" | "Cave_Hebra_0022" | "Cave_Hebra_0023" | "Cave_Hebra_0025" | "Cave_Hebra_0026" | "Cave_Hebra_0030" | "Cave_Hebra_0035" | "Cave_Hebra_0036" | "Cave_Hebra_0037" | "Cave_Hebra_0039" | "Cave_Hebra_0040" | "Cave_Hebra_0041" | "Cave_HyruleForest_0001" | "Cave_HyruleForest_0006" | "Cave_HyruleForest_0007" | "Cave_HyruleForest_0008" | "Cave_HyruleRidge_0000" | "Cave_HyruleRidge_0002" | "Cave_HyruleRidge_0003" | "Cave_HyruleRidge_0004" | "Cave_HyruleRidge_0005" | "Cave_HyruleRidge_0006" | "Cave_HyruleRidge_0007" | "Cave_HyruleRidge_0008" | "Cave_LanayruMountain_0002" | "Cave_LanayruMountain_0006" | "Cave_LanayruMountain_0008" | "Cave_LanayruMountain_0010" | "Cave_LanayruMountain_0014" | "Cave_LanayruMountain_0016" | "Cave_LanayruMountain_0022" | "Cave_LanayruMountain_0024" | "Cave_LanayruMountain_0025" | "Cave_LanayruMountain_0026" | "Cave_Lanayru_0006" | "Cave_Lanayru_0008" | "Cave_Lanayru_0014" | "Cave_Lanayru_0019" | "Cave_Lanayru_0024" | "Cave_Lanayru_0032" | "Cave_Lanayru_0033" | "Cave_Lanayru_0035" | "Cave_Lanayru_0036" | "Cave_Lanayru_0048" | "Cave_Lanayru_0049" | "Cave_Lanayru_0050" | "Cave_Lanayru_0052" | "Cave_Lanayru_0053" | "Cave_Lanayru_0055" | "Cave_Lanayru_0057" | "Cave_Lanayru_0060" | "Cave_Lanayru_0061" | "Cave_Lanayru_0063" | "Cave_Tabantha_0001" | "Cave_Tabantha_0002" | "Cave_Tabantha_0003" | "CentralExchange" | "ChagaraMt" | "CheckPoint000" | "CheckPoint001" | "CheckPoint002" | "CheckPoint003" | "CheckPoint004" | "CheckPoint005" | "CheckPoint006" | "CheckPoint007" | "CheckPoint008" | "CheckPoint009" | "CheckPoint010" | "CheckPoint011" | "CheckPoint012" | "CheckPoint013" | "CheckPoint014" | "CheckPoint016" | "CheckPoint017" | "CheckPoint018" | "CheckPoint019" | "CheckPoint020" | "CheckPoint021" | "CheckPoint022" | "CheckPoint023" | "CheckPoint024" | "CheckPoint025" | "CheckPoint026" | "CheckPoint027" | "CheckPoint028" | "CheckPoint029" | "CheckPoint030" | "CheckPoint031" | "CheckPoint032" | "CheckPoint033" | "CheckPoint035" | "CheckPoint036" | "CheckPoint037" | "CheckPoint039" | "CheckPoint040" | "CheckPoint041" | "CheckPoint042" | "CheckPoint044" | "CheckPoint046" | "CheckPoint047" | "CheckPoint048" | "CheckPoint049" | "CheckPoint051" | "CheckPoint053" | "CheckPoint054" | "CheckPoint056" | "CheckPoint057" | "CheckPoint058" | "CheckPoint059" | "CheckPoint064" | "CheckPoint065" | "CheckPoint067" | "CheckPoint068" | "CheckPoint070" | "CheckPoint072" | "CheckPoint073" | "CheckPoint074" | "CheckPoint075" | "CheckPoint076" | "CheckPoint077" | "CheckPoint078" | "CheckPoint079" | "CheckPoint080" | "CheckPoint081" | "CheckPoint084" | "CheckPoint085" | "CheckPoint086" | "CheckPoint087" | "CheckPoint088" | "CheckPoint089" | "CheckPoint090" | "CheckPoint091" | "CheckPoint092" | "CheckPoint094" | "CheckPoint095" | "CheckPoint096" | "CheckPoint097" | "CheckPoint098" | "CheckPoint100" | "CheckPoint101" | "CheckPoint102" | "CheckPoint103" | "CheckPoint104" | "CheckPoint106" | "CheckPoint107" | "CheckPoint108" | "CheckPoint111" | "CheckPoint112" | "CheckPoint113" | "CheckPoint114" | "CheckPoint115" | "CheckPoint116" | "CheckPoint118" | "CheckPoint119" | "CheckPoint120" | "CheckPoint122" | "CheckPoint123" | "CheckPoint124" | "CheckPoint125" | "CheckPoint126" | "CheckPoint129" | "CheckPoint130" | "CheckPoint131" | "CheckPoint132" | "CheckPoint133" | "CheckPoint134" | "CheckPoint135" | "CheckPoint136" | "CheckPoint137" | "CheckPoint138" | "CheckPoint139" | "CheckPoint140" | "CheckPoint141" | "CheckPoint142" | "CheckPoint143" | "CheckPoint144" | "CheckPoint147" | "ChirakaVillage" | "ChuonoPond" | "Circuit_Ichikara" | "Circuit_Uotori" | "City_BaseCamp" | "Cohorint" | "Cokiri" | "CookingShop" | "Corosseo" | "CresiaPeninsula" | "DamzelForest" | "DanioPlain" | "DarinoPond" | "DasukidaMt" | "DasukidaPlateau" | "DatsuPlain" | "DeathCaldera" | "DeathMountainHatago" | "DeathMountainWestWorkshop" | "DeathMountain_Entrance" | "DeepHole_AkkareSkull" | "DeepHole_B-6_AssasisnBoss" | "DeepHole_B-6_Tower" | "DeepHole_Chikurun" | "DeepHole_Cokiri" | "DeepHole_DeathMountain" | "DeepHole_Firone" | "DeepHole_FirstLandEast" | "DeepHole_FirstLandNorth" | "DeepHole_FirstLandSouth" | "DeepHole_FirstLandWest" | "DeepHole_GerudoMaze" | "DeepHole_GerudoSummit" | "DeepHole_Higakkare" | "DeepHole_HimeidaMt" | "DeepHole_HyruleCastle" | "DeepHole_HyruleCastleEast" | "DeepHole_HyruleCastleWest" | "DeepHole_HyruleLake" | "DeepHole_HyrulePlains" | "DeepHole_ImeruMt" | "DeepHole_Kakariko_EastHill" | "DeepHole_KiyanbaTrees" | "DeepHole_LomeiIsland" | "DeepHole_Minakkare" | "DeepHole_RirimukuMt" | "DeepHole_Rito" | "DeepHole_Saihateno" | "DeepHole_SanaePlateau" | "DeepHole_TabantaMaze" | "DeepHole_YuaSnow" | "DeepHole_ZifForest" | "DekamuPlain" | "DemonStatue_00" | "DemonStatue_01" | "DemonStatue_02" | "DemonStatue_03" | "DemonStatue_04" | "DemonStatue_05" | "DodoraBridge" | "DokamamaPlain" | "DokuroPond" | "DonLake" | "DotiBeach" | "DragonMarsh" | "DragonTears01" | "DragonTears02" | "DragonTears03" | "DragonTears04" | "DragonTears05" | "DragonTears06" | "DragonTears07" | "DragonTears08" | "DragonTears09" | "DragonTears10" | "DragonTears11" | "DragonTears12" | "DragonsFar" | "Dungeon000" | "Dungeon001" | "Dungeon002" | "Dungeon003" | "Dungeon004" | "Dungeon005" | "Dungeon006" | "Dungeon007" | "Dungeon008" | "Dungeon009" | "Dungeon010" | "Dungeon011" | "Dungeon012" | "Dungeon013" | "Dungeon014" | "Dungeon015" | "Dungeon016" | "Dungeon017" | "Dungeon018" | "Dungeon019" | "Dungeon020" | "Dungeon021" | "Dungeon022" | "Dungeon023" | "Dungeon024" | "Dungeon025" | "Dungeon026" | "Dungeon027" | "Dungeon028" | "Dungeon029" | "Dungeon030" | "Dungeon031" | "Dungeon032" | "Dungeon033" | "Dungeon034" | "Dungeon035" | "Dungeon036" | "Dungeon037" | "Dungeon038" | "Dungeon039" | "Dungeon040" | "Dungeon041" | "Dungeon042" | "Dungeon043" | "Dungeon044" | "Dungeon045" | "Dungeon046" | "Dungeon047" | "Dungeon048" | "Dungeon049" | "Dungeon050" | "Dungeon051" | "Dungeon052" | "Dungeon053" | "Dungeon054" | "Dungeon055" | "Dungeon056" | "Dungeon057" | "Dungeon058" | "Dungeon059" | "Dungeon060" | "Dungeon061" | "Dungeon062" | "Dungeon063" | "Dungeon064" | "Dungeon065" | "Dungeon066" | "Dungeon067" | "Dungeon068" | "Dungeon069" | "Dungeon070" | "Dungeon071" | "Dungeon072" | "Dungeon073" | "Dungeon074" | "Dungeon075" | "Dungeon076" | "Dungeon077" | "Dungeon078" | "Dungeon079" | "Dungeon080" | "Dungeon081" | "Dungeon082" | "Dungeon083" | "Dungeon084" | "Dungeon085" | "Dungeon086" | "Dungeon087" | "Dungeon088" | "Dungeon089" | "Dungeon090" | "Dungeon091" | "Dungeon092" | "Dungeon093" | "Dungeon094" | "Dungeon095" | "Dungeon096" | "Dungeon097" | "Dungeon098" | "Dungeon099" | "Dungeon100" | "Dungeon101" | "Dungeon102" | "Dungeon103" | "Dungeon104" | "Dungeon105" | "Dungeon106" | "Dungeon107" | "Dungeon108" | "Dungeon109" | "Dungeon110" | "Dungeon111" | "Dungeon112" | "Dungeon113" | "Dungeon114" | "Dungeon115" | "Dungeon116" | "Dungeon117" | "Dungeon118" | "Dungeon119" | "Dungeon120" | "Dungeon121" | "Dungeon122" | "Dungeon123" | "Dungeon124" | "Dungeon125" | "Dungeon126" | "Dungeon127" | "Dungeon128" | "Dungeon129" | "Dungeon130" | "Dungeon131" | "Dungeon132" | "Dungeon133" | "Dungeon134" | "Dungeon135" | "Dungeon136" | "Dungeon137" | "Dungeon138" | "Dungeon139" | "Dungeon140" | "Dungeon141" | "Dungeon142" | "Dungeon143" | "Dungeon144" | "Dungeon145" | "Dungeon146" | "Dungeon147" | "Dungeon148" | "Dungeon149" | "Dungeon150" | "Dungeon151" | "EX_LowGravityIsland" | "EagleBridge" | "EastDam" | "EastEunpoHighlands" | "EastGerudo" | "EastGerudoPlateau" | "EastGerudoRuins" | "EastPostTownRuin" | "EastShrine" | "EldinRestaurants" | "ElegLake" | "EnRiver" | "EquePlateau" | "ErumedaPlateau" | "EunpoHighlands" | "Execution" | "ExpaTrees" | "EzzuBridge" | "FairyForest" | "FaronHatago000" | "FaronHatago001" | "FaronHatago002" | "FenaMt" | "FeoreRiver" | "FigureGallery" | "FinrasForest" | "FironeForestEntrance" | "FlamingoSpa" | "FlogPond" | "FloriaBridge" | "FloriaFalls" | "FloriaRiver" | "FlowerSandbank" | "ForestHatago" | "ForgeShopGolem" | "FrontGatePosttown" | "FuruboLake" | "GakanakkyoPlain" | "GameBitalockGolf" | "GameGutsCriff" | "GameShiledSurf" | "GamettaPlateau" | "GaneLake" | "GarakishiPass" | "GarakishiVillage" | "GasemaDam" | "GasemaRiver" | "GashamaHill" | "GashamahiMt" | "GatakaraGarrison" | "GatakaraPond" | "GatinLake" | "GenLake" | "GeraRiver" | "Gerudo" | "GerudoCanyon" | "GerudoCanyon_Entrance" | "GerudoDesertCrack" | "GerudoDesert_Entrance" | "GerudoEightHeroStatue" | "GerudoHatago" | "GerudoPyramidDungeon_1" | "GerudoPyramidDungeon_2" | "GerudoPyramidDungeon_3" | "GerudoPyramidDungeon_4" | "GerudoPyramidDungeon_5" | "GerudoPyramidDungeon_6" | "GerudoPyramidDungeon_7" | "GerudoSummit" | "GerudoUndergroundTown" | "GiankonIsland" | "GibogaHill" | "GibururuMt" | "GigiLake" | "GiminoPond" | "GimpoMt" | "GisaHill" | "GishiHill" | "GoanaValley" | "GobyMt" | "GoinaPlateau" | "Goron" | "GoronBridge" | "GoronSpa" | "GoyoLake" | "GumaroValley" | "GutinizaPlain" | "GutinizaPlainTomb" | "GyunaIsland" | "HachijoBridge" | "HagoromoLake" | "HamiyonPlain" | "HarayaLake" | "HashibiroLake" | "Hateno" | "HatenoBay" | "HatenoBeach" | "HatenoFarm" | "HatenoGate" | "HatenoLabo" | "HatenoSchool" | "HatenokoIsland" | "HawkMt" | "HeburaEastSummit" | "HeburaIcicle" | "HeburaLodge" | "HeburaMt_North" | "HeburaNorthSummit" | "HeburaPeak" | "HeburaSouthSummit" | "HeburaTundera" | "HeburaWestSummit" | "HemaHill" | "HesonaiValley" | "HigakkareBeach" | "HigakkarePlain" | "HigashinoBay" | "HimeidaMt" | "HopeBridge" | "HopesPlateau" | "HorseStableBranchOffice_BaseCamp" | "HorseStableBranchOffice_Gerudo" | "HyliaMt" | "HyliaRiver" | "HyralBridge" | "HyralIslands" | "HyruleCastle" | "HyruleCastleUnderground" | "HyruleCastle_Hall_0" | "HyruleCastle_Hall_1" | "HyruleCastle_Hall_2" | "HyruleCastle_Room_0" | "HyruleCastle_Room_1" | "HyruleCastle_Room_10" | "HyruleCastle_Room_11" | "HyruleCastle_Room_2" | "HyruleCastle_Room_3" | "HyruleCastle_Room_5" | "HyruleCastle_Room_6" | "HyruleCastle_Room_7" | "HyruleCastle_Room_8" | "HyruleCastle_Room_9" | "HyruleCave" | "HyruleCentralPlace" | "HyruleDepthHatago" | "HyruleEastTown" | "HyruleGarrison" | "HyruleGround" | "HyruleLabo" | "HyrulePark" | "HyrulePlace" | "HyruleSkyIsland" | "HyruleTemple" | "HyruleTower" | "HyruleUnderground" | "HyruleWater" | "HyruleWestTown" | "Hyrule_Out" | "IbaraPlateau" | "IceHouse" | "IkokoPlateau" | "ImeruMt" | "InvestigatingGroupBase" | "IooValley" | "IrimoLake" | "IrimoRiver" | "IsakiCape" | "IsakuIslands" | "JedaPlateau" | "JijigegeMt" | "JiuRiver" | "JogoBridge" | "JokuBridge" | "KagossaMt" | "KaiyanPlain" | "KakamoLake" | "KakaomePlain" | "Kakariko" | "Kakariko_EastHill" | "KakufusaPlain" | "KamasuPlateau" | "KamutariPlateau" | "KapporeMt" | "KarimikiLake" | "KarusaValley" | "KasuraMt" | "KattoriPlateau" | "KaturaCastle" | "KaturaRiver" | "KauLake" | "KazanaDungeon" | "KazuryuLake" | "KazuryuRiver" | "KazusuPass" | "KibakkaSnow" | "KibinaLake" | "KihirePlain" | "KikinosaMt" | "KikinosaPlain" | "KimarikaMt" | "KimarikaPlateau" | "KingValley" | "KingValley2" | "KingfisherSpa" | "KinmePlateau" | "KinshoiMt" | "KirisasaPlateau" | "KiriyabuMt" | "KitakkareBeach" | "KitakkarePlain" | "KitakkarePlateau" | "KitanoBay" | "KiyanbaTrees" | "KochuBridge" | "KoganeyaLake" | "KokuppiSnow" | "KokuwaLake" | "KomoreBeach" | "KondanaLake" | "KoshaIsland" | "KuhanLake" | "KukujaValley" | "KumPlateau" | "KumSpa" | "KunaiBridge" | "KunaiLake" | "KurindaPrairie" | "KurisobeSnow" | "KuroidaPlateau" | "KutenLake" | "KutiffMt" | "LakeFloria" | "LakeHylia" | "LakeHylia_Sky" | "LakeHylia_Underground" | "LanayruBay" | "LanayruEastEntrance" | "LanayruWestEntrance" | "LargeDungeonFire" | "LargeDungeonFire_1F" | "LargeDungeonFire_2F" | "LargeDungeonFire_3F" | "LargeDungeonFire_4F" | "LargeDungeonFire_5F" | "LargeDungeonHyruleCastle" | "LargeDungeonHyruleCastle_1F" | "LargeDungeonHyruleCastle_B1" | "LargeDungeonHyruleCastle_B2" | "LargeDungeonHyruleCastle_B3" | "LargeDungeonSoul" | "LargeDungeonThunder" | "LargeDungeonThunder_1F" | "LargeDungeonThunder_2F" | "LargeDungeonThunder_3F" | "LargeDungeonThunder_4F" | "LargeDungeonThunder_5F" | "LargeDungeonThunder_6F" | "LargeDungeonThunder_7F" | "LargeDungeonThunder_B1" | "LargeDungeonWater" | "LargeDungeonWater_B1" | "LargeDungeonWind" | "LargeDungeonWind_1F" | "LargeDungeonWind_B1" | "LargeDungeonWind_B2" | "LaveBeach" | "LeMarbeBridge" | "LightningPlateau" | "LittleBrotherBridge" | "LomeiIslands" | "LostForest" | "MacusePeninsula" | "MakuminoValley" | "ManbaLake" | "MapArea_CentralHyrule" | "MapArea_DeathMountain" | "MapArea_DeathMountain_Sky" | "MapArea_DeathMountain_Underground" | "MapArea_EastHateru" | "MapArea_EastHateru_Sky" | "MapArea_EastHateru_Underground" | "MapArea_EldinCanyon" | "MapArea_EldinCanyon_Sky" | "MapArea_EldinCanyon_Underground" | "MapArea_EldinMountains" | "MapArea_EldinMountains_Sky" | "MapArea_EldinMountains_Underground" | "MapArea_FironeGrassland" | "MapArea_FironeGrassland_Sky" | "MapArea_FironeGrassland_Underground" | "MapArea_FironeSea" | "MapArea_FironeSea_Sky" | "MapArea_FironeSea_Underground" | "MapArea_GerudoDesert" | "MapArea_GerudoDesert_Sky" | "MapArea_GerudoDesert_Underground" | "MapArea_GerudoHighlands" | "MapArea_GerudoHighlands_Sky" | "MapArea_GerudoHighlands_Underground" | "MapArea_HateruSea" | "MapArea_HateruSea_Sky" | "MapArea_HateruSea_Underground" | "MapArea_HeburaMountains" | "MapArea_HeburaMountains_Sky" | "MapArea_HeburaMountains_Underground" | "MapArea_HyliaLake" | "MapArea_HyruleForest" | "MapArea_HyruleForest_Sky" | "MapArea_HyruleForest_Underground" | "MapArea_HyruleHill" | "MapArea_HyruleHill_Sky" | "MapArea_HyruleHill_Underground" | "MapArea_LanayruSea" | "MapArea_LanayruSea_Sky" | "MapArea_LanayruSea_Underground" | "MapArea_LanayruWaterSources" | "MapArea_LanayruWaterSources_Sky" | "MapArea_LanayruWaterSources_Underground" | "MapArea_LanayruWetlands" | "MapArea_LanayruWetlands_Sky" | "MapArea_LanayruWetlands_Underground" | "MapArea_LiveMountain" | "MapArea_LiveMountain_Sky" | "MapArea_LiveMountain_Underground" | "MapArea_TabantaFrontier" | "MapArea_TabantaFrontier_Sky" | "MapArea_TabantaFrontier_Underground" | "MapArea_TamulOutback" | "MapArea_TamulOutback_Sky" | "MapArea_TamulOutback_Underground" | "MapArea_TamulPlateau" | "MapArea_TamulPlateau_Sky" | "MapArea_TamulPlateau_Underground" | "MapArea_TamulSea" | "MapArea_TamulSea_Sky" | "MapArea_TamulSea_Underground" | "MapArea_WestHateru" | "MapArea_WestHateru_Sky" | "MapArea_WestHateru_Underground" | "MapRegion_Eldin" | "MapRegion_Eldin_Sky" | "MapRegion_Firone" | "MapRegion_Firone_Sky" | "MapRegion_Gerudo" | "MapRegion_Gerudo_Sky" | "MapRegion_Hateru" | "MapRegion_Hateru_Sky" | "MapRegion_Hebura" | "MapRegion_Hebura_Sky" | "MapRegion_HyrulePrairie" | "MapRegion_HyrulePrairie_Sky" | "MapRegion_HyrulePrairie_Underground" | "MapRegion_Lanayru" | "MapRegion_Lanayru_Sky" | "MapRegion_Tamul" | "MapRegion_Tamul_Sky" | "MarittaHill" | "MarittaPrairie" | "MaronSpring" | "MarritaExchange" | "MasazuBridge" | "MasazuRock" | "MedakaValley" | "MeganeRock" | "MemeMt" | "MenadaBeach" | "MerkayaLowTrees" | "MezusuPass" | "MiddleTrees" | "MihekoBay" | "MinakkareBridge" | "MinakkareBridgeEast" | "MinakkareBridgeWest" | "MinakkareFalls" | "MinakkareLake" | "MinakkarePlain" | "MinaminoBay" | "Mine" | "MinusField" | "MinusField_AagetoMt" | "MinusField_AkkareZhai" | "MinusField_AncientColosseum" | "MinusField_AncientTimeShrine" | "MinusField_BarakkPlain" | "MinusField_BiginaTrees" | "MinusField_BlindForest" | "MinusField_BluePrintShrine" | "MinusField_BraveFountain" | "MinusField_BuibuiTrees" | "MinusField_Cohorint" | "MinusField_CresiaPeninsula" | "MinusField_DasukidaMt" | "MinusField_DesertGrave" | "MinusField_DokuroPond" | "MinusField_ExpaTrees" | "MinusField_FairyForest" | "MinusField_FenaMt" | "MinusField_FlamingoSpa" | "MinusField_ForestColosseum" | "MinusField_GanondorfArea" | "MinusField_GanondorfEnd" | "MinusField_GanondorfEntrance" | "MinusField_GashamahiMt" | "MinusField_Gerudo" | "MinusField_GerudoFossil" | "MinusField_GerudoSummit" | "MinusField_GibogaHill" | "MinusField_GibururuMt" | "MinusField_GimpoMt" | "MinusField_GobyLake" | "MinusField_GobyMt" | "MinusField_Goron" | "MinusField_Hateno" | "MinusField_HatenoGate" | "MinusField_HawkMt" | "MinusField_HeburaFossil" | "MinusField_HeburaPeak" | "MinusField_HimeidaMt" | "MinusField_HimeidaSpa" | "MinusField_HyliaMt" | "MinusField_JijigegeMt" | "MinusField_Kakariko" | "MinusField_KapporeMt" | "MinusField_KasuraMt" | "MinusField_KazuryuLake" | "MinusField_KikinosaMt" | "MinusField_KimarikaMt" | "MinusField_KingValley" | "MinusField_KingfisherSpa" | "MinusField_KinshoiMt" | "MinusField_KiyanbaTrees" | "MinusField_KorokForest" | "MinusField_KumSpa" | "MinusField_KutiffMt" | "MinusField_LiveMountain" | "MinusField_LizardLake" | "MinusField_LomeiIsland" | "MinusField_LomeiNorth" | "MinusField_LomeiSouth" | "MinusField_MacusePeninsula" | "MinusField_MemeMt" | "MinusField_MiddleTrees" | "MinusField_MizemakuMt" | "MinusField_MoriMt" | "MinusField_MorudaMt" | "MinusField_MorugaMt" | "MinusField_NezuppoTrees" | "MinusField_Oasis" | "MinusField_OngiForest" | "MinusField_OpeningField" | "MinusField_OpeningFieldEnd" | "MinusField_OrdinFossil" | "MinusField_PongagaMt" | "MinusField_PoponMt" | "MinusField_PowerFountain" | "MinusField_RiaroTrees" | "MinusField_RirimukuMt" | "MinusField_Rito" | "MinusField_RokomakuMt" | "MinusField_SaiMt" | "MinusField_ShinikkyoForest" | "MinusField_SouthGerudoLegacy" | "MinusField_StartPoint" | "MinusField_TagonaTrees" | "MinusField_Taura" | "MinusField_TerumeMt" | "MinusField_TwinsMountain" | "MinusField_UMiiVillage" | "MinusField_WhiteZora" | "MinusField_WiseFountain" | "MinusField_ZifForest" | "MizemakuMt" | "MomoMt" | "MoriMt" | "MoroLake" | "MorudaMt" | "MorugaMt" | "MuguriPlain" | "NaganizaHill" | "NagyuPlateau" | "NaierunPeninsula" | "NanaimoPlain" | "NangoPond" | "NantanCastle" | "NaruguPeninsula" | "NefraHill" | "NewHyruleWestHatago" | "NewspaperCompany" | "NezuppoTrees" | "NiiLake" | "NikakaIsland" | "NishakkarePlain" | "NishojiBridge" | "NitariBeach" | "NomyPlain" | "NorthGerudoRuins" | "NorthHatelHatago" | "NorthHugeStone" | "NutsLake" | "Oasis" | "OkuAkkarePlain" | "OkuwaLake" | "OngiForest" | "OoosePlain" | "OrdinBridge" | "OrdinFossil" | "OrupaPlateau" | "OsanjoBridge" | "OshoromaLake" | "OtsukoWet" | "PafaBeach" | "PaiyuBay" | "PakanchiIsland" | "PaparaPlateau" | "PearlWaste" | "PeridoBarrier" | "PlayerHouse" | "PongagaMt" | "PoponMt" | "PostTownRuin" | "PowerFountain" | "PstaLake" | "PukiroroMt" | "PukuntoMt" | "PupukoreFalls" | "RaberaWet" | "RapikuruPlateau" | "RapinyaPlateau" | "RaruLake" | "RashamaPlain" | "RazezePlateau" | "RentalZarashiShop_Gerudo" | "RentalZarashiShop_GerudoDesert" | "RiaroTrees" | "RiberaForest" | "RibuchaPlateau" | "Rikona_Peninshra" | "RingLegacy" | "RinosPass" | "RirikendoBridge" | "RirimukuHighlands" | "RirimukuMt" | "RiritotoLake" | "RishakutoPlateau" | "Rito" | "Rito_SkyHighIsland" | "RiverSideHatago" | "RodaiLake" | "RogyLake" | "RokomakuMt" | "RonronCity" | "RonronFarm" | "RonronRiver" | "RoshiganLake" | "RosomaLake" | "RuberaHill" | "RutesLake" | "RutimaHill" | "RutsuPlain" | "SaiMt" | "SaihokuCastle" | "SanaePlateau" | "SanrosaLake" | "SaohPoint" | "SaphiasPlateau" | "SarjonBridge" | "SarjonForest" | "SasamuroBeach" | "ScrapShop" | "ShariverMt" | "ShichijoBridge" | "ShieldSurfing_BeginnerGoal" | "ShieldSurfing_SeniorGoal" | "ShigonDam" | "ShijoBridge" | "ShikuriIslands" | "ShimukaPlateau" | "ShinikkyoForest" | "ShinyarkiPlateau" | "ShinyarkiVillage" | "ShitanoPond" | "ShopArmor_BaseCamp" | "ShopArmor_Gerudo" | "ShopArmor_Goron" | "ShopArmor_Hateno" | "ShopArmor_Kakariko" | "ShopArmor_Rito" | "ShopDye_Hateno" | "ShopGeneral_BaseCamp" | "ShopGeneral_Gerudo" | "ShopGeneral_Goron" | "ShopGeneral_Hateno" | "ShopGeneral_Kakariko" | "ShopGeneral_Korok" | "ShopGeneral_Oasis" | "ShopGeneral_Rito" | "ShopGeneral_UMiiVillage" | "ShopGeneral_Uotori" | "ShopGeneral_Zora" | "ShopInn_Gerudo" | "ShopInn_Goron" | "ShopInn_Hateno" | "ShopInn_Kakariko" | "ShopInn_Korok" | "ShopInn_Oasis" | "ShopInn_Rito" | "ShopInn_UMiiVillage" | "ShopInn_Uotori" | "ShopInn_Zora" | "ShopJewelry_Gerudo" | "SkyIsland0001" | "SkyIsland0002" | "SkyIsland0003" | "SkyIsland0004" | "SkyIsland0009" | "SkyIsland0010" | "SkyIsland0011" | "SkyIsland0012" | "SkyIsland0013" | "SkyIsland0014" | "SkyIslands_Eldin01" | "SkyIslands_Eldin02" | "SkyIslands_Firone01" | "SkyIslands_Firone02" | "SkyIslands_Gerudo01" | "SkyIslands_Gerudo02" | "SkyIslands_Hateru01" | "SkyIslands_Hateru02" | "SkyIslands_Hebra02" | "SkyIslands_Hebra03" | "SkyIslands_Hebra04" | "SkyIslands_Hyrule01" | "SkyIslands_Hyrule02" | "SkyIslands_Hyrule03" | "SkyIslands_Hyrule04" | "SkyIslands_Hyrule05" | "SkyIslands_Lanayru02" | "SkyIslands_Lanayru03" | "SkyIslands_Tabanta01" | "SkyIslands_Tabanta02" | "SkyIslands_Tamul01" | "SkyIslands_Tamul02" | "SmallDemonStatue" | "SmeltShopGolem_00" | "SmeltShopGolem_01" | "SmeltShopGolem_02" | "SmeltShopGolem_03" | "SmeltShopGolem_04" | "SmeltShopGolem_05" | "SmeltShopGolem_06" | "SmeltShopGolem_07" | "SmeltShopGolem_08" | "SmeltShopGolem_09" | "SmeltShopGolem_10" | "SnowStatue" | "SojijiHill" | "SojijiPark" | "SonoPrairie" | "SoridaPeninsula" | "SotonkaBridge" | "SouthGerudoLegacy" | "SouthGerudoRuins" | "SouthGerudoRuinsCamp" | "SouthMine" | "StartPoint_WakeupAltar" | "StonePillers" | "SugrantForest" | "SusonoLake" | "SusonoPlain" | "SusonoPond" | "SusonoRiver" | "SusukadiBridge" | "SwanLake" | "TabantaBridge" | "TabantaBridgeHatago" | "TabantaCrater" | "TabantaHatago" | "TabantaHill" | "TabantaSnow" | "TabantaSnow_North" | "TabantaSnow_South" | "TabantaVillage" | "TafeaHill" | "TagonaTrees" | "TakkikaPlain" | "TamaLake" | "TamourHatago" | "TamulPlain" | "TamurulHatago_02" | "TargarPlain" | "TaruhoPlateau" | "TaserakaBridge" | "TatsubaLake" | "Taura" | "TeguriPlain" | "TehotaWet" | "TennoMt" | "TeraPlain" | "TerumeMt" | "TerumePass" | "TimesShrine" | "TohikiLake" | "TomiyoPlateau" | "TompoPlain" | "ToriaBridge" | "TorumaDesert" | "TotenLake" | "TotsugeBridge" | "Tower01" | "Tower02" | "Tower03" | "Tower04" | "Tower05" | "Tower06" | "Tower07" | "Tower08" | "Tower09" | "Tower10" | "Tower11" | "Tower12" | "Tower13" | "Tower14" | "Tower15" | "TrakaIsland" | "TrakaIsland_Big" | "TrakaIsland_Center" | "TrakaIsland_East" | "TrakaIsland_New" | "TrakaIsland_North" | "TrakaIsland_Small" | "TrakaIsland_South" | "TrakaIsland_West" | "TreasureBoxShop" | "TryCape" | "TsukaiePlateau" | "TuaboSnow" | "TunbriPlain" | "TurasuBridge" | "TurasuLake" | "TutukikiSnow" | "TwinsMountain" | "UMiiVillage" | "UMiiVillage_JobField" | "UbotsuPlateau" | "UchoPlateau" | "UkkoPond" | "Unknown" | "UraitoLake" | "UrokoCape" | "VPlateau" | "ValleyVillage" | "WabiLake" | "WatakaPlateau" | "WeaponCureSpring" | "WeaponCureSpring_DressFairy_00" | "WeaponCureSpring_DressFairy_01" | "WeaponCureSpring_DressFairy_02" | "Well_0001" | "Well_0002" | "Well_0003" | "Well_0004" | "Well_0005" | "Well_0006" | "Well_0007" | "Well_0008" | "Well_0009" | "Well_0010" | "Well_0011" | "Well_0012" | "Well_0013" | "Well_0014" | "Well_0015" | "Well_0016" | "Well_0017" | "Well_0018" | "Well_0019" | "Well_0020" | "Well_0021" | "Well_0022" | "Well_0023" | "Well_0024" | "Well_0025" | "Well_0026" | "Well_0027" | "Well_0028" | "Well_0029" | "Well_0030" | "Well_0031" | "Well_0032" | "Well_0033" | "Well_0034" | "Well_0041" | "Well_0042" | "Well_0043" | "Well_0043B" | "Well_0044" | "Well_0045" | "Well_0046" | "Well_0047" | "Well_0047B" | "Well_0048" | "Well_0049" | "Well_0049B" | "Well_0049C" | "Well_0049D" | "Well_0049E" | "Well_0050" | "Well_0051" | "Well_0052" | "Well_0053" | "Well_0054" | "Well_0055" | "Well_0056" | "Well_0057" | "Well_0058" | "Well_0059" | "WestEunpoHighlands" | "WestGerudo" | "WestGerudoRuins" | "WetGarrison" | "WhiteZora" | "WholeOfHyrule" | "WiseFountain" | "XehaPlateau" | "XekuBridge" | "YamabiLake" | "YamariRiver" | "YarimoRiver" | "YashinoBeach" | "YashinoLegacy" | "YuaSnow" | "ZamaPlain" | "ZaridoLake" | "ZaridoPlateau" | "ZifForest" | "ZitoGreens" | "ZonauCentralShrine" | "ZonauLegacy" | "ZonauRelief_03" | "ZonauRelief_04" | "ZonauRelief_05" | "ZonauRelief_06" | "ZonauRelief_07" | "ZonauRelief_08" | "ZonauRelief_09" | "ZonauRelief_10" | "ZonauRelief_11" | "ZonauRelief_12" | "ZonauRelief_13" | "ZonauRelief_14" | "ZonauSatelliteShrine_LeftArm" | "ZonauSatelliteShrine_LeftLeg" | "ZonauSatelliteShrine_RightArm" | "ZonauSatelliteShrine_RightLeg" | "ZonauThunderSkyIsland" | "ZonauTriedForceSkyIsland" | "ZoraBridge" | "ZoraZonauTerminal" | "Zora_Belvedere" | "Zora_FishIsland" | "Zora_Imperial_Palace";
 /** a named place in the game's code (data/names.txt): game.patch's, game.sym's */
-type Place = "OneShotAddOrRemovePouchContent_execute" | "OneShotAddOrRemovePouchContent_name" | "OneShotAddOrRemovePouchContent_vtable_name" | "actor_create_apply_arg" | "actor_handle_release" | "actor_mgr_find_by_name" | "actor_request_create" | "ai_execute_on_enter" | "ai_hold_on_enter" | "ai_hold_on_leave" | "ai_hold_on_update" | "ai_node_bind" | "ai_node_enter" | "ai_node_leave" | "ai_node_post_init" | "ai_node_result_default" | "ai_node_update" | "ai_oneshot_on_enter" | "ai_operate_on_enter" | "ai_param_int_in" | "ai_query_on_enter" | "ai_root_calc" | "ai_selector_on_enter" | "ai_seq_oneshot_on_enter" | "ai_seq_query_on_enter" | "ai_seq_selector_on_enter" | "ai_trigger_on_enter" | "ai_trigger_on_update" | "arrow_material_check" | "arrow_material_give_back" | "arrow_material_give_back_call" | "arrow_material_take" | "arrow_shot_take_call" | "attachment_return" | "attachment_return_call" | "attachment_spawn" | "equipment_arrow_attachment" | "equipment_nocked_arrow" | "equipment_params_from_pouch" | "equipment_static_equipped" | "equipment_user_attached_event" | "equipment_user_create" | "equipment_user_of" | "equipment_user_on_message" | "framework_frame_between" | "framework_proc_frame" | "fused_name" | "fused_name_base_lookup" | "fused_name_base_lookup2" | "fused_name_rule" | "g_actor_creator" | "g_actor_mgr" | "g_game_data" | "g_pouch_content_mgr" | "g_pouch_mgr" | "game_data_add_int" | "game_data_bool" | "game_data_bool2" | "game_data_bool_top" | "game_data_enum" | "game_data_enum_top" | "game_data_float" | "game_data_float_top" | "game_data_int" | "game_data_int2" | "game_data_int_top" | "game_data_int_top_at" | "game_data_item_at" | "game_data_item_name" | "game_data_set_bool" | "game_data_set_bool_top" | "game_data_set_enum" | "game_data_set_enum_top" | "game_data_set_float" | "game_data_set_float_top" | "game_data_set_int" | "game_data_set_int_b" | "game_data_set_int_top" | "game_data_set_int_top_at" | "game_data_set_string" | "game_data_set_string_top" | "game_data_set_vec3_top" | "game_data_string2" | "game_data_string_top" | "game_data_struct_by_hash" | "game_data_struct_field" | "game_data_vec3_top" | "got_GetNpadStates_fullkey" | "guide_build" | "guide_release" | "guide_slot_key" | "guide_slot_show" | "guide_slot_text" | "heap_new" | "hud_status_update" | "job_calc_main" | "korok_pair_found_test" | "korok_seed_found_test" | "lookat_camera_up_z" | "lookat_camera_update_site" | "map_icon_frame_convert" | "map_icon_frame_load" | "map_icon_new" | "map_icon_shown_test" | "minimap_follow_site" | "minimap_icon_frame_convert" | "minimap_icon_frame_load" | "minimap_icon_mask" | "minimap_icon_new" | "minimap_icon_shown_test" | "minimap_zoom_test" | "msg_get" | "msg_init" | "msg_lookup" | "msg_tag_expand" | "name_hash" | "nn_os_GetCurrentThread" | "pause_actions_switch" | "pause_actions_weapon_case" | "pause_bow_cell_setup_call" | "pause_bow_item_pass" | "pause_cell_number" | "pause_details_category_test" | "pause_item_action_do" | "pause_item_actions" | "pause_item_cell_setup" | "pause_item_details" | "pause_item_details_pane" | "pause_item_icon_load" | "pause_item_overlay_frame" | "pause_item_overlay_icon" | "pause_item_overlay_setup" | "pause_item_pass" | "pause_menu_events" | "pause_shield_item_pass" | "pause_title_category_test" | "pause_weapon_item_pass" | "player_equipment_update" | "player_life_component_load" | "player_life_update" | "pouch_add" | "pouch_can_remove_by_name" | "pouch_category_key" | "pouch_category_size" | "pouch_count_by_name" | "pouch_count_stat" | "pouch_cursor_item" | "pouch_destroy_attachment" | "pouch_eat_take_call" | "pouch_info_bind" | "pouch_menu_use" | "pouch_reason_names" | "pouch_remove_by_name" | "pouch_use" | "res_bind" | "res_empty_text" | "res_get" | "res_load" | "res_load_arg_vtable" | "res_load_full" | "res_load_full_arg_class" | "res_loaded" | "res_unload" | "save_file_open" | "save_file_open_call" | "shield_surf_hit_wear_load" | "shield_surf_wear_load" | "stamina_component_load" | "stamina_of_component" | "stamina_update" | "ui_align_again" | "ui_icon_heap_owner" | "ui_layout_pane" | "ui_pane_find" | "ui_screens" | "ui_text_set" | "world_stream_call";
+type Place = "OneShotAddOrRemovePouchContent_execute" | "OneShotAddOrRemovePouchContent_name" | "OneShotAddOrRemovePouchContent_vtable_name" | "actor_create_apply_arg" | "actor_handle_release" | "actor_mgr_find_by_name" | "actor_request_create" | "ai_execute_on_enter" | "ai_hold_on_enter" | "ai_hold_on_leave" | "ai_hold_on_update" | "ai_node_bind" | "ai_node_enter" | "ai_node_leave" | "ai_node_post_init" | "ai_node_result_default" | "ai_node_update" | "ai_oneshot_on_enter" | "ai_operate_on_enter" | "ai_param_int_in" | "ai_query_on_enter" | "ai_root_calc" | "ai_selector_on_enter" | "ai_seq_oneshot_on_enter" | "ai_seq_query_on_enter" | "ai_seq_selector_on_enter" | "ai_trigger_on_enter" | "ai_trigger_on_update" | "arrow_material_check" | "arrow_material_give_back" | "arrow_material_give_back_call" | "arrow_material_take" | "arrow_shot_take_call" | "attachment_return" | "attachment_return_call" | "attachment_spawn" | "equipment_arrow_attachment" | "equipment_nocked_arrow" | "equipment_params_from_pouch" | "equipment_static_equipped" | "equipment_user_attached_event" | "equipment_user_create" | "equipment_user_of" | "equipment_user_on_message" | "framework_frame_between" | "framework_proc_frame" | "fused_name" | "fused_name_base_lookup" | "fused_name_base_lookup2" | "fused_name_rule" | "g_actor_creator" | "g_actor_mgr" | "g_challenge_mgr" | "g_game_data" | "g_pouch_content_mgr" | "g_pouch_mgr" | "game_data_add_int" | "game_data_bool" | "game_data_bool2" | "game_data_bool_top" | "game_data_enum" | "game_data_enum_top" | "game_data_float" | "game_data_float_top" | "game_data_int" | "game_data_int2" | "game_data_int_top" | "game_data_int_top_at" | "game_data_item_at" | "game_data_item_name" | "game_data_set_bool" | "game_data_set_bool_top" | "game_data_set_enum" | "game_data_set_enum_top" | "game_data_set_float" | "game_data_set_float_top" | "game_data_set_int" | "game_data_set_int_b" | "game_data_set_int_top" | "game_data_set_int_top_at" | "game_data_set_string" | "game_data_set_string_top" | "game_data_set_vec3_top" | "game_data_string2" | "game_data_string_top" | "game_data_struct_by_hash" | "game_data_struct_field" | "game_data_uint_top" | "game_data_vec3_top" | "got_GetNpadStates_fullkey" | "guide_build" | "guide_release" | "guide_slot_key" | "guide_slot_show" | "guide_slot_text" | "heap_new" | "hud_status_update" | "job_calc_main" | "korok_pair_found_test" | "korok_seed_found_test" | "lookat_camera_up_z" | "lookat_camera_update_site" | "map_coord_text" | "map_cursor_offset" | "map_full_update" | "map_height_load" | "map_height_sample" | "map_height_tile_name" | "map_icon_frame_convert" | "map_icon_frame_load" | "map_icon_new" | "map_icon_shown_test" | "map_mode_test" | "map_panel_test" | "map_readout_write" | "map_screen_state_test" | "map_screen_update" | "map_update_on_test" | "minimap_follow_site" | "minimap_heading_store" | "minimap_icon_frame_convert" | "minimap_icon_frame_load" | "minimap_icon_mask" | "minimap_icon_new" | "minimap_icon_shown_test" | "minimap_zoom_test" | "msg_get" | "msg_init" | "msg_lookup" | "msg_tag_expand" | "name_hash" | "nn_os_GetCurrentThread" | "pause_actions_switch" | "pause_actions_weapon_case" | "pause_bow_cell_setup_call" | "pause_bow_item_pass" | "pause_cell_number" | "pause_details_category_test" | "pause_item_action_do" | "pause_item_actions" | "pause_item_cell_setup" | "pause_item_details" | "pause_item_details_pane" | "pause_item_icon_load" | "pause_item_overlay_frame" | "pause_item_overlay_icon" | "pause_item_overlay_setup" | "pause_item_pass" | "pause_menu_events" | "pause_shield_item_pass" | "pause_title_category_test" | "pause_weapon_item_pass" | "player_equipment_update" | "player_life_component_load" | "player_life_update" | "pouch_add" | "pouch_can_remove_by_name" | "pouch_category_key" | "pouch_category_size" | "pouch_count_by_name" | "pouch_count_stat" | "pouch_cursor_item" | "pouch_destroy_attachment" | "pouch_eat_take_call" | "pouch_info_bind" | "pouch_menu_use" | "pouch_reason_names" | "pouch_remove_by_name" | "pouch_use" | "quest_clear_selected" | "res_bind" | "res_empty_text" | "res_get" | "res_handle_data" | "res_handle_data_type" | "res_load" | "res_load_arg_vtable" | "res_load_full" | "res_load_full_arg_class" | "res_loaded" | "res_unload" | "save_file_open" | "save_file_open_call" | "shield_surf_hit_wear_load" | "shield_surf_wear_load" | "stamina_component_load" | "stamina_of_component" | "stamina_update" | "ui_align_again" | "ui_icon_heap_owner" | "ui_layout_pane" | "ui_pane_find" | "ui_screens" | "ui_text_set" | "world_stream_call";
 interface Events {
   /** the game opens a save file to write it (save:/slot_NN/progress.sav, save:/option.sav, ...) (the game's, as it opens the file) */
   save_write: (path: string) => void;
@@ -34246,8 +34312,10 @@ interface Events {
   pouch_item: (e: { category: PouchCategoryMember; index: number; field: "Name" | "Life" | "EquipIndex"; old: number | string; new: number | string }) => void;
   /** a tagged item moved in the pouch (to: its new place) or gone (to: -1, the tag dropped) (the game's main thread, the frame after the change) */
   pouch_tag: (e: { category: PouchCategoryMember; index: number; mod: string; value: string; to: number }) => void;
+  /** the bulk_markers library is in, or in again, without anything of map.overlay_set's: its owners give theirs now (the game's main thread) */
+  map_overlays: () => void;
 }
-/** game.h's named offsets and constants (include/zonai/game.h; docs/c/game-objects.md) */
+/** game.h's named offsets and constants (docs/c/game-objects.md), and what natives take and answer (sdk.h) */
 interface GameOffsets {
   /** const char *: "Player", "Weapon_Bow_001" (seen live) */
   readonly ACTOR_NAME: number;
@@ -34419,6 +34487,69 @@ interface GameOffsets {
   readonly MAP_ICON_FRAME: number;
   /** its vtable's frame setter (icon, float) @minimap_icon_frame_load+8 */
   readonly MAP_ICON_SET_FRAME: number;
+  /** u8: 3, or 1 / 2 with SCREEN_SUBSTATE negative: no map update @map_screen_state_test */
+  readonly SCREEN_STATE: number;
+  /** s8 @map_screen_state_test+0xc */
+  readonly SCREEN_SUBSTATE: number;
+  /** u8: the map's update on (SeqOneShotSetEnableUpdateMap) @map_update_on_test */
+  readonly MAP_SCREEN_UPDATE_ON: number;
+  /** u8: a large dungeon's floor map shown (its own update) @map_mode_test-8 */
+  readonly MAP_SCREEN_DUNGEON: number;
+  /** the MiniMap animation: frame 0 the full map @map_mode_test */
+  readonly MAP_SCREEN_MINIMAP: number;
+  /** float: an animation's frame @map_mode_test+8 */
+  readonly MAP_ANIM_FRAME: number;
+  /** float x, -z: the cursor in the world @map_cursor_offset */
+  readonly MAP_SCREEN_CURSOR: number;
+  /** float x, -z: the view's centre @map_cursor_offset+8 */
+  readonly MAP_SCREEN_CENTRE: number;
+  /** float: the zoom's scale (screen px = world * scale * 3) @map_cursor_offset+0x1c */
+  readonly MAP_SCREEN_SCALE: number;
+  /** its layout (LAYOUT_ROOT: the root pane) @map_coord_text */
+  readonly MAP_SCREEN_LAYOUT: number;
+  /** float: the minimap's rotation, degrees (0: north up) @minimap_heading_store */
+  readonly MAP_SCREEN_HEADING: number;
+  /** int: 0 sky, 1 surface, 2 depths (the tile's "S_" "G_" "U_") @map_height_tile_name */
+  readonly MAP_SCREEN_LAYER: number;
+  /** the stamp box's part @map_panel_test */
+  readonly MAP_SCREEN_STAMP_BOX: number;
+  /** the action window's part @map_panel_test+0x10 */
+  readonly MAP_SCREEN_ACTION_WINDOW: number;
+  /** the sensor box's part @map_panel_test+0x20 */
+  readonly MAP_SCREEN_SENSOR_BOX: number;
+  /** a part's layout @map_panel_test+4 */
+  readonly MAP_PART_LAYOUT: number;
+  /** u8: 0 while the part is down @map_panel_test+8 */
+  readonly MAP_LAYOUT_STATE: number;
+  /** the height tile's resource binder @map_height_load */
+  readonly MAP_SCREEN_HEIGHT: number;
+  /** char *: the tile's name ("G_05-04") @map_height_load+0x14 */
+  readonly MAP_SCREEN_HEIGHT_NAME: number;
+  /** int: its buffer's size @map_height_load+0x20 */
+  readonly MAP_SCREEN_HEIGHT_NAME_SIZE: number;
+  /** u32 @map_height_sample+0xc */
+  readonly HEIGHT_TILE_SIDE: number;
+  /** the first cell's height @map_height_sample+0xcc */
+  readonly HEIGHT_TILE_HEIGHT: number;
+  /** its weight @map_height_sample+0xc0 */
+  readonly HEIGHT_TILE_WEIGHT: number;
+  readonly HEIGHT_TILE_CELL: number;
+  /** in a resource: its file's bytes @map_height_sample */
+  readonly RES_DATA: number;
+  /** the resource unit @res_handle_data+0x20 */
+  readonly RES_BINDER_UNIT: number;
+  /** with RES_BINDER_MODE 1: nothing to hand out @res_handle_data+8 */
+  readonly RES_BINDER_PENDING: number;
+  /** u32 @res_handle_data+0x10 */
+  readonly RES_BINDER_MODE: number;
+  /** u8: under 2, or 6, for a usable unit @res_handle_data+0x28 */
+  readonly RES_UNIT_STATUS: number;
+  /** u32: RES_UNIT_LOADED once its resource is there @res_handle_data+0x68 */
+  readonly RES_UNIT_STATE: number;
+  /** (cmp w10, #0xe at res_handle_data+0x6c) */
+  readonly RES_UNIT_LOADED: number;
+  /** the resource @res_handle_data+0x70 */
+  readonly RES_UNIT_RESOURCE: number;
   /** u8: the shown item's record kept, unchanged ones skipped @pause_item_details+0x120 */
   readonly PAUSE_DETAIL_CACHED: number;
   /** the shown item's record @pause_item_details+0x128 */
@@ -34457,6 +34588,38 @@ interface GameOffsets {
   /** panes looked at in one search */
   readonly PANE_WALK_MOST: number;
   readonly PANE_WALK_DEPTH: number;
+  /** map.cursor's layer: the map's own (its layer tabs), as its height tiles name them */
+  readonly SDK_MAP_SKY: number;
+  readonly SDK_MAP_SURFACE: number;
+  readonly SDK_MAP_DEPTHS: number;
+  /** no map screen (the title, before the first load, sdk.dylib's places missing) */
+  readonly SDK_MAP_NONE: number;
+  /** the minimap: playing, the pause menu, the map opening or closing */
+  readonly SDK_MAP_CLOSED: number;
+  /** a large dungeon's floor map (the full map's or the minimap's): no world cursor */
+  readonly SDK_MAP_DUNGEON: number;
+  /** the full map open, its cursor the player's to move */
+  readonly SDK_MAP_OPEN: number;
+  /** the full map open with its stamp box, action window or sensor box up */
+  readonly SDK_MAP_MENU: number;
+  /** a message dialog over the full map (game data MapData.IsOpenMessageDialog) */
+  readonly SDK_MAP_DIALOG: number;
+  /** on the maps: a chevron inside its dot while it is above or below the player */
+  readonly SDK_ICON_ALTITUDE: number;
+  /** in the world: a small marker over it with its distance, while it can be seen */
+  readonly SDK_ICON_WORLD: number;
+  /** no such request (or long forgotten) */
+  readonly SPAWN_STATE_UNKNOWN: number;
+  /** the game took it this frame (native acceptance, nothing made yet) */
+  readonly SPAWN_STATE_ACCEPTED: number;
+  /** taken, frames since, its own completion not seen yet */
+  readonly SPAWN_STATE_PENDING: number;
+  /** its own handle's actor in the world (its entity id with the lifecycle) */
+  readonly SPAWN_STATE_MATERIALIZED: number;
+  /** refused by the game, or its completion could not be trusted (why) */
+  readonly SPAWN_STATE_FAILED: number;
+  /** no completion in ENTITY_SPAWN_DEADLINE frames */
+  readonly SPAWN_STATE_TIMEOUT: number;
 }
 /** zonai.h's controller buttons: game.pad.read()'s held and pressed bits, game.pad.holdBack's */
 interface GameButtons {
@@ -34567,6 +34730,8 @@ interface Game {
     tag_get(category: PouchCategoryMember | number, index: number, mod: string): string | undefined;
     /** the place of the item the mod tagged with value ("": any of its tags), -1 for none (any thread) */
     tag_index(category: PouchCategoryMember | number, mod: string, value: string): number;
+    /** material stock from slot first as lines "index name count" including stacks after gaps. Continue at next until -1 in the same main-thread handler. Returns 0 during a load or for an invalid page */
+    material_page(first: number): { next: number; rows: string } | undefined;
     /** the pouch's items: [{index, name, count, effect?, value?}] */
     items(category: PouchCategoryMember | number): PouchItem[];
   };
@@ -34713,6 +34878,76 @@ interface Game {
     /** the pause menu's item details drawn again at its next event (a fused item's name, its icon): 1 when the menu is open (any thread) */
     refresh(): number;
   };
+  map: {
+    /** where the full map's cursor points (not the player): xyz the world's x (east), y (the height of the map's own height tile under it, NaN when the game has none loaded there or the layer has no ground there), z (south), as actors' positions (the map's readout shows x, -z, y - 105.5); layer 0 sky, 1 surface, 2 depths (the map's tab): 1 while valid (map.state 4, 5 or 6), else 0 (read only: no hook, nothing written) (any thread) */
+    cursor(): { xyz: Vec3; layer: number } | undefined;
+    /** the full map's state: 0 no map screen, 1 its update off (loading, a warp, handing over to another menu), 2 closed (the minimap), 3 a large dungeon's floor map, 4 open, 5 open with its stamp box, action window or sensor box up, 6 a message dialog over it (sdk.h's SDK_MAP_*; read only: no hook, nothing written) (any thread) */
+    state(): number;
+    /** a map blip: a mark of the mod's (owner: its name, 31 bytes) at the world's x, z on a layer (0 sky, 1 surface, 2 depths), drawn over the full map where the game draws that place while the map shows that layer; kept by the SDK only (never saved; not a pin or a stamp of the player's): its id, 0 when 64 are in use or the place is off the world (any thread) */
+    blip_add(owner: string, x: number, z: number, layer: number): number;
+    /** a map blip moved to the world's x, z on a layer: 1 when there is that blip (any thread) */
+    blip_move(id: number, x: number, z: number, layer: number): number;
+    /** a map blip taken away: 1 when there was that blip (any thread) */
+    blip_remove(id: number): number;
+    /** every map blip of owner's taken away: how many (any thread) */
+    blip_clear(owner: string): number;
+    /** where a map blip is drawn now: xyz its place in the game's UI (x, y: 1920 x 1080, 0, 0 its centre, y up, as the map puts its cursor) and the map's zoom scale: 1 while it is drawn (the full map shown on its layer, not under a dialog, the place on the screen), else 0 and NaNs (any thread) */
+    blip_place(id: number): Vec3 | undefined;
+    /** a map icon of the mod's (owner: its name, 31 bytes): a dot at the world's x, z on a layer (0 sky, 1 surface, 2 depths) in a colour 0xRRGGBBAA (0: the SDK's), drawn on the full map and the minimap where the game draws that place while it shows that layer; kept by the SDK only (never saved; not a pin or a stamp of the player's; through a reload of sdk.dylib): its id, 0 when 64 shapes are in use or the place is off the world (any thread) */
+    icon_add(owner: string, x: number, z: number, layer: number, rgba: number): number;
+    /** a map icon moved to the world's x, z on a layer: 1 when there is that icon (any thread) */
+    icon_move(id: number, x: number, z: number, layer: number): number;
+    /** a map polygon of the mod's: its corners "x,z x,z ..." (the world's, 3 to 32) on a layer, its inside and outline 0xRRGGBBAA (0: the SDK's), drawn like an icon (on the minimap cut to it): its id, 0 when 64 shapes are in use or the corners are not that (any thread) */
+    poly_add(owner: string, points: string, layer: number, fill: number, line: number): number;
+    /** a map polygon's corners and layer set again: 1 when there is that polygon (any thread) */
+    poly_set(id: number, points: string, layer: number): number;
+    /** a map icon's or polygon's colours (0xRRGGBBAA: its inside, its ring or outline): 1 when there is that shape (any thread) */
+    shape_color(id: number, fill: number, line: number): number;
+    /** a map icon or polygon taken away: 1 when there was it (any thread) */
+    shape_remove(id: number): number;
+    /** every map icon and polygon of owner's taken away: how many (any thread) */
+    shape_clear(owner: string): number;
+    /** where a map shape is drawn now: xyz its place (an icon's, a polygon's first corner on the map) in the game's UI (1920 x 1080, 0, 0 its centre, y up) and the map it is on (1 the full map, 2 the minimap): 1 while it is drawn (its map shown on its layer, not under a dialog, it on the screen or in the minimap), else 0 and NaNs (any thread) */
+    shape_place(id: number): Vec3 | undefined;
+    /** minimap icon behavior: 0 hide outside (default), 1 clamp along its bearing inside the padded edge. 1 for a current icon and valid mode, 0 otherwise. Does not change polygons or the full map. */
+    icon_edge(id: number, clamp: number): number;
+    /** a map icon as map.icon_add's, at a place in the world with its height: xyz as actors' positions (y NaN: not known). options (sdk.h's SDK_ICON_*, 0 none): 1 a static chevron inside its dot, up or down, while it is more than 4 metres above or below the player (it goes under 2.5; a plain dot between and when a height is not known), 2 a small marker over it in the world with its distance, only while it can be seen. Its id as map.icon_add's, for every map.icon_ and map.shape_ call, 0 when refused (any thread) */
+    icon_add3(owner: string, xyz: Vec3, layer: number, rgba: number, options: number): number;
+    /** a map icon moved with its height (y NaN: not known) on a layer: 1 when there is that icon. map.icon_move leaves its height not known (any thread) */
+    icon_move3(id: number, xyz: Vec3, layer: number): number;
+    /** a map icon's options set (map.icon_add3's), its height kept: 1 when there is that icon (any thread) */
+    icon_options(id: number, options: number): number;
+    /** markers and routes of the mod's own on the maps, in place of what owner (its name, 1 to 31 letters without spaces) had there; no other owner's change: text as optional/bulk_markers/README.md's file, form 2 (heights, labels under the cursor, routes, armor markers that go once it is had). Drawn in the game's own picture, never saved. 1 when taken, 0 refused whole (map.overlay_state says why) or the bulk_markers library is not in; it goes with that library, whose event map_overlays says when it is in again (any thread) */
+    overlay_set(owner: string, text: string): number;
+    /** owner's markers and routes of map.overlay_set taken away, nobody else's: 1 when it had some (any thread) */
+    overlay_clear(owner: string): number;
+    /** what owner has on the maps by map.overlay_set: how many markers and routes, how many of the markers are left out now (their armor is had), why its last was refused ("": it was not): 1 while the bulk_markers library is in, else 0 (any thread) */
+    overlay_state(owner: string): { markers: number; routes: number; hidden: number; why: string } | undefined;
+    /** the script's own markers and routes on the maps (one a name): map.overlay_set for scripts, gone with it */
+    overlay(name?: string): MapOverlay;
+    /** a map icon at a place in the world, with its height: each option is off unless it is asked for */
+    icon_add(owner: string, at: Vec3, options?: MapIconOptions): number;
+    /** a map icon moved with its height ([x, y, z]; y NaN: not known) on a layer */
+    icon_move(id: number, at: Vec3, layer: number): number;
+  };
+  reserved: {
+    /** reserved SDK v1 compatibility slot before map.icon_add; always returns zero */
+    legacy(category: number, index: number, value: number): number;
+  };
+  quest: {
+    /** how many quests the game has (<data>/zonai/quests.txt's, data/game/quests.txt), each one's index for quest.item: 0 when the list is unavailable (any thread) */
+    count(): number;
+    /** the quest at index (0 to quest.count - 1) while the journal has it (listed, begun, its text shown, not complete): its id (the game's challenge name), category (Main, ImportantMini, Sub, Mini: the journal's tabs in order), its step now, and selected (1 the journal's selected quest, 0 not, -1 unknown); 1 when the journal has it, read only (any thread) */
+    item(index: number): { id: string; category: string; step: string; selected: number } | undefined;
+    /** a quest the journal has, in the game's language as the journal shows it: the step whose text it shows (its step now, or the last one before with a text of its own), the journal's tab, the quest's title and that text (tags left out); 1 when the journal has it and its title was found, read only */
+    text(id: string): { shown: string; tab: string; title: string; objective: string } | undefined;
+    /** the yellow tracking marker, independent of journal focus: 1 for an open quest with localized text, 0 for no marker, -1 when unavailable or stale. Outputs empty unless 1. Main thread. */
+    tracked(): { id: string; shown: string; title: string; objective: string } | undefined;
+    /** clear tracking only for the specified currently tracked open ID, on the game thread. 1 confirmed, 0 refused, 2 awaiting hash commit, -1 uncertain. Read quest.tracked again, never auto-retry. */
+    clear(expected: string): number;
+    /** where the one who gives a quest stands: the actor, its position and map layer, only where the map files have it at a single place by the quest's own location: 1 when it is known, 0 otherwise, also without <data>/zonai/finds.txt (tools/gen/world.py). Not whether they are there now (any thread) */
+    start(id: string): { who: string; at: Vec3; layer: number } | undefined;
+  };
   entity: {
     /** loaded entities within radius metres of a point (Infinity: any), of one actor type ("": any), nearest first, from the last frame's snapshot. Head line "<complete|partial> frame <n> [reasons] listed <n> outside <n> stale <n> inactive <n>" (inactive: made but not in the world, not listed), then "<id> <type> x y z distance" each (id stable, never reused). 1 complete, 2 partial (reasons in the head), -1 and "unavailable [why]" without an attested lifecycle binding (include/zonai/entity_feed.h). Read only (any thread) */
     list(xyz: Vec3, radius: number, type: string): string | undefined;
@@ -34720,5 +34955,23 @@ interface Game {
     pos(id: number): Vec3 | undefined;
     /** a loaded entity's actor type by id (64 bytes): 1 while it is loaded. Read only (any thread) */
     name(id: number): string | undefined;
+  };
+  rail: {
+    /** the index'th (from 0) of the rails the map files give an actor (Enemy_Dragon_Fire: the way it flies): its id (text: past 53 bits), how many points it has, 1 when it is closed. As authored, not where the actor is now: 1 when there is one, 0 also without <data>/zonai/rails.txt (tools/gen/world.py) (any thread) */
+    find(actor: string, index: number): { id: string; points: number; closed: number } | undefined;
+    /** a rail's points from first on as lines "x y z", or "x y z x0 y0 z0 x1 y1 z1" with the two handles of a cubic curve (before the point, after it); as many as fit: continue at next until it is -1. 1 when there are some (any thread) */
+    points(id: string, first: number): { next: number; rows: string } | undefined;
+  };
+  place: {
+    /** the named place nearest to a point on the map (x and z), within radius metres, of one category ("": any; data/game/locations.txt: CaveEntranceSpecial the chasms, Shrine, Tower ...): its id, position and English name. 1 when there is one, 0 also without <data>/zonai/places.txt (tools/gen/world.py) (any thread) */
+    near(kind: string, xyz: Vec3, radius: number): { id: string; at: Vec3; name: string } | undefined;
+    /** a named place by its id (data/game/locations.txt): its category, position and English name: 1 when the map files have it (any thread) */
+    find(id: string): { kind: string; at: Vec3; name: string } | undefined;
+  };
+  item: {
+    /** where the map files put an item ("Armor_*": every one that begins so), as lines "item how x y z layer price access quest": how chest (in one) or sale (on a stand, for price rupees), layer 0 sky, 1 surface, 2 depths; access what the files prove: open (for sale, always there), quest (there by a flag of that quest's), gated (by another flag), unknown (always there, but how it is reached nothing says; quest "-"); from first on (0) as many as fit: continue at next until it is -1. As authored: not whether it is taken. Not what people give, enemies drop or a shop's list has. 1 when there are some, 0 also without <data>/zonai/finds.txt (tools/gen/world.py) (any thread) */
+    places(item: string, first: number): { next: number; rows: string } | undefined;
+    /** an armor piece's IDs one a line, as found first, then as each upgrade makes it, asked by any of them: 1 when it is one (finds.txt) (any thread) */
+    ranks(item: string): string | undefined;
   };
 }

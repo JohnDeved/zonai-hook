@@ -130,5 +130,9 @@ void call_end(Call *k);
 
 int gd_enum_top(uint32_t hash, uint32_t *out);
 int gd_uint_top(uint32_t hash, uint32_t *out);
+int rails_load(const char *path);        /* rails.c: <data>/zonai/rails.txt (tools/gen/world.py): how many, or -1 */
+int places_load(const char *path);       /* <data>/zonai/places.txt (the same): how many, or -1 */
+int finds_load(const char *path);        /* <data>/zonai/finds.txt (the same): how many places, or -1 */
+void overlays_init(const ZNHost *h);     /* overlays.c: map.overlay_*, through the surface "bulk_markers" */
 int quests_load(const char *path);       /* <data>/zonai/quests.txt (tools/gen/catalogs.py): its quests, or -1 */
 int quests_journal(char *out, size_t n); /* the journal now as text (tools/zn quests): its quests, or -1 (why in out) */

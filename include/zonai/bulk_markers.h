@@ -1,6 +1,6 @@
 /* Bulk map markers for other libraries (the surface "bulk_markers", optional/bulk_markers): thousands of coloured dots
    on the map as one batch. There is one batch for all: a replace puts the whole of it in place of the one before, a
-   clear takes it out; other mods' icons, pins and stamps are never touched. It is temporary: never saved, gone with
+   clear takes it out; other mods' icons, pins and stamps and the owners' overlays are never touched. It is temporary: never saved, gone with
    the library. While the library is out every entry returns 0. Any thread. */
 #pragma once
 #include <zonai/zonai.h>
@@ -48,6 +48,11 @@ typedef struct {
     /* the batch now all of this, copied: 1, or 0 and the batch before stays (the log says why; also from a library
        before heights and routes) */
     int (*replace_all)(const ZNBulkBatch *batch);
+    /* ---- an owner's own markers and routes, beside the batch and every other owner's (the SDK's map.overlay_set,
+       overlay_clear and overlay_state, natives.def: use those) ---- */
+    int (*overlay_set)(const char *owner, const char *text);
+    int (*overlay_clear)(const char *owner);
+    int (*overlay_state)(const char *owner, int *markers, int *routes, int *hidden, char *why);
 } ZNBulkMarkers;
 
 static inline const ZNBulkMarkers *zn_bulk_markers(const ZNHost *h) {

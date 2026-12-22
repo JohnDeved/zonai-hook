@@ -34,4 +34,6 @@ Using it from a mod: [docs/c/services.md](../../docs/c/services.md#the-sdk), [ga
 | `nodes.c` | the node runner: the game's script nodes built and run by name from the schema in `<data>/zonai/nodes.txt` (Query and OneShot ones once, Execute ones over frames), their values set and read as text, and the node classes listed |
 | `calls.c` | the nodes' typed API, the surface `"nodes"` ([docs/sdk/nodes.md](../../docs/sdk/nodes.md)): inputs set and outputs read by name in their own types, a node run once or started over frames |
 | `nodes_int.h` | between `nodes.c` and `calls.c`: the schema's classes and parameters, a call's cells, the shared lookups |
+| `rails.c` | what the map files say of the world (`rail.*`, `place.*`, `item.*`, `quest.start`), from the player's own `<data>/zonai/rails.txt`, `places.txt` and `finds.txt` (`tools/gen/world.py`) |
+| `overlays.c` | `map.overlay_*`: an owner's markers and routes handed to the library that draws them ([bulk_markers](../../optional/bulk_markers/README.md)) |
 | `store.c` | the per-save store: each mod's values, written to `<data>/zonai/store/slot_NN.txt` when the game writes the slot's save and read back when it loads it, then `store_loaded` |

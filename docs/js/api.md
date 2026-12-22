@@ -160,6 +160,55 @@ A native with outs returns 0 when there is nothing to give: an unknown game data
 category (`pouch.list` and `enums.members` return how many lines they wrote). So check for `undefined`. While the SDK
 library is out, every native returns 0.
 
+### Map icons with a height
+
+`game.map.icon_add(owner, x, z, layer, rgba)` puts a dot on the full map and the minimap. With a place in the world
+instead of `x, z`, it takes options, each off unless given:
+
+```ts
+const id = game.map.icon_add("my_mod", [x, y, z], { altitude: true, edge: true });
+game.map.icon_move(id, [x, y, z], 1); // the layer: 0 sky, 1 surface, 2 depths
+```
+
+| Option | What it does |
+| --- | --- |
+| `altitude` | a static chevron inside the dot while the place is above or below the player: from 4 metres, till under 2.5 |
+| `world` | a small arrow with the distance in metres over the place itself, only while it can be seen; needs the library [`world_marker`](../../optional/world_marker/README.md) |
+| `edge` | on the minimap: held at the rim along its bearing while it is outside (`map.icon_edge`) |
+| `layer`, `color` | 1 (the surface) and the SDK's colour when not given |
+
+A `y` of `NaN` is a height that is not known: a plain dot, no marker. So is one moved with `icon_move(id, x, z, layer)`.
+
+### Markers and routes of your own
+
+`game.map.overlay()` is the script's own layer on the full map and the minimap, for more than a few dots: markers with
+their height (an arrow while they are above or below the player) and a label under the cursor, and lines. The
+[`bulk_markers`](../../optional/bulk_markers/README.md) library draws it with the map itself, so nothing trails when it is
+panned.
+
+```ts
+const overlay = game.map.overlay(); // game.map.overlay("camps"): another of the script's, beside it
+overlay.set({
+  markers: [{ at: [2578, 240, -1430], label: "Ember Trousers", armor: [{ ids: ["Armor_1061_Lower"] }] }],
+  routes: [{ points: [[0, 0], [500, 200], [900, 100]], color: 0x5ac8ffff, width: 4, dashed: true }],
+});
+overlay.clear();
+```
+
+- `set` puts all of it in place of what the layer had. It throws what is wrong with it, and what was there stays.
+- A layer is one owner's: `set` and `clear` never touch another script's, a C mod's, the player's pins or the search's
+  batch. It goes with the script (deleted, changed, unloaded).
+- `set` is `false` while the library is not in; the layer is then given to it by itself once it is, and again after it
+  was loaded anew.
+- A marker with `armor` goes as soon as every piece it lists is in the inventory (any one of a piece's `ids`), and comes
+  back when it is not. `state.hidden` counts them.
+- For all scripts and mods together: 16 owners, 2048 dots drawn on the full map (more become groups with a count) and 32
+  on the minimap, 256 lines.
+
+`game.rail`, `game.place` and `game.item` say where things are by the game's own map files, so no script has to carry
+coordinates; `examples/scripts/dragon_routes.ts` and `missing_armor.ts` are made of them. They answer from files made
+once from the installed game (`python3.14 tools/gen/world.py <data>/zonai`).
+
 ## Script nodes
 
 The game's AI and event scripts are built of nodes: small classes that ask something (Query), do something once
@@ -460,7 +509,8 @@ script's numbers hold 53 bits exactly: addresses fit, a `u64` above 2^53 does no
 
 `game.offsets` holds the named offsets and constants of `include/zonai/game.h` ([the game's objects](../c/game-objects.md)),
 so a script reads an object the way a C mod does, without magic numbers: `game.offsets.WEAPON_FUSED`,
-`game.offsets.CAMERA_UP`, `game.offsets.WEAPON_SLIPPERY`. The typings list each with its comment.
+`game.offsets.CAMERA_UP`, `game.offsets.WEAPON_SLIPPERY`; and what natives take and answer, by `sdk.h`'s names
+(`SDK_MAP_OPEN`, `SDK_ICON_ALTITUDE`, `SPAWN_STATE_MATERIALIZED`). The typings list each with its comment.
 
 `examples/scripts/cart_surf.ts` is `mods/cart_surf.c` as a script: right after the game loads a shield's surf wear into
 `s0`, it is 0 when the shield is fused with something slippery.

@@ -1,0 +1,37 @@
+{
+  "extends": ["./node_modules/oxc-standard/.oxlintrc.json"],
+  "env": {
+    "builtin": true,
+    "es2021": true,
+    "node": true
+  },
+  "rules": {
+    "new-cap": [
+      "error",
+      {
+        "capIsNew": false
+      }
+    ],
+    "unicorn/number-literal-case": "off"
+  },
+  "overrides": [
+    {
+      "files": ["src/scripts/prelude.ts"],
+      "rules": {
+        "no-unused-expressions": "off",
+        "no-underscore-dangle": "off",
+        "unicorn/consistent-function-scoping": "off"
+      }
+    }
+  ],
+  "ignorePatterns": [
+    "build/**",
+    "node_modules/**",
+    ".venv/**",
+    "third_party/**",
+    "types/**",
+    "examples/scripts/lib/food.ts",
+    "examples/scripts/lib/*-data.js",
+    "tests/scripts/syntax.ts"
+  ]
+}

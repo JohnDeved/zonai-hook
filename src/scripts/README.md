@@ -12,7 +12,7 @@ TypeScript and modules. Writing scripts: [your first script](../../docs/js/getti
 
 | File | What it does |
 | --- | --- |
-| `context.m` | the scripts' contexts and the `game` object: `game.on`, `game.later`, `game.value`, `game.switch`, `game.patch`, `game.offsets`, `game.dualsense` (the DualSense handlers), `game.note`, `console.log`, and the JavaScript prelude over the natives (`game.enum`, the node namespaces and `game.node.start`, `game.pouch.items`, `game.after` / `game.cancel`); the events handed to the game's main thread; the Scripts switch honoured; errors reported as `<file>:<line>: <message>` |
+| `context.m` | the scripts' contexts and the `game` object: `game.on`, `game.later`, `game.value`, `game.switch`, `game.patch`, `game.offsets`, `game.dualsense` (the DualSense handlers), `game.note`, `console.log`, and the prelude (`prelude.ts`) run in each; the events handed to the game's main thread; the Scripts switch honoured; errors reported as `<file>:<line>: <message>` |
 | `input.m` | `game.pad` (the controller taken, read with its analog triggers, buttons held back), `game.input.free`, `game.buttons` and `game.keys`, `game.keep` (objects kept across installs, as JSON in the loader's kept memory, written at `ZN_STOP`), and the `key`, `tick` and `command` events |
 | `zonai_inputs.inc` | `zonai.h`'s button and key names for `game.buttons` and `game.keys`, made by `tools/gen/docs.py` (`make docs`) |
 | `game_offsets.inc` | `game.h`'s named offsets and constants for `game.offsets`, made by `tools/gen/docs.py` (`make docs`; `make lint` checks it is current) |
@@ -25,4 +25,7 @@ TypeScript and modules. Writing scripts: [your first script](../../docs/js/getti
 | `typescript.m` | TypeScript and modules through Sucrase, run in a context of its own: types taken out, `import` / `export` made `require` / `exports`, every line kept; a syntax error as `file:line: message` |
 | `scripts_int.h` | what the library's files share: the limits (`PATCHES`, `RATE`, `WATCH_FRAMES`, the natives' argument counts), the shared state and functions |
 | `game.base.d.ts` | the typings written by hand (`game.node`, `game.on`, `game.value`, `game.patch`, the patch context, ...); `tools/gen/docs.py --dts` adds the generated part (natives, events, enums, nodes, `GameData`, the catalogs) to make `game.d.ts` |
+| `prelude.ts` | JavaScript over the natives, written in TypeScript: `game.enum`, the node namespaces, `game.after`, `game.vec`, `game.pouch.items`, `game.map.overlay`, `game.map.icon_add` with a height, ... |
+| `prelude.inc` | made from `prelude.ts` (`npm run build`; `make lint-ts` checks it is current): its types taken out, as the C strings `context.m` evaluates in every script's context |
+| `tsconfig.json` | the compiler options for `prelude.ts` |
 | `tsconfig.base.json` | the compiler options for scripts: the `tsconfig.json` that `zn.py install` writes into the scripts' folder, and the one `examples/scripts` and `tests/scripts` extend |

@@ -1,0 +1,7 @@
+Made_NorthWest	CaveEntranceSpecial	-3996	120	-3003	North West Chasm
+Made_NorthEast	CaveEntranceSpecial	-996	120	-3003	North East Chasm
+Made_MiddleWest	CaveEntranceSpecial	504	120	-3	Middle West Chasm
+Made_MiddleEast	CaveEntranceSpecial	3504	120	-3	Middle East Chasm
+Made_SouthWest	CaveEntranceSpecial	-1996	120	2497	South West Chasm
+Made_SouthEast	CaveEntranceSpecial	1004	120	2497	South East Chasm
+Made_Shrine	Shrine	-4000	130	-3000	A Shrine nearer than the chasm

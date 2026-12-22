@@ -127,19 +127,12 @@ The options and why:
 
 ## Type-checking the repository's scripts
 
-`make lint-ts` (part of `make lint`) type-checks `examples/scripts`, `tests/scripts` and the new-script template with
-the TypeScript that Visual Studio Code bundles, run by `node` (no npm):
-
 ```sh
-make lint-ts
-make lint-ts TYPESCRIPT_JS=/path/to/typescript.js
+npm ci              # once: TypeScript, oxlint and oxfmt, their versions pinned
+npm run typecheck   # the examples, the check's scripts, the tests, the prelude
+make lint-ts        # that, the lint and the format, and the new-script template (part of make lint)
 ```
 
 Each checked folder has a `tsconfig.json` that extends `src/scripts/tsconfig.base.json` and includes the repository's
-typings, `types/game.d.ts` (`make docs` writes it from the sources and `data/game`). Without `node` or the TypeScript
-file, it says so and skips. `tools/tscheck.js`
-does the checking and can be pointed at any such folder:
-
-```sh
-node tools/tscheck.js "/Applications/Visual Studio Code.app/Contents/Resources/app/extensions/node_modules/typescript/lib/typescript.js" examples/scripts
-```
+typings, `types/game.d.ts` (`make docs` writes it from the sources and `data/game`).
+[Contributing](../contributing.md#typescript) has the rest.

@@ -139,17 +139,25 @@ lint: lint-format lint-c lint-py lint-sh lint-ts lint-size lint-templates lint-d
 # the docs: the made pages current, every switch in docs/using.md, every folder README naming its files, no dead link
 lint-docs:
 	python3 tools/gen/reference.py --check
-# the examples, the check's scripts and the template type-checked against types/game.d.ts by the TypeScript VS Code
-# has (no npm); skipped, saying why, without node or that TypeScript
-TYPESCRIPT_JS ?= /Applications/Visual Studio Code.app/Contents/Resources/app/extensions/node_modules/typescript/lib/typescript.js
-lint-ts:
-	@if ! command -v node > /dev/null || [ ! -f "$(TYPESCRIPT_JS)" ]; then echo "lint-ts: skipped (no node or TYPESCRIPT_JS)"; \
-	else mkdir -p $(OUT)/templates/scripts \
-	  && sed 's/{{name}}/template_check/g; s/{{title}}/Template check/g' tools/zonai/templates/script.ts \
-	    > $(OUT)/templates/scripts/template_check.ts \
-	  && printf '{"extends": "../../../src/scripts/tsconfig.base.json", "include": ["*.ts", "../../../types/game.d.ts"]}\n' \
-	    > $(OUT)/templates/scripts/tsconfig.json \
-	  && node tools/tscheck.js "$(TYPESCRIPT_JS)" examples/scripts tests/scripts $(OUT)/templates/scripts; fi
+# the TypeScript and what is left of JavaScript (package.json; npm ci first): oxlint and oxfmt with the oxc-standard
+# preset, tsc over each folder's tsconfig.json and the new-script template, prelude.inc current with prelude.ts
+lint-ts: node_modules
+	npm run --silent lint:check
+	npm run --silent typecheck
+	node tools/build.ts --check
+	@mkdir -p $(OUT)/templates/scripts
+	@sed 's/{{name}}/template_check/g; s/{{title}}/Template check/g' tools/zonai/templates/script.ts \
+	  > $(OUT)/templates/scripts/template_check.ts
+	@printf '{"extends": "../../../src/scripts/tsconfig.base.json", "include": ["*.ts", "../../../types/game.d.ts"]}\n' \
+	  > $(OUT)/templates/scripts/tsconfig.json
+	node_modules/.bin/tsc -p $(OUT)/templates/scripts
+node_modules: package.json package-lock.json
+	npm ci
+	@touch $@
+# all of it for the scripts' side: lint-ts, the tests without the game, the parity with the public SDK
+.PHONY: scripts-check
+scripts-check: lint-ts scripts-parity-test
+	npm test --silent
 lint-format:
 	$(LLVM)/clang-format --dry-run --Werror $(STYLED)
 	$(VENV)/ruff format --check -q $(PY)
@@ -268,6 +276,27 @@ round-test:
 	  $(MAKE) -s -C $$r/round map.dylib sdk.dylib >/dev/null 2>&1; $(MAKE) -s -C $$r/round test; \
 	  echo "$(ROUND_MAP_SHA)  $$r/round/map.dylib" | shasum -a 256 -c; \
 	  codesign --verify --strict $$r/round/sdk.dylib
+
+# the scripts' side of the public contract, offline (tests/parity/README.md): every native, event and typing against its
+# source, contract.txt against the headers, and the map examples over the renderer's own library. WORLD: the installed
+# game's own map files (tools/gen/world.py <folder>) instead of the made-up ones; PREPARED: data to compare them with
+WORLD ?= tests/parity/world
+PREPARED ?=
+.PHONY: scripts-parity-test
+scripts-parity-test: $(OUT)/mods/scripts.dylib node_modules
+	$(MAKE) -f optional/bulk_markers/build.mk bulk-markers
+	@rm -rf $(OUT)/parity && mkdir -p $(OUT)/parity/data/scripts
+	xcrun clang -arch arm64 -g -O1 -mmacosx-version-min=14.0 -Iinclude -Isrc -Wall -Wextra -Werror -fobjc-arc \
+	  tests/parity/runtime_test.m src/sdk/rails.c src/sdk/overlays.c -framework Foundation -o $(OUT)/parity/runtime_test
+	$(OUT)/parity/runtime_test $(OUT)/mods/scripts.dylib $(OUT)/optional/bulk_markers.dylib \
+	  $(CURDIR)/$(OUT)/parity $(CURDIR) $(WORLD)
+	node tests/parity/check.ts $(OUT)/parity $(PREPARED)
+	node tools/build.ts
+	@rm -rf $(OUT)/parity-js && mkdir -p $(OUT)/parity-js/data/scripts
+	$(OUT)/parity/runtime_test $(OUT)/mods/scripts.dylib $(OUT)/optional/bulk_markers.dylib \
+	  $(CURDIR)/$(OUT)/parity-js $(CURDIR) $(WORLD) $(CURDIR)/$(OUT)/scripts
+	cmp $(OUT)/parity/dragon_routes.tsv $(OUT)/parity-js/dragon_routes.tsv
+	cmp $(OUT)/parity/missing_armor.tsv $(OUT)/parity-js/missing_armor.tsv
 
 .PHONY: renderer-sdk-test
 renderer-sdk-test: $(OUT)/mods/sdk.dylib

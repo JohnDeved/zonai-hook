@@ -621,3 +621,63 @@ Arguments: int, float[3] (x,y,z; [x, y, z] in JavaScript), int; returns int.
 
 Arguments: int, int; returns int.
 
+## map.overlay_set
+
+`int map_overlay_set(const char *owner, const char *text)`: markers and routes of the mod's own on the maps, in place of what owner (its name, 1 to 31 letters without spaces) had there; no other owner's change: text as optional/bulk_markers/README.md's file, form 2 (heights, labels under the cursor, routes, armor markers that go once it is had). Drawn in the game's own picture, never saved. 1 when taken, 0 refused whole (map.overlay_state says why) or the bulk_markers library is not in; it goes with that library, whose event map_overlays says when it is in again (any thread).
+
+Arguments: string, string; returns int.
+
+## map.overlay_clear
+
+`int map_overlay_clear(const char *owner)`: owner's markers and routes of map.overlay_set taken away, nobody else's: 1 when it had some (any thread).
+
+Arguments: string; returns int.
+
+## map.overlay_state
+
+`int map_overlay_state(const char *owner, int *markers, int *routes, int *hidden, char *why)`: what owner has on the maps by map.overlay_set: how many markers and routes, how many of the markers are left out now (their armor is had), why its last was refused ("": it was not): 1 while the bulk_markers library is in, else 0 (any thread).
+
+Arguments: string, int out, int out, int out, char[256] out; returns int.
+
+## rail.find
+
+`int rail_find(const char *actor, int index, char *id, int *points, int *closed)`: the index'th (from 0) of the rails the map files give an actor (Enemy_Dragon_Fire: the way it flies): its id (text: past 53 bits), how many points it has, 1 when it is closed. As authored, not where the actor is now: 1 when there is one, 0 also without <data>/zonai/rails.txt (tools/gen/world.py) (any thread).
+
+Arguments: string, int, char[64] out, int out, int out; returns int.
+
+## rail.points
+
+`int rail_points(const char *id, int first, int *next, char *rows)`: a rail's points from first on as lines "x y z", or "x y z x0 y0 z0 x1 y1 z1" with the two handles of a cubic curve (before the point, after it); as many as fit: continue at next until it is -1. 1 when there are some (any thread).
+
+Arguments: string, int, int out, char[4096] out; returns int.
+
+## place.near
+
+`int place_near(const char *kind, const float *xyz, float radius, char *id, float *at, char *name)`: the named place nearest to a point on the map (x and z), within radius metres, of one category ("": any; data/game/locations.txt: CaveEntranceSpecial the chasms, Shrine, Tower ...): its id, position and English name. 1 when there is one, 0 also without <data>/zonai/places.txt (tools/gen/world.py) (any thread).
+
+Arguments: string, float[3] (x,y,z; [x, y, z] in JavaScript), float, char[64] out, float[3] out, char[256] out; returns int.
+
+## place.find
+
+`int place_find(const char *id, char *kind, float *at, char *name)`: a named place by its id (data/game/locations.txt): its category, position and English name: 1 when the map files have it (any thread).
+
+Arguments: string, char[64] out, float[3] out, char[256] out; returns int.
+
+## item.places
+
+`int item_places(const char *item, int first, int *next, char *rows)`: where the map files put an item ("Armor_*": every one that begins so), as lines "item how x y z layer price access quest": how chest (in one) or sale (on a stand, for price rupees), layer 0 sky, 1 surface, 2 depths; access what the files prove: open (for sale, always there), quest (there by a flag of that quest's), gated (by another flag), unknown (always there, but how it is reached nothing says; quest "-"); from first on (0) as many as fit: continue at next until it is -1. As authored: not whether it is taken. Not what people give, enemies drop or a shop's list has. 1 when there are some, 0 also without <data>/zonai/finds.txt (tools/gen/world.py) (any thread).
+
+Arguments: string, int, int out, char[4096] out; returns int.
+
+## item.ranks
+
+`int item_ranks(const char *item, char *rows)`: an armor piece's IDs one a line, as found first, then as each upgrade makes it, asked by any of them: 1 when it is one (finds.txt) (any thread).
+
+Arguments: string, char[4096] out; returns int.
+
+## quest.start
+
+`int quest_start(const char *id, char *who, float *at, int *layer)`: where the one who gives a quest stands: the actor, its position and map layer, only where the map files have it at a single place by the quest's own location: 1 when it is known, 0 otherwise, also without <data>/zonai/finds.txt (tools/gen/world.py). Not whether they are there now (any thread).
+
+Arguments: string, char[64] out, float[3] out, int out; returns int.
+

@@ -859,7 +859,16 @@ static void routes(void) {
     "60\t70\t80\t1\t0\tOld map\n"                                                                              \
     "route\t1\t0\t4\tdashed\t0\t0\t100\t100\nend\t4\t1\n"
 
-static BulkOwned mine;
+static BulkLayer one[3]; /* [0]: the batch looked at, [1] and [2]: other owners' */
+#define mine one[0].owned
+
+static BulkSnap *left_of_one(BulkSnap *s, int *gone) { /* that batch alone, what he has left out */
+    char why[200];
+    one[0].whole = s;
+    BulkSnap *left = layers_left(one, 1, why, sizeof why);
+    *gone = one[0].hidden;
+    return left;
+}
 
 static int pouch_has(const BulkSnap *s, int n, const char *const *id) {
     static char name[8][BULK_ID];
@@ -870,12 +879,12 @@ static int pouch_has(const BulkSnap *s, int n, const char *const *id) {
 }
 
 /* the labels of what is left, in the snapshot's order, "|" between */
-static const char *left_says(const BulkSnap *s, int hidden) {
+static const char *left_says(BulkSnap *s, int hidden) {
     static char out[600];
     int gone = -1;
     size_t used = 0;
-    BulkSnap *left = owned_left(s, &mine, &gone);
-    check("made, of the same family, another number", left && left->family == s->family && left->serial != s->serial);
+    BulkSnap *left = left_of_one(s, &gone);
+    check("made, another number", left && left->serial != s->serial);
     check("so many hidden", gone == hidden && left && left->n == s->n - hidden);
     out[0] = 0;
     for (int i = 0; left && i < left->n; i++) {
@@ -936,7 +945,7 @@ static void things(void) {
     /* the marks of what is left are the same places with the same heights */
     (void)HAS("Armor_1062_Lower");
     int gone = 0;
-    BulkSnap *left = owned_left(s, &mine, &gone);
+    BulkSnap *left = left_of_one(s, &gone);
     check("height and place kept", left && left->n == 3 && left->dot[1].x == 10 && left->dot[1].y == 20 && left->dot[1].z == 30
           && left->dot[1].tall && !left->dot[0].tall);
     snap_release(left);
@@ -946,12 +955,12 @@ static void things(void) {
     /* all of a batch had: an empty one, not none */
     s = parse("zonai-markers\t2\ncategory\t28e5deff\tA\n1\t2\t3\t1\t0\tHood\nitem\tHood\tArmor_1_Head\nend\t1\n", why, sizeof why);
     check(why, s && owned_init(&mine, s) && HAS("Armor_1_Head"));
-    left = owned_left(s, &mine, &gone);
+    left = left_of_one(s, &gone);
     check("empty", left && left->n == 0 && gone == 1);
     const BulkView v = view_of(BULK_VIEW_FULL, 1, 0, 0, 0.1F, 0);
     check("nothing to draw", left && look(left, &v) == 0);
     snap_publish(left);
-    check("in, its family told", snap_family() == s->family && snap_serial() != s->serial);
+    check("in, its family told", snap_family() && snap_serial() != s->serial);
     snap_publish(NULL);
     check("none", !snap_family());
     owned_free(&mine);
@@ -989,6 +998,62 @@ static void things(void) {
     }
     s = parse(HEAD "1\t2\t1\t0\tHood\nitem\tHood\tArmor_1_Head\nend\t1\n", why, sizeof why);
     check("form 1 has no items", !s);
+}
+
+/* several owners' batches as one: each one's whole, in its order, its labels, heights and routes its own */
+static void owners(void) {
+    char why[200] = "";
+    one[0] = (BulkLayer){.whole = parse(HEAD "5\t6\t1\t0\tPilz\n7\t8\t2\t1\nend\t2\n", why, sizeof why)};
+    one[1] = (BulkLayer){.owner = "armor", .whole = parse(THINGS, why, sizeof why)};
+    one[2] = (BulkLayer){.owner = "dragon_routes",
+                         .whole = parse("zonai-markers\t2\ncategory\tff4030ff\tA\n9\t-20\t9\t1\t0\tEnter Depths\n"
+                                        "route\t1\t0\t3\tsolid\t5\t5\t6\t6\t7\t9\nroute\t2\t0\t3\tsolid\t1\t1\t2\t2\n"
+                                        "end\t1\t2\n",
+                                        why, sizeof why)};
+    check("three", one[0].whole && one[1].whole && one[2].whole && owned_init(&one[1].owned, one[1].whole));
+    BulkSnap *s = layers_left(one, 3, why, sizeof why);
+    check("all together", s && s->n == 7 && s->routes == 3 && s->points == 7 && !s->wants);
+    if (!s) {
+        return;
+    }
+    static const char *const LABELS[7] = {
+        "Glide Shirt (2,200 Rupees)", "Pilz", "Ember Trousers", "Froggy Leggings / Froggy Hood", "Old map", "Enter Depths", ""
+    };
+    for (int i = 0; i < 7; i++) {
+        check("each layer's by owner, in their order", strcmp(snap_label(s, s->dot[i].label), LABELS[i]) == 0);
+    }
+    check("their heights", !s->dot[1].tall && s->dot[2].y == 240 && s->dot[5].y == -20 && !s->dot[6].tall);
+    check("their colours", s->dot[1].rgba == 0xff8800ffU && s->dot[5].rgba == 0xff4030ffU);
+    check("a route's places its own", s->route[1].first == 2 && s->route[1].count == 3 && s->point[2].x == 5
+                                          && s->point[4].z == 9 && s->route[2].layer == 2 && s->point[s->route[2].first].x == 1);
+    snap_release(s);
+    memset(one[1].owned.has, 1, 4);
+    s = layers_left(one, 3, why, sizeof why);
+    check("armor had: its own markers go, no other", s && s->n == 4 && one[1].hidden == 3 && !one[0].hidden && !one[2].hidden);
+    snap_release(s);
+    BulkLayer two[2] = {one[0], one[2]};
+    s = layers_left(two, 2, why, sizeof why);
+    check("one owner out: the others whole", s && s->n == 3 && s->routes == 2);
+    snap_release(s);
+    /* too many routes together: refused, never cut */
+    static BulkRoute way[BULK_ROUTES];
+    static const BulkPoint pt[2] = {{0, 0, 0}, {9, 9, 0}};
+    for (int i = 0; i < BULK_ROUTES; i++) {
+        way[i] = (BulkRoute){.first = 0, .count = 2, .layer = 1, .rgba = 0xffffffffU, .width = 2};
+    }
+    BulkSnap *full = snap_make_any(NULL, NULL, 0, NULL, 0, way, BULK_ROUTES, pt, why, sizeof why);
+    if (full) {
+        BulkLayer much[2] = {{.whole = full}, one[2]};
+        s = layers_left(much, 2, why, sizeof why);
+        check("over the most together: refused, why", !s && strstr(why, "together"));
+    }
+    check("a batch of the most", full != NULL);
+    snap_release(full);
+    for (int i = 0; i < 3; i++) {
+        snap_release(one[i].whole);
+        owned_free(&one[i].owned);
+        one[i] = (BulkLayer){0};
+    }
 }
 
 /* the port's queue played by its rules: a picture shown is always taken with its own draw's view */
@@ -1099,6 +1164,7 @@ int main(int argc, char **argv) {
         group_heights();
         routes();
         things();
+        owners();
         for (int n = 1; n < 20000; n = (n * 5) + 1) {
             BulkSnap *s = scatter(n, 6000, 5000);
             looks(s);

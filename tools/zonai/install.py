@@ -95,6 +95,17 @@ def write_gamedata(dest: Path) -> None:
         shutil.copyfile(ROOT / "data/game" / catalog, dest.parent / catalog)
 
 
+def write_world(home: Path) -> None:
+    """What the map files say of rails, places and chests, for the SDK's rail, place and item natives: the first time only.
+
+    (tools/gen/world.py, Python 3.14, most of a minute; the installed game's own data, never the repository's.)
+    """
+    if all((home / name).is_file() for name in ("rails.txt", "places.txt", "finds.txt")):
+        return
+    if run(ROOT / "tools/gen/world.py", home, quiet=True).returncode:
+        say("the map files were not read (game.rail, game.place and game.item answer nothing)")
+
+
 def write_enums(app: Path, dest: Path) -> bool:
     """The game's named enums for scripts and the socket (tools/gen/enums.py); whether the mods' names are its own."""
     if run(ROOT / "tools/gen/enums.py", "data", "-o", dest, "--main", main_binary(app), quiet=True).returncode:
@@ -168,6 +179,7 @@ def install(app: Path, *, remove: bool = False) -> None:
     write_names(app, DATA / "zonai/names.txt")
     write_nodes(app, DATA / "zonai/nodes.txt")
     write_gamedata(DATA / "zonai/gamedata.txt")
+    write_world(DATA / "zonai")
     if not write_enums(app, DATA / "zonai/enums.txt"):
         say("include/zonai/game_enums.h or game.h is not this game's (above): the mods may read the wrong places")
     write_typings(DATA / "zonai/scripts")

@@ -173,7 +173,7 @@ static int metal_ready(void) {
     }
     ZN_LOG("%s: nothing is drawn", why);
     atomic_store(&broken, 1);
-    armor_publish(NULL);
+    layers_drop_all();
     return 0;
 }
 
@@ -310,6 +310,11 @@ static void pins_compared(uint32_t serial) {
 static void overlay_frame(uint32_t serial);
 
 static void frame(void) {
+    static int said_in;
+    if (!said_in) { /* (its surface answers from here) */
+        said_in = 1;
+        zn_host->emit("map_overlays", NULL, 0);
+    }
     pins_read();
     const uint32_t serial = *on && !atomic_load(&landing) ? snap_serial() : 0;
     view_height(serial && snap_tall());
@@ -354,24 +359,92 @@ static void overlay_frame(uint32_t serial) {
 }
 
 /* ---- the batch in and out: any thread ---- */
-static int put_in(BulkSnap *s) {
-    const int n = s->n; /* (published, it may go at once) */
+/* owner's batch from now on (one reference, taken over): 1, or 0 and why, and the one before stays */
+static int put_in(const char *owner, BulkSnap *s, char *why, size_t size) {
     if (atomic_load(&broken) || atomic_load(&landing)) {
+        snprintf(why, size, "no drawing here (the log)");
         snap_release(s);
         return 0;
     }
-    armor_publish(s);
-    return n;
+    return layers_put(owner, s, why, size);
+}
+
+/* the search's (owner "") */
+static int put_search(BulkSnap *s) {
+    char why[128] = "";
+    const int n = s->n; /* (published, it may go at once) */
+    if (put_in("", s, why, sizeof why)) {
+        return n;
+    }
+    ZN_LOG("batch refused, the one before stays: %s", why);
+    return -1;
 }
 
 static int count_now(void) {
-    return armor_count();
+    int n = 0;
+    int routes = 0;
+    int hidden = 0;
+    (void)layers_state("", &n, &routes, &hidden);
+    return n;
 }
 
 static int batch_clear(void) {
     const int n = count_now();
-    armor_publish(NULL);
+    (void)layers_drop("");
     return n;
+}
+
+/* ---- an owner's own (the SDK's map.overlay_*) ---- */
+static os_unfair_lock refused_lock = OS_UNFAIR_LOCK_INIT;
+static struct {
+    char owner[BULK_OWNER], why[160];
+} refused; /* the last one, till that owner's next is taken */
+
+static int owner_ok(const char *owner) {
+    size_t n = 0;
+    while (owner && owner[n] > ' ' && owner[n] != 0x7f && n < BULK_OWNER) {
+        n++;
+    }
+    return n > 0 && n < BULK_OWNER && !owner[n];
+}
+
+static int overlay_set(const char *owner, const char *text) {
+    char why[160] = "an owner's name: 1 to 31 letters without spaces";
+    int ok = owner_ok(owner);
+    if (ok) {
+        BulkSnap *s = text ? snap_parse(text, strlen(text), why, sizeof why) : NULL;
+        ok = s && put_in(owner, s, why, sizeof why);
+    }
+    if (!ok) {
+        ZN_LOG("%s: refused, its overlay before stays: %s", owner ? owner : "-", why);
+    }
+    ZN_LOCKED(&refused_lock) {
+        if (!ok) {
+            snprintf(refused.owner, sizeof refused.owner, "%s", owner ? owner : "");
+            snprintf(refused.why, sizeof refused.why, "%s", why);
+        } else if (strcmp(refused.owner, owner) == 0) {
+            refused.owner[0] = refused.why[0] = 0;
+        }
+    }
+    return ok;
+}
+
+static int overlay_clear(const char *owner) {
+    return owner_ok(owner) && layers_drop(owner);
+}
+
+static int overlay_state(const char *owner, int *markers, int *routes, int *hidden, char *why) {
+    *markers = *routes = *hidden = 0;
+    why[0] = 0;
+    if (owner && *owner) {
+        (void)layers_state(owner, markers, routes, hidden);
+        ZN_LOCKED(&refused_lock) {
+            if (strcmp(refused.owner, owner) == 0) {
+                snprintf(why, sizeof refused.why, "%s", refused.why);
+            }
+        }
+    }
+    return !atomic_load(&broken) && !atomic_load(&landing); /* (0: also from a library that is out) */
 }
 
 static int batch_replace(const ZNBulkMarker *m, int n, const uint32_t *colors, int ncolors);
@@ -405,7 +478,8 @@ static int batch_replace(const ZNBulkMarker *m, int n, const uint32_t *colors, i
         ZN_LOG("batch refused, the one before stays: %s", why);
         return 0;
     }
-    return put_in(s);
+    const int in = put_search(s);
+    return in > 0 ? in : 0;
 }
 
 /* the routes of a batch from another library into ours: 1, or 0 when one is not as it should be (all of it is checked
@@ -489,11 +563,18 @@ static int batch_replace_all(const ZNBulkBatch *b) {
         ZN_LOG("batch refused, the one before stays: %s", why);
         return 0;
     }
-    (void)put_in(s);
-    return !atomic_load(&broken) && !atomic_load(&landing);
+    return put_search(s) >= 0;
 }
 
-static const ZNBulkMarkers SURFACE = {batch_replace, batch_clear, count_now, batch_replace_all};
+static const ZNBulkMarkers SURFACE = {
+    batch_replace,
+    batch_clear,
+    count_now,
+    batch_replace_all,
+    overlay_set,
+    overlay_clear,
+    overlay_state
+};
 
 /* ---- the socket's request ---- */
 static int say_status(char *out, size_t n) {
@@ -530,7 +611,7 @@ static int say_status(char *out, size_t n) {
         tip[0] ? tip : "none"
     );
     size_t used = strlen(out);
-    used += (size_t)armor_status(out + used, n - used);
+    used += (size_t)layers_status(out + used, n - used);
     if (s->tall) {
         used += (size_t)snprintf(out + used, n - used, "heights known: %d; the player's ", s->tall);
         used += (size_t)snprintf(
@@ -631,21 +712,19 @@ static int request(const char *line, char *out, size_t n) {
     if (strncmp(rest, "load ", 5) == 0 && rest[5] == '/') {
         BulkSnap *s = snap_load(rest + 5, out, n);
         const int routes = s ? s->routes : 0; /* (published, it may go at once) */
-        const int in = s ? put_in(s) : 0;
-        if (s) {
-            const int ok = !atomic_load(&broken) && !atomic_load(&landing);
-            snprintf(
-                out,
-                n,
-                !ok      ? "%d: no drawing here (the log)"
-                : routes ? "%d markers and %d routes in, in place of the batch before"
-                         : "%d markers in, in place of the batch before",
-                in,
-                routes
-            );
-            return ok;
+        const int in = s ? s->n : 0;
+        if (!s || !put_in("", s, out, n)) {
+            return 0;
         }
-        return 0;
+        snprintf(
+            out,
+            n,
+            routes ? "%d markers and %d routes in, in place of the batch before"
+                   : "%d markers in, in place of the batch before",
+            in,
+            routes
+        );
+        return 1;
     }
     if (strcmp(rest, "pins") == 0) {
         return load_pins(out, n);
@@ -671,7 +750,7 @@ static int request(const char *line, char *out, size_t n) {
 /* unloaded: the batch gone, then done once the layers are out of the window */
 ZN_STOP {
     if (!atomic_exchange(&landing, 1)) {
-        armor_stop();
+        layers_stop();
     }
     picture_off();
     post_draw();
@@ -680,7 +759,7 @@ ZN_STOP {
 
 /* loaded again: the next generation starts without a batch (it is temporary), this one's layers go */
 ZN_SAVE {
-    armor_publish(NULL);
+    layers_drop_all();
     picture_off(); /* (the next one goes in over nothing of ours) */
     post_draw();
 }
@@ -693,7 +772,7 @@ ZN_MOD(bulk_markers, 92, "bulk_markers", "Search results on the map, thousands a
     );
     reach_ui = h->value("bulk_markers.reach", "Map label: reach past a dot (px at 1080p)", 0, 40, (double)REACH_UI);
     hold_ui = h->value("bulk_markers.hold", "Map label: how much further it stays (px)", 0, 20, (double)HOLD_UI);
-    if (!on || !drawing || !view_init(h) || !armor_init(h)) {
+    if (!on || !drawing || !view_init(h) || !layers_init(h)) {
         ZN_LOG("needs the SDK and the map's places (data/names.txt)");
         return 0;
     }

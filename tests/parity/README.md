@@ -1,0 +1,28 @@
+# tests/parity: the scripts' side of the public contract
+
+`make scripts-parity-test` runs offline, without the game: the built `scripts.dylib` and `bulk_markers.dylib` in a stand-in
+for the loader, then the checks on what they did. Twice: with the examples as they are, and with the plain JavaScript made
+of them, which must put the same on the map. It needs node and `npm ci`'s packages, and fails without them.
+
+What is public has one source each, and scripts get theirs from it:
+
+| Public | Its source | Scripts' runtime | Typings |
+| --- | --- | --- | --- |
+| the SDK's natives | `include/zonai/natives.def` | the bridge's table, compiled from it (`src/scripts/bridge.m`) | made from it |
+| the SDK's events | `include/zonai/events.def` | the same (`context.m`) | made from it |
+| names of offsets, answers, buttons, keys | `game.h`, `sdk.h`, `entity_feed.h`, `zonai.h` | `game_offsets.inc`, `zonai_inputs.inc`, made from them | made from them |
+| enums, script nodes, game data | `data/game/*.txt` | asked of the SDK by name | made from them |
+| the loader's own functions and `sdk.h`'s helpers | their headers | written by hand | `src/scripts/game.base.d.ts`, by hand |
+
+The hand-written row is where scripts could fall behind, so `contract.txt` names each of those functions once: the
+scripts' way to it, why it stays C's, or that it is missing. A new one in a header fails the test till it is there.
+
+| File | What it is |
+| --- | --- |
+| `runtime_test.m` | calls every native from JavaScript and compares what C got and what came back, hears every event, writes down the `game` object's shape; then runs `examples/scripts/dragon_routes.ts` and `missing_armor.ts` beside other owners' markers |
+| `check.ts` | the contract against the headers and the runtime, the runtime against `types/game.d.ts` in both directions, what the examples put on the map |
+| `contract.txt` | the functions of the public headers, and how scripts have each |
+| `scripts/` | the scripts `runtime_test` runs beside the examples: `natives.ts` calls every native and takes every event, `other.ts` has markers that must stay, `wrong.ts` makes the calls that must be refused |
+| `world/` | made-up rails, places and finds for the examples. `WORLD=<folder>`: the installed game's (`tools/gen/world.py`) |
+
+Not covered: what a native does in the game (its own test, `sdk_test.c` and the like, or the check in a running game).

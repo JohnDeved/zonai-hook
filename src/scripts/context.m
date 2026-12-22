@@ -21,6 +21,9 @@
          the game's enums (tools/zn enums): game.enum.PouchCategory.Bow -> 1
      game.pouch.items(category)
          the pouch's items: [{index, name, count, effect?, value?}]
+     game.map.overlay(name?)
+         markers (heights, labels) and routes of the script's own on the maps: {set({markers, routes}), clear(), state};
+         they go with the script (map.overlay_set, for scripts)
      game.on(event, fn)
          at the top level: "frame" (each frame) and the SDK's events (include/zonai/events.def: an int's data a
          number, JSON's an object, else the text)
@@ -35,7 +38,8 @@
      game.note(text, bad), console.log(...)
    An error is a red note "<file>:<line>: <message>" and a log line. */
 #include "scripts/scripts_int.h"
-#include <zonai/game.h> /* game.offsets: its names */
+#include <zonai/entity_feed.h>
+#include <zonai/game.h> /* game.offsets: their names */
 
 static const uint32_t ALWAYS_ON = 1;
 static int switches_made;                /* game.switch calls: the loader takes 8 a library */
@@ -487,103 +491,12 @@ static void add_tools(JSValue *game, NSString *stem) {
     add_patches(game);
 }
 
-/* JavaScript over the natives: game.enum (each enum made on its first use from game.enums.members), game.pouch.items */
-static NSString *const PRELUDE =
-    @"(function (game) {\n"
-     "  const made = {};\n"
-     "  game.enum = new Proxy({ name: (type, value) => game.enums.name(type, value) }, {\n"
-     "    get(base, type) {\n"
-     "      if (typeof type !== 'string' || type in base) return base[type];\n"
-     "      if (!(type in made)) {\n"
-     "        const text = game.enums.members(type), e = {};\n"
-     "        for (const m of (text || '').matchAll(/^(\\w+) = (-?\\d+)$/gm)) e[m[1]] = Number(m[2]);\n"
-     "        if (!text) return undefined; /* not yet (the SDK not in): asked again next time */\n"
-     "        made[type] = Object.freeze(e);\n"
-     "      }\n"
-     "      return made[type];\n"
-     "    },\n"
-     "  });\n"
-     "  const call = game.__node, raw = { state: game.node.state, stop: game.node.stop }, waiting = [];\n"
-     "  delete game.__node;\n"
-     "  const value = (t) => /^-?[\\d.e+-]+,-?[\\d.e+-]+,-?[\\d.e+-]+$/.test(t) ? t.split(',').map(Number)\n"
-     "    : t === '' || isNaN(t) ? t : Number(t);\n"
-     "  const state = (id) => {\n"
-     "    const [head, ...rest] = (raw.state(id) || '').split('\\n');\n"
-     "    const outputs = {};\n"
-     "    for (const l of rest) { const m = /^(\\w+) = (.*)$/.exec(l); if (m) outputs[m[1]] = value(m[2]); }\n"
-     "    const m = /: (\\w+)/.exec(head) || [];\n"
-     "    return { state: m[1] || 'gone', done: !/: (busy|none|held) /.test(head), head, outputs };\n"
-     "  };\n"
-     "  const running = (id) => ({\n"
-     "    id,\n"
-     "    get state() { return state(id).state; },\n"
-     "    get done() { return state(id).done; },\n"
-     "    get outputs() { return state(id).outputs; },\n"
-     "    stop: () => raw.stop(id),\n"
-     "    then(fn) { waiting.push([id, fn]); },\n"
-     "  });\n"
-     "  game.node.start = (name, params, owner) => running(call(name, params, owner, true));\n"
-     "  const kind = (ns, start) => new Proxy({}, { get: (_, n) => typeof n !== 'string' ? undefined\n"
-     "    : start ? (params, owner) => running(call(`${ns}.${n}`, params, owner, true))\n"
-     "    : (params, owner) => call(`${ns}.${n}`, params, owner, false) });\n"
-     "  game.query = kind('query');\n"
-     "  game.oneshot = kind('oneshot');\n"
-     "  game.execute = kind('execute', true);\n"
-     "  game.trigger = kind('trigger');\n"
-     "  game.hold = kind('hold', true);\n"
-     "  game.event = Object.freeze({\n"
-     "    request: (name) => game.seq.oneshot.RequestEvent({ EventName: name }).ok,\n"
-     "    playing: () => game.query.IsPlayingMainEvent().IsPlayingMainEvent,\n"
-     "    played: (name) => game.query.HavePlayedEvent({ EventName: name }).Bool,\n"
-     "  });\n"
-     "  game.seq = Object.freeze({\n"
-     "    query: kind('seq.query'), oneshot: kind('seq.oneshot'), execute: kind('seq.execute', true),\n"
-     "  });\n"
-     "  const timers = new Map();\n"
-     "  let next = 1;\n"
-     "  game.after = (ms, fn) => { const id = next++; timers.set(id, [Date.now() + ms, fn]); return id; };\n"
-     "  game.cancel = (id) => { timers.delete(id); };\n"
-     "  game.on('frame', () => {\n"
-     "    if (timers.size) {\n"
-     "      const now = Date.now();\n"
-     "      for (const [id, [at, fn]] of timers) if (at <= now) { timers.delete(id); fn(); }\n"
-     "    }\n"
-     "    for (let i = waiting.length - 1; i >= 0; i--) {\n"
-     "      const s = state(waiting[i][0]);\n"
-     "      if (s.done) { const [, fn] = waiting.splice(i, 1)[0]; fn(s); }\n"
-     "    }\n"
-     "  });\n"
-     "  const v3 = (f) => (a, b) => [f(a[0], b[0]), f(a[1], b[1]), f(a[2], b[2])];\n"
-     "  const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);\n"
-     "  const len = (a) => Math.hypot(a[0], a[1], a[2]);\n"
-     "  game.vec = Object.freeze({\n"
-     "    add: v3((x, y) => x + y), sub: v3((x, y) => x - y),\n"
-     "    scale: (a, s) => [a[0] * s, a[1] * s, a[2] * s],\n"
-     "    dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],\n"
-     "    cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],\n"
-     "    len, norm: (a) => { const n = len(a); return n > 0 ? [a[0] / n, a[1] / n, a[2] / n] : [...a]; },\n"
-     "    lerp: (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t],\n"
-     "    dir: (yaw, pitch) => [Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch), Math.cos(pitch) * Math.cos(yaw)],\n"
-     "    yawPitch: (d) => { const n = len(d) || 1; return [Math.atan2(d[0], d[2]), Math.asin(clamp(d[1] / n, -1, "
-     "1))]; },\n"
-     "    clamp, ease: (dt, rate) => 1 - Math.exp(-dt * rate),\n"
-     "    axis: (v, dead) => { const a = Math.abs(v); return a <= dead || dead >= 1 ? 0 : Math.sign(v) * (a - dead) / "
-     "(1 - dead); },\n"
-     "  });\n"
-     "  const fake = game.gd.fake, unfake = game.gd.unfake, faked = new Set();\n"
-     "  game.gd.fake = (path, v) => { const ok = fake(path, v === true ? 1 : v === false ? 0 : v); if (ok) "
-     "faked.add(path); "
-     "return ok; };\n"
-     "  game.gd.unfake = (path) => { faked.delete(path); return unfake(path); };\n"
-     "  game.on('stop', () => { faked.forEach((p) => unfake(p)); faked.clear(); }); // a script's fakes end with it\n"
-     "  game.mem.read = (a, n) => { const b = game.mem.__read(a, n); return b === undefined ? b : new Uint8Array(b); "
-     "};\n"
-     "  game.pouch.items = (category) => (game.pouch.list(category) || '').split('\\n').filter(Boolean).map((l) => {\n"
-     "    const [index, name, count, effect, value] = l.split(' ');\n"
-     "    const item = { index: Number(index), name, count: Number(count) };\n"
-     "    return effect ? { ...item, effect, value: Number(value) } : item;\n"
-     "  });\n"
-     "})";
+/* JavaScript over the natives: game.enum (each enum made on its first use from game.enums.members), game.pouch.items,
+   game.map.overlay and the rest. Written in prelude.ts; prelude.inc is made from it (npm run build), its types taken
+   out, as C strings */
+static NSString *const PRELUDE = @""
+#include "prelude.inc"
+    ;
 
 JSContext *new_context(NSString *file) {
     JSContext *cx = [[JSContext alloc] initWithVirtualMachine:vm];

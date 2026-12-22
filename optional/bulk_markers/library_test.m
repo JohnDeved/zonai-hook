@@ -108,6 +108,12 @@ static const double *h_value_(const char *key, const char *title, double lo, dou
     return strcmp(key, "bulk_markers.reach") == 0 ? &reach : &hold;
 }
 
+static int said_in; /* "map_overlays": the library is in, the owners may give theirs */
+
+static void h_emit_(const char *name, const void *data, size_t n) {
+    said_in += strcmp(name, "map_overlays") == 0 && !data && !n;
+}
+
 static uint64_t sym_all(const char *name) {
     return strcmp(name, "ui_screens") == 0 ? AT_UI : 0x180;
 }
@@ -563,6 +569,7 @@ int main(int argc, char **argv) {
             .marks = h_blips,
             .on_frame = h_on_frame_,
             .on_request = h_on_request_,
+            .emit = h_emit_,
             .sw = h_sw_,
             .value = h_value_,
             .provide = h_provide_,
@@ -573,6 +580,7 @@ int main(int argc, char **argv) {
         shapes_init(&h);
         void *first = open_lib(argv[1], &h);
         frame_cost("no batch yet");
+        check("said once that it is in", said_in == 1);
         one_batch();
         views_and_window();
         refused_and_cleared();
