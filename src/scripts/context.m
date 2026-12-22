@@ -43,6 +43,7 @@
 
 static const uint32_t ALWAYS_ON = 1;
 static int switches_made;                /* game.switch calls: the loader takes 8 a library */
+static NSMutableSet<NSString *> *others;  /* game.modSwitch's keys: each may take one of the loader's 64 places */
 const uint32_t *scripts_on = &ALWAYS_ON; /* the library's install sets it first */
 const uint32_t *sdk_on = &ALWAYS_ON;
 
@@ -374,6 +375,19 @@ static NSString *switch_refusal(NSString *full) {
     return switches_made >= SWITCHES ? @"8 switches for all scripts, all made" : nil;
 }
 
+/* why game.modSwitch cannot read key, or nil */
+static NSString *other_refusal(NSString *key) {
+    others = others ? others : [NSMutableSet set];
+    if (!installing_scripts) {
+        return @"at a script's top level";
+    }
+    NSRange bad = [key rangeOfString:@"^[A-Za-z0-9_.]{1,39}$" options:NSRegularExpressionSearch];
+    if (bad.location == NSNotFound) {
+        return @"a switch's key: 1 to 39 letters, digits, _ and .";
+    }
+    return ![others containsObject:key] && others.count >= OTHERS ? @"16 other mods' switches for all scripts" : nil;
+}
+
 /* why game.value cannot make one now, or nil */
 static NSString *value_refusal(double lo, double hi, double fallback) {
     if (!installing_scripts) {
@@ -398,6 +412,20 @@ static void add_switch_and_value(JSValue *game, NSString *stem) {
         return [JSValue
             valueWithObject:^BOOL {
                 return *on != 0;
+            }
+                  inContext:cx];
+    };
+    game[@"modSwitch"] = ^JSValue *(NSString *key) {
+        JSContext *cx = [JSContext currentContext];
+        NSString *why = other_refusal(key);
+        if (why) {
+            return fail(cx, [@"game.modSwitch: " stringByAppendingString:why]);
+        }
+        [others addObject:key];
+        const uint32_t *on = zn_host->sw(key.UTF8String); /* (only read: nothing here writes it) */
+        return [JSValue
+            valueWithObject:^BOOL {
+                return __atomic_load_n(on, __ATOMIC_RELAXED) != 0;
             }
                   inContext:cx];
     };
@@ -512,6 +540,7 @@ JSContext *new_context(NSString *file) {
     add_dualsense(game);
     add_offsets(game);
     add_input(game, stem);
+    add_marks(game, stem);
     add_reach(game);
     [[cx evaluateScript:PRELUDE] callWithArguments:@[ game ]];
     add_gamedata(cx, game);

@@ -15,14 +15,17 @@ What is public has one source each, and scripts get theirs from it:
 | the loader's own functions and `sdk.h`'s helpers | their headers | written by hand | `src/scripts/game.base.d.ts`, by hand |
 
 The hand-written row is where scripts could fall behind, so `contract.txt` names each of those functions once: the
-scripts' way to it, why it stays C's, or that it is missing. A new one in a header fails the test till it is there.
+scripts' way to it, or why it stays C's. A new one in a header fails the test till it is there; one marked a gap fails it too.
+
+The loader's own workings stay C's: a word of the developer socket, a search through the game's code, files on the Mac, the
+loader's commands. They are no part of the gameplay SDK, and a script that had them could do more than change the game.
 
 | File | What it is |
 | --- | --- |
 | `runtime_test.m` | calls every native from JavaScript and compares what C got and what came back, hears every event, writes down the `game` object's shape; then runs `examples/scripts/dragon_routes.ts` and `missing_armor.ts` beside other owners' markers |
 | `check.ts` | the contract against the headers and the runtime, the runtime against `types/game.d.ts` in both directions, what the examples put on the map |
 | `contract.txt` | the functions of the public headers, and how scripts have each |
-| `scripts/` | the scripts `runtime_test` runs beside the examples: `natives.ts` calls every native and takes every event, `other.ts` has markers that must stay, `wrong.ts` makes the calls that must be refused |
+| `scripts/` | the scripts `runtime_test` runs beside the examples: `natives.ts` calls every native and takes every event, `other.ts` has markers that must stay, `wrong.ts` makes the calls that must be refused; `gameplay.ts` and `marks_other.ts` use the loader's gameplay functions |
 | `world/` | made-up rails, places and finds for the examples. `WORLD=<folder>`: the installed game's (`tools/gen/world.py`) |
 
 Not covered: what a native does in the game (its own test, `sdk_test.c` and the like, or the check in a running game).

@@ -1,7 +1,8 @@
 // The scripts' side of the public contract against its sources, from what runtime_test wrote (tests/parity/README.md):
 //   node tests/parity/check.ts <runtime folder> [<folder with the prepared dragon and armor data>]
 // - contract.txt names every function of the public headers (the host's, the nodes', the surfaces') once: the scripts'
-//   way to it, which must be in the runtime, or why it stays C's; a new one in a header fails till it is there.
+//   way to it, which must be in the runtime, or why it stays C's; a new one in a header fails till it is there, and so
+//   does one marked as a gap.
 // - the typings: every name of the runtime's game object is in game.d.ts and the other way round, natives and all;
 //   generated typings current (tools/gen/reference.py makes them from the same natives.def, events.def and headers).
 // - the examples' overlays: the dragons' six lines and six chasms, the armor's places and IDs, by the prepared data.
@@ -349,13 +350,16 @@ if (prepared) {
   dragonsAsPrepared(prepared)
   armorAsPrepared(prepared)
 }
-console.log(
-  `contract: ${publicNames.size} functions of the headers: ${count.js} as scripts have them, ` +
-    `${count.native} C's by intent, ${count.gap} gaps`
-)
 for (const [name, { how, what }] of contract) {
   if (how === 'gap') {
-    console.log(`  gap ${name}: ${what}`)
+    fail(`${name}: a gap in the scripts' gameplay SDK: ${what}`)
   }
 }
+const host = [...contract.values()].filter(
+  c => c.how === 'native' && c.what.startsWith('host: ')
+).length
+console.log(
+  `contract: ${publicNames.size} functions of the headers: ${count.js} as scripts have them, ` +
+    `${count.native} C's by intent (${host} the host's own workings), ${count.gap} gaps`
+)
 process.exit(bad ? 1 : 0)

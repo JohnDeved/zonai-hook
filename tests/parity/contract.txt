@@ -1,7 +1,8 @@
 # Every function of the public headers, and how scripts have it (tests/parity/check.ts fails on one that is not here):
 #   <type>.<function>  js      <where in the runtime, several with ", "> (anything else about it)
-#   <type>.<function>  native  <why it stays C's>
-#   <type>.<function>  gap     <what scripts cannot do for want of it>
+#   <type>.<function>  native  <why it stays C's; "host: ..." for the loader's own workings, which are no part of the
+#                              gameplay SDK and would give a script more than it may>
+#   <type>.<function>  gap     <what scripts cannot do for want of it>: fails the check, until it is one of the two above
 # The SDK's natives and events are not listed: natives.def and events.def make the runtime, the typings and the docs, and
 # runtime_test calls every one.
 
@@ -16,7 +17,7 @@ ZNHost.hook            js      game.patch.hook
 ZNHost.replace         native  a C function in a game function's place; game.patch.prefix with ctx.ret does its work
 ZNHost.keep            js      game.keep
 ZNHost.keep_fresh      js      game.keep (init when it was just made)
-ZNHost.sw              gap     another mod's switch read (a script's own: game.switch)
+ZNHost.sw              js      game.modSwitch (read, at the top level, 16 for all scripts; its own: game.switch)
 ZNHost.add_switch      js      game.switch
 ZNHost.value           js      game.value
 ZNHost.read            js      game.mem.read, game.mem.u8, game.mem.f32, game.mem.cstr
@@ -24,16 +25,16 @@ ZNHost.write           js      game.mem.write, game.mem.set_u8
 ZNHost.upstream        js      game.upstream
 ZNHost.log             js      game.note (and console.log, a line without the note)
 ZNHost.note            js      game.note
-ZNHost.game_input      gap     whether the settings panel has the input (game.input.free says it for key 0 and the touchpad)
+ZNHost.game_input      js      game.input.active
 ZNHost.on_pad          native  the game's own pad record changed in place, on its thread; game.pad takes and reads it
 ZNHost.on_key          js      game.on (key)
 ZNHost.on_tick         js      game.on (tick)
-ZNHost.on_prompt       gap     a button prompt's glyph chosen by a script
-ZNHost.glyph_default   gap     with on_prompt
+ZNHost.on_prompt       js      game.prompts.onDraw (true: the font's own glyph)
+ZNHost.glyph_default   js      game.prompts.onDraw (its prompt's moved)
 ZNHost.on_slope        js      game.dualsense.onSlope
 ZNHost.on_trigger_off  js      game.dualsense.onOff
 ZNHost.on_command      js      game.on (command)
-ZNHost.on_request      gap     a tools/zn word that answers (game.on("command") takes one without an answer)
+ZNHost.on_request      native  host: a word of the developer socket that answers, for tools; a script takes a command by game.on("command")
 ZNHost.prefix          js      game.patch.prefix
 ZNHost.postfix         js      game.patch.postfix
 ZNHost.after           js      game.patch.after
@@ -46,10 +47,10 @@ ZNHost.use             native  a table of C functions; the SDK's are game.<area>
 ZNHost.on_event        js      game.on
 ZNHost.emit            js      game.emit
 ZNHost.sym             js      game.sym
-ZNHost.find            gap     a place found by a byte pattern
-ZNHost.data_path       gap     a file of the script's own (values are kept by game.keep and game.store)
-ZNHost.path            gap     with data_path
-ZNHost.post            gap     a loader command from a script
+ZNHost.find            native  host: a search through main's code by bytes; scripts patch places by name, whose words are checked (data/names.txt)
+ZNHost.data_path       native  host: files on the Mac, which scripts cannot reach by design; they keep values by game.keep and game.store
+ZNHost.path            native  host: the same
+ZNHost.post            native  host: the loader's commands (libraries loaded, settings written): more than a script may
 ZNHost.take_pad        js      game.pad.take
 ZNHost.pad_read        js      game.pad.read
 ZNHost.pad_now         js      game.pad.read
@@ -57,8 +58,8 @@ ZNHost.hold_back       js      game.pad.holdBack
 ZNHost.input_free      js      game.input.free
 ZNHost.on_toggle       js      game.on, game.input.free (key 0 and a tap from key and tick, the command from command)
 ZNHost.hud             js      game.hud.set, game.hud.clear
-ZNHost.marks           gap     marks over the picture that are not on a map (on the maps: game.map.icon_add, overlay)
-ZNHost.shape_marks     gap     with marks
+ZNHost.marks           js      game.marks.set, game.marks.clear (its dots)
+ZNHost.shape_marks     js      game.marks.set, game.marks.clear (all but its clip: the scripts share the library's one set)
 
 # ---- the script nodes (sdk.h) ----
 ZNNodes.begin          js      game.node

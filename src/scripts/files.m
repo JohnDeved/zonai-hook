@@ -57,6 +57,17 @@ static void frame(void) {
         call_handlers(@"ready", @[]); /* the SDK's natives answer from here */
     }
     call_handlers(@"frame", @[]);
+    static int was_live = 1;
+    const int live = scripts_live();
+    if (live != was_live) {
+        was_live = live;
+        scripts_run(
+            ^{
+                marks_live(live);
+            },
+            0
+        );
+    }
     if (++frame_count % WATCH_FRAMES || asked_again) {
         return;
     }
@@ -202,6 +213,7 @@ static int stopping(BOOL unloading) {
 ZN_SAVE {
     (void)stopping(NO);
     scripts_hud_clear();
+    scripts_marks_clear();
     (void)zn_host->take_pad("scripts", 0);
 }
 
@@ -210,6 +222,7 @@ ZN_STOP {
     const int done = stopping(YES) && started_stopped();
     if (done) {
         scripts_hud_clear();
+        scripts_marks_clear();
         (void)zn_host->take_pad("scripts", 0);
     }
     return done;
@@ -223,6 +236,7 @@ ZN_MOD(scripts, 2, "scripts", "JavaScript and TypeScript mods (<data>/zonai/scri
     handlers = [NSMutableDictionary dictionary];
     patches_install();
     reach_install();
+    marks_install();
     asked_again = 0;
     if (!sdk) {
         return 0;
@@ -233,6 +247,7 @@ ZN_MOD(scripts, 2, "scripts", "JavaScript and TypeScript mods (<data>/zonai/scri
     input_install(h);
     h->on_slope(scripts_slope);
     h->on_trigger_off(scripts_off);
+    h->on_prompt(scripts_prompt);
 #define EVENT(name, c_data, ts_handler, thread, what) h->on_event(#name, event_in);
 #include <zonai/events.def>
 #undef EVENT

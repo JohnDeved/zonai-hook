@@ -1,4 +1,4 @@
-/* The scripts' input and what they keep: game.pad (the controller taken, read with its analog triggers, buttons held
+/* The scripts' input and what they keep: game.prompts (which button prompts keep the font's own glyph), game.pad (the controller taken, read with its analog triggers, buttons held
    back), game.input.free, game.buttons and game.keys (zonai.h's, made into zonai_inputs.inc), game.keep (an object
    kept across the scripts' installs, as JSON in the loader's kept memory, written at ZN_STOP), and the key, tick and
    command events (handed to the game's main thread as the SDK's are). */
@@ -33,6 +33,7 @@ static const struct {
 };
 
 _Atomic int wants_tick;           /* a script takes "tick" (120 a second: only then handed on) */
+static _Atomic int wants_prompts; /* a script takes the button prompts: only then handed on */
 static char *keep_text;           /* the loader's kept memory: {"<script>.<key>": value, ...} */
 static NSDictionary *kept_before; /* what the last install kept (the scripts' thread's, as the rest) */
 static NSMutableDictionary<NSString *, JSValue *> *kept_now; /* game.keep's objects this install */
@@ -70,6 +71,7 @@ static void tick_in(const ZNPad *pads, int n) {
 
 void input_install(const ZNHost *h) {
     atomic_store(&wants_tick, 0);
+    atomic_store(&wants_prompts, 0);
     h->on_key(key_in);
     h->on_command(command_in);
     h->on_tick(tick_in);
@@ -96,6 +98,46 @@ void keep_save(void) {
     }
     memcpy(keep_text, json.bytes, json.length);
     keep_text[json.length] = 0;
+}
+
+/* ---- the button prompts: game.prompts.onDraw ---- */
+/* upstream draws a prompt (on its thread): 0, the font's own glyph, when a script's handler says true; else -1, as it is */
+int scripts_prompt(int device, unsigned codepoint) {
+    if (!atomic_load(&wants_prompts) || !scripts_live()) {
+        return -1;
+    }
+    __block int own = 0;
+    scripts_run(
+        ^{
+            NSDictionary *prompt = @{
+                @"device" : @(device),
+                @"playstation" : device == ZN_PROMPT_PLAYSTATION ? @YES : @NO,
+                @"codepoint" : @(codepoint),
+                @"moved" : ZN_HAS(zn_host, glyph_default) && !zn_host->glyph_default(codepoint) ? @YES : @NO,
+            };
+            for (JSValue *fn in [handlers[@"prompts.draw"] copy]) {
+                own = own || [[fn callWithArguments:@[ prompt ]] toBool];
+            }
+        },
+        0
+    );
+    return own ? 0 : -1;
+}
+
+static void add_prompts(JSValue *game) {
+    game[@"prompts"] = @{};
+    game[@"prompts"][@"onDraw"] = ^JSValue *(JSValue *fn) {
+        JSContext *cx = [JSContext currentContext];
+        if (!installing_scripts || !fn.isObject) {
+            return fail(cx, @"game.prompts.onDraw: at a script's top level, with a function");
+        }
+        if (!handlers[@"prompts.draw"]) {
+            handlers[@"prompts.draw"] = [NSMutableArray array];
+        }
+        [handlers[@"prompts.draw"] addObject:fn];
+        atomic_store(&wants_prompts, 1);
+        return [JSValue valueWithBool:YES inContext:cx];
+    };
 }
 
 /* ---- the game object's parts ---- */
@@ -136,6 +178,9 @@ static void add_pad(JSValue *game) {
         }
         return [input isEqualToString:@"touchpad"] && zn_host->input_free(ZN_INPUT_TOUCHPAD);
     };
+    game[@"input"][@"active"] = ^BOOL {
+        return zn_host->game_input() != 0;
+    };
     JSValue *buttons = [JSValue valueWithNewObjectInContext:game.context];
     for (size_t i = 0; i < sizeof BUTTONS / sizeof BUTTONS[0]; i++) {
         buttons[@(BUTTONS[i].name)] = @((double)BUTTONS[i].value);
@@ -150,6 +195,7 @@ static void add_pad(JSValue *game) {
 
 void add_input(JSValue *game, NSString *stem) {
     add_pad(game);
+    add_prompts(game);
     game[@"keep"] = ^JSValue *(NSString *key, JSValue *init) {
         JSContext *cx = [JSContext currentContext];
         NSString *full = [NSString stringWithFormat:@"%@.%@", stem, key];

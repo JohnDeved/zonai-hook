@@ -26,15 +26,18 @@ numbers and errors. A first script: [your first script](getting-started.md); Typ
 | `game.value(key, title, lo, hi, fallback)` | a live number in the Zonai Hook panel | a script's top level |
 | `game.patch.hook` / `after` / `prefix` / `postfix(place, fn)` | `fn` at a named place in the game's code | a script's top level |
 | `game.switch(title, key)` | a switch of the script's own in the Zonai Hook panel | a script's top level |
+| `game.modSwitch(key)` | another mod's switch, read | a script's top level |
 | `game.after(ms, fn)`, `game.cancel(id)` | `fn` on the game's main thread once `ms` have passed | anywhere |
 | `game.mem.<type>(address)`, `game.mem.set_<type>(address, v)` | the game's memory, fault-safe | anywhere |
 | `game.offsets.<NAME>` | `game.h`'s named offsets and constants | anywhere |
 | `game.vec.<fn>(...)` | small 3D math on `[x, y, z]`, the game's directions, easing, dead zones | anywhere |
 | `game.dualsense.onSlope` / `onOff(fn)`, `.slope(...)` | the DualSense's adaptive triggers | handlers at the top level; `slope` anywhere |
-| `game.pad.take` / `read` / `holdBack`, `game.input.free`, `game.buttons`, `game.keys` | the controller and the Mac's inputs | handlers |
+| `game.pad.take` / `read` / `holdBack`, `game.input.free` / `active`, `game.buttons`, `game.keys` | the controller and the Mac's inputs | handlers |
+| `game.prompts.onDraw(fn)` | which button prompts keep the font's own glyph | a script's top level |
 | `game.keep(key, init)` | an object kept across the scripts' installs | anywhere |
 | `game.note(text, bad)` | a line over the game, and in the log | anywhere |
 | `game.hud.set(key, row)`, `game.hud.clear(key)` | rows kept over the game's bottom left: a label, a bar, a text | anywhere |
+| `game.marks.set(key, marks, alpha)`, `game.marks.clear(key)` | dots and polygons over the game picture | anywhere |
 | `console.log(...)`, `warn`, `error` | a line in the log | anywhere |
 
 Handlers are the functions given to `game.on` and `game.later`: they run on the game's main thread.
@@ -408,6 +411,10 @@ game.on("pouch_changed", (e) => {
 });
 ```
 
+`game.modSwitch(key)` reads another mod's switch the same way, by its key (`tools/zn state` lists them): a script that
+leaves the camera alone while `freecam` flies asks `const freecam = game.modSwitch("freecam")`, then `freecam()`. It only
+reads; a key no mod has reads as on. At a script's top level, 16 for all scripts.
+
 ## Patches
 
 `game.patch.hook(place, fn)`, `game.patch.after(place, fn)`, `game.patch.prefix(place, fn)` and
@@ -666,6 +673,25 @@ game.on("menu_open", () => game.hud.clear()); // the pause menu shows over it ot
 C mods: `h->hud(ZN_LIB, key, spec)`, the row as JSON (`"{\"label\": \"Hunger\", \"value\": 0.7}"`), `NULL`
 for spec taking it out ([the host API](../c/host-api.md)).
 
+## Marks over the picture
+
+`game.marks.set(key, marks, alpha = 1)` draws dots and polygons over the game picture, for things whose place on the screen
+the script knows (what is on a map has [its own](#markers-and-routes-of-your-own)). Places are in the game's UI: 1920 x 1080,
+`[0, 0]` its centre, y up, fitted to the window as the picture is. Colours are `0xRRGGBBAA`.
+
+```ts
+game.marks.set("aim", [
+  { at: [0, 0], size: 8, color: 0xffffffc0 }, // a dot: size its diameter, line its ring's colour
+  { points: [[-40, -30], [40, -30], [0, 40]], color: 0, line: 0x5ac8ffff, size: 2 }, // a polygon: size its outline's width
+]);
+game.marks.clear("aim"); // clear(): all of the script's
+```
+
+Setting a key replaces its marks; what is wrong with them is thrown, and what it had stays. Other scripts' and mods' marks
+are never touched. They go when the script does, and while the Scripts switch is off. The loader takes one set a library,
+so 256 marks and 8192 points are for all scripts together. C mods: `h->shape_marks`, which can also cut its set to a
+rectangle.
+
 ## The per-save store
 
 `game.store` keeps strings with the save slot ([the store](../sdk/store.md)): a value set is written when the game
@@ -714,6 +740,8 @@ followed at once by the loader's note for the install, which takes the red note'
 | `game.pad.read()` | `{ taken, held, pressed, lx, ly, rx, ry, lt, rt, at }`: the buttons held and pressed since the last read (`game.buttons`' bits), the sticks -1..1, the analog triggers 0..1, when the game read it (ms) |
 | `game.pad.holdBack(buttons)` | those buttons kept from the game from its next read until each is let go |
 | `game.input.free("key0" \| "touchpad")` | the game has that input free: no settings panel, the player's layouts do not use it |
+| `game.input.active()` | the game has the input at all: `false` while the settings panel is open over it |
+| `game.prompts.onDraw(fn)` | at a script's top level: `fn({ device, playstation, codepoint, moved })` as the port draws a button prompt, on the thread that draws it; `true` keeps the font's own glyph (a button icon mod's). `moved`: the player's layout moved those buttons, so the font's glyph would name the wrong one |
 
 ```ts
 game.on("key", (code) => {

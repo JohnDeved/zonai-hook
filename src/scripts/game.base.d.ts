@@ -114,6 +114,36 @@ interface TriggerSlope {
   lo: number
   hi: number
 }
+/** a button prompt as it is drawn: game.prompts.onDraw's */
+interface ButtonPrompt {
+  /** the kind of controller it is drawn for */
+  device: number
+  playstation: boolean
+  /** the glyph's place in the button font */
+  codepoint: number
+  /** the player's own layout moves the buttons it names (then the drawn prompt says more than the font's) */
+  moved: boolean
+}
+/** a mark over the game picture, in the game's UI: 1920 x 1080, [0, 0] its centre, y up. Colours 0xRRGGBBAA */
+type PictureMark =
+  | {
+      /** a dot */
+      at: [x: number, y: number]
+      /** its diameter (16) */
+      size?: number
+      color?: number
+      /** its ring (none) */
+      line?: number
+    }
+  | {
+      /** a polygon, its corners in order, three or more */
+      points: [x: number, y: number][]
+      /** its outline's width (3) */
+      size?: number
+      color?: number
+      /** its outline (none) */
+      line?: number
+    }
 interface NodeState<N extends keyof ExecuteNodes> {
   state: string
   done: boolean
@@ -227,6 +257,9 @@ interface Game {
   /** at a script's top level: a switch of its own in the Zonai Hook panel, under Scripts (as <script>.<key>, key "on"
    * by default; saved in zonai-mods.txt; off with Scripts): a function reading it */
   switch(title: string, key?: string): () => boolean
+  /** at a script's top level: another mod's switch by its key (freecam; tools/zn state lists them): a function reading it.
+   * Only read. A key no mod has reads as on */
+  modSwitch(key: string): () => boolean
   /** fn on the game's main thread once ms have passed (to about a frame): its id */
   after(ms: number, fn: () => void): number
   /** a timer of game.after's taken back */
@@ -322,8 +355,27 @@ interface Game {
     read(): PadState
     holdBack(buttons: number): void
   }
-  /** whether the game has an input free: no settings panel, the player's layouts do not use it */
-  input: { free(input: 'key0' | 'touchpad'): boolean }
+  input: {
+    /** whether the game has an input free: no settings panel, the player's layouts do not use it */
+    free(input: 'key0' | 'touchpad'): boolean
+    /** whether the game has the input at all: false while the settings panel is open over it */
+    active(): boolean
+  }
+  /** the button prompts the port draws */
+  prompts: {
+    /** at a script's top level: fn each time one is drawn, on the thread that draws it (natives marked "any thread" only);
+     * true keeps the font's own glyph (a button icon mod's) in place of the drawn one */
+    onDraw(fn: (prompt: ButtonPrompt) => boolean | void): boolean
+  }
+  /** dots and polygons over the game picture, for what is not on a map (there: game.map.icon_add, game.map.overlay). They
+   * are the script's own and go with it; 256 marks and 8192 points for all scripts */
+  marks: {
+    /** key's marks, in place of those it had ([]: none), faded by alpha (0..1). Throws why they are refused; what it had
+     * stays */
+    set(key: string, marks: PictureMark[], alpha?: number): void
+    /** key's taken out, or all of the script's */
+    clear(key?: string): void
+  }
   /** zonai.h's controller buttons: game.buttons.ZL */
   buttons: GameButtons
   /** zonai.h's Mac key codes: game.keys.DIGIT_0 */

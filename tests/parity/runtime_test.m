@@ -3,7 +3,9 @@
    1. every native of natives.def called from JavaScript: each argument must reach C as given, each out and result must
       come back in its own type; every event of events.def taken by game.on with its data; the global game object's
       shape written to <folder>/shape.json (check.ts compares it with the typings and the headers).
-   2. examples/scripts/dragon_routes.ts and missing_armor.ts as they are, beside another owner's markers and the search's armor batch: what it
+   2. the loader's gameplay functions from a script: another mod's switch, who has the input, the button prompts (asked on
+      a thread of their own), marks over the picture: several scripts' as one set, refusals, whose go with what.
+   3. examples/scripts/dragon_routes.ts and missing_armor.ts as they are, beside another owner's markers and the search's armor batch: what it
       hands to the renderer's interface (checked by check.ts against the prepared data when there is some), its switch,
       the renderer out and in again, a script deleted, everything unloaded: its own markers go, nobody else's; and armor
       had from the start, acquired, sold.
@@ -250,13 +252,17 @@ static int h_path_(int root, const char *file, char *out, size_t n) {
     return 1;
 }
 
+enum {
+    SWITCHES_MOST = 40,
+};
+
 static struct {
     char key[64];
     uint32_t on;
-} sw[16];
+} sw[SWITCHES_MOST];
 
 static uint32_t *switch_of(const char *key) {
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < SWITCHES_MOST; i++) {
         if (!sw[i].key[0]) {
             snprintf(sw[i].key, sizeof sw[i].key, "%s", key);
             sw[i].on = 1;
@@ -340,6 +346,46 @@ static void h_post_(const char *line) {
     posted += strcmp(line, "again scripts") == 0;
 }
 
+/* ---- the loader's gameplay functions, for scripts/gameplay.ts ---- */
+static _Atomic int input_active = 1;
+static int (*prompt)(int device, unsigned codepoint);
+static void (*command)(const char *line);
+
+static int h_game_input_(void) {
+    return atomic_load(&input_active);
+}
+
+static void h_on_prompt_(int (*fn)(int, unsigned)) {
+    prompt = fn;
+}
+
+static void h_on_command_(void (*fn)(const char *)) {
+    command = fn;
+}
+
+static int h_glyph_default_(unsigned codepoint) {
+    return codepoint != 0xe0e1; /* (one the player's layout moved) */
+}
+
+/* the last set of marks the scripts library handed over, copied as the loader does */
+static ZNShapeMark over[300];
+static float over_xy[9000][2];
+static int over_n, over_points, over_sets;
+static float over_alpha;
+
+static void h_shape_marks_(const char *owner, const ZNMarkSet *set) {
+    check("marks under the library's own name", strcmp(owner, "scripts") == 0);
+    over_sets++;
+    over_n = set ? set->n : 0;
+    over_points = set ? set->points : 0;
+    if (set) {
+        memcpy(over, set->marks, sizeof *over * (size_t)set->n);
+        memcpy(over_xy, set->xy, sizeof *over_xy * (size_t)set->points);
+        over_alpha = set->alpha;
+        check("the whole picture, not cut", set->clip[2] == 0);
+    }
+}
+
 static void host_make(void) {
     void **p = (void **)(void *)&host;
     for (size_t i = 0; i < sizeof host / sizeof *p; i++) {
@@ -366,6 +412,11 @@ static void host_make(void) {
     host.note = h_note_;
     host.log = h_log_;
     host.post = h_post_;
+    host.game_input = h_game_input_;
+    host.on_prompt = h_on_prompt_;
+    host.on_command = h_on_command_;
+    host.glyph_default = h_glyph_default_;
+    host.shape_marks = h_shape_marks_;
 }
 
 static void frames(int n) {
@@ -559,7 +610,141 @@ static void natives_and_events(const char *scripts) {
                                              error:nil];
 }
 
-/* ---- 2: the example, over the renderer's own library ---- */
+static void till_loaded_again(Lib **scripts, int slot, const char *path) {
+    posted = 0;
+    for (int i = 0; i < 200 && !posted; i++) {
+        frames(1);
+    }
+    check("a change in the scripts' folder is seen", posted == 1);
+    *scripts = again(*scripts, slot, path);
+    frames(5);
+}
+
+/* ---- 2: the loader's gameplay functions (scripts/gameplay.ts) ---- */
+static id step(const char *name) {
+    char line[64];
+    snprintf(line, sizeof line, "gameplay %s", name);
+    command(line);
+    frames(2);
+    NSDictionary *t = told_of(@"test_gameplay");
+    check(name, [t[@"step"] isEqual:@(name)]);
+    return t[@"said"];
+}
+
+/* upstream draws a prompt on a thread of its own */
+static int prompt_drawn(int device, unsigned codepoint) {
+    __block int answer = -2;
+    dispatch_group_t g = dispatch_group_create();
+    dispatch_group_async(g, dispatch_get_global_queue(0, 0), ^{
+        answer = prompt(device, codepoint);
+    });
+    check("a prompt is answered", dispatch_group_wait(g, dispatch_time(DISPATCH_TIME_NOW, 10 * (int64_t)NSEC_PER_SEC)) == 0);
+    return answer;
+}
+
+static int all_empty(NSArray<NSString *> *said) {
+    for (NSString *s in said) {
+        if (s.length) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void marks_checked(Lib *l) {
+    check("no marks but the other script's", over_n == 1 && over_xy[0][0] == 500);
+    (void)step("marks");
+    check("all scripts' as one set, by script and key", over_n == 4 && over_points == 7 && over_alpha == 1);
+    const ZNShapeMark *box = &over[0];
+    const ZNShapeMark *dot = &over[2];
+    check("a polygon with the defaults", box->count == 4 && box->first == 0 && box->fill == 0xff4fd8ffU
+                                             && !(box->line & 0xffU) && box->size == 3);
+    check("its corners", over_xy[0][0] == -10 && over_xy[2][1] == 10);
+    check("a dot with the defaults", over[1].count == 1 && over[1].first == 4 && over[1].size == 16);
+    check("a dot's place, size and colours, faded by the alpha",
+          dot->count == 1 && over_xy[dot->first][0] == 100 && over_xy[dot->first][1] == -50 && dot->size == 20
+              && dot->fill == 0x11223340U && dot->line == 0x44556680U);
+    check("the other's last, its place its own", over[3].first == 6 && over_xy[6][1] == 500);
+
+    NSDictionary *wrong = step("wrong");
+    NSArray<NSString *> *said = wrong[@"said"];
+    for (NSString *why in said) {
+        printf("  refused: %s\n", why.UTF8String);
+    }
+    check("each wrong one refused with its reason", said.count == 8 && ![said containsObject:@""]);
+    check("an alpha past 1, more than fit with the other script's", [wrong[@"alpha"] length] && [wrong[@"full"] length]);
+    check("what was there stays", over_n == 4 && dot->fill == 0x11223340U);
+    (void)step("replace");
+    check("a key's replaced, no other's", over_n == 4 && over_xy[over[2].first][0] == 7 && over_xy[over[3].first][0] == 500);
+    (void)step("key");
+    check("a key's cleared, no other's", over_n == 3 && over[0].count == 4 && over_xy[over[2].first][0] == 500);
+    (void)step("empty");
+    check("set to none", over_n == 1);
+    (void)step("marks");
+    (void)step("clear");
+    check("all of the script's cleared, the other's stay", over_n == 1 && over_xy[0][0] == 500);
+
+    (void)step("marks");
+    uint32_t *scripts = switch_of("scripts");
+    *scripts = 0;
+    frames(2);
+    check("the Scripts switch off: none in the picture", over_n == 0);
+    check("and no prompt asked of them", prompt_drawn(3, 0xe0e0) == -1);
+    *scripts = 1;
+    frames(2);
+    check("on: back as they were", over_n == 4 && over_points == 7);
+    const int sets = over_sets;
+    frames(20);
+    check("handed over only when they change", over_sets == sets);
+    (void)l;
+}
+
+static void gameplay(const char *scripts_lib) {
+    put(@"gameplay.ts", own_script(@"gameplay.ts"));
+    put(@"marks_other.ts", own_script(@"marks_other.ts"));
+    *switch_of("freecam") = 1;
+    Lib *l = load(6, scripts_lib);
+    frames(3);
+    NSDictionary *said = step("say");
+    check("another mod's switch read, the input the game's", [said[@"flying"] boolValue] && [said[@"active"] boolValue]);
+    NSDictionary *switches = said[@"switches"];
+    check("asked for again: the same", all_empty(@[ switches[@"again"] ]));
+    for (NSString *why in switches[@"bad"]) {
+        check("a key that is none: refused", why.length > 0);
+    }
+    NSArray<NSString *> *many = switches[@"many"];
+    check("16 at most: the loader has 64 places for all mods",
+          all_empty([many subarrayWithRange:NSMakeRange(0, 15)]) && many[15].length > 0);
+    *switch_of("freecam") = 0;
+    atomic_store(&input_active, 0);
+    said = step("say");
+    check("live: the switch off, the panel open", ![said[@"flying"] boolValue] && ![said[@"active"] boolValue]);
+    check("only read", *switch_of("freecam") == 0);
+    atomic_store(&input_active, 1);
+
+    check("a prompt a script keeps: the font's own", prompt_drawn(3, 0xe0e0) == 0);
+    check("one its layout moved: drawn", prompt_drawn(3, 0xe0e1) == -1);
+    check("another controller's: drawn", prompt_drawn(1, 0xe0e0) == -1);
+    NSArray<NSDictionary *> *drawn = step("say")[@"drawn"];
+    check("what it was told", drawn.count == 3 && [drawn[0][@"codepoint"] isEqual:@0xe0e0] && [drawn[0][@"playstation"] boolValue]
+                                  && ![drawn[0][@"moved"] boolValue] && [drawn[1][@"moved"] boolValue]
+                                  && [drawn[2][@"device"] isEqual:@1] && ![drawn[2][@"playstation"] boolValue]);
+    NSDictionary *late = step("late");
+    check("both at the top level only", [late[@"modSwitch"] length] && [late[@"onDraw"] length]);
+
+    marks_checked(l);
+    [NSFileManager.defaultManager removeItemAtPath:[NSString stringWithFormat:@"%s/data/scripts/gameplay.ts", folder]
+                                             error:nil];
+    till_loaded_again(&l, 7, scripts_lib);
+    check("the script deleted: its marks gone, the other's given again", over_n == 1 && over_xy[0][0] == 500);
+    check("no script takes prompts: drawn as they are", prompt_drawn(3, 0xe0e0) == -1);
+    unload(l);
+    check("the scripts out: no marks", over_n == 0);
+    [NSFileManager.defaultManager removeItemAtPath:[NSString stringWithFormat:@"%s/data/scripts/marks_other.ts", folder]
+                                             error:nil];
+}
+
+/* ---- 3: the examples, over the renderer's own library ---- */
 static NSMutableArray<NSDictionary *> *handed; /* what reached the renderer's interface: {fn, owner, text} */
 static const ZNBulkMarkers *real; /* the library's own functions, behind the spies */
 
@@ -680,15 +865,6 @@ static int says(const Lib *l, const char *text) {
     return ok;
 }
 
-static void till_loaded_again(Lib **scripts, int slot, const char *path) {
-    posted = 0;
-    for (int i = 0; i < 200 && !posted; i++) {
-        frames(1);
-    }
-    check("a change in the scripts' folder is seen", posted == 1);
-    *scripts = again(*scripts, slot, path);
-    frames(5);
-}
 
 /* the examples as authored, or as the plain JavaScript made of them (EXAMPLES) */
 static NSString *examples, *extension;
@@ -989,6 +1165,7 @@ int main(int argc, char **argv) {
         told = [NSMutableDictionary dictionary];
         host_make();
         natives_and_events(argv[1]);
+        gameplay(argv[1]);
         example(argv[1], argv[2], argv[5]);
         printf("the scripts' runtime: %d checks, %d failed\n", checks, failures);
         return failures != 0;

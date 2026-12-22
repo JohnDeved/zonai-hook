@@ -18,6 +18,7 @@ enum {
     SIGNATURE = 8192,      /* the scripts' names and times */
     JS_STACK = 256 * 1024, /* the stack JavaScriptCore is given room for, at least */
     SWITCHES = 8,          /* game.switch: the loader's add_switch takes 8 a library */
+    OTHERS = 16,           /* game.modSwitch: other mods' switches read, all scripts */
 };
 
 typedef struct {
@@ -96,6 +97,7 @@ NSString *scripts_compile(NSString *code, NSString *file, NSString **why);
 NSString *scripts_relative(NSString *url);
 
 /* context.m: the DualSense handlers (h->on_slope, h->on_trigger_off): the scripts' game.dualsense */
+int scripts_prompt(int device, unsigned codepoint); /* input.m: game.prompts.onDraw's handlers (h->on_prompt) */
 int scripts_slope(void *t, float s, float e, float lo, float hi, ZNSlope original);
 void scripts_off(void *t);
 
@@ -114,6 +116,13 @@ void scripts_game_call(void (^call)(void));
 void scripts_game_thread(void);
 void scripts_hud_clear(void); /* context.m: every script's rows of the HUD out */
 extern int game_calls;
+
+/* marks.m: game.marks, dots and polygons over the picture: installed, a script's part of game, the switch looked at (each
+   frame, the scripts' thread), all taken out (stopping: any thread) */
+void marks_install(void);
+void add_marks(JSValue *game, NSString *stem);
+void marks_live(int live);
+void scripts_marks_clear(void);
 
 /* input.m: game.pad, game.input, game.buttons, game.keys, game.keep; the key, tick and command events */
 void input_install(const ZNHost *h); /* the events' handlers, game.keep's last objects */
