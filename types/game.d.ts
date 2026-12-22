@@ -358,13 +358,14 @@ interface Game {
   input: {
     /** whether the game has an input free: no settings panel, the player's layouts do not use it */
     free(input: 'key0' | 'touchpad'): boolean
-    /** whether the game has the input at all: false while the settings panel is open over it */
+    /** whether the game has the input at all: false while the port's own settings panel or a text entry has it */
     active(): boolean
   }
   /** the button prompts the port draws */
   prompts: {
     /** at a script's top level: fn each time one is drawn, on the thread that draws it (natives marked "any thread" only);
-     * true keeps the font's own glyph (a button icon mod's) in place of the drawn one */
+     * true keeps the font's own glyph (a button icon mod's) in place of the drawn one. A glyph already drawn stays till
+     * the port draws it anew */
     onDraw(fn: (prompt: ButtonPrompt) => boolean | void): boolean
   }
   /** dots and polygons over the game picture, for what is not on a map (there: game.map.icon_add, game.map.overlay). They

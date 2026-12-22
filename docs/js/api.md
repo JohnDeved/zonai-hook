@@ -740,8 +740,8 @@ followed at once by the loader's note for the install, which takes the red note'
 | `game.pad.read()` | `{ taken, held, pressed, lx, ly, rx, ry, lt, rt, at }`: the buttons held and pressed since the last read (`game.buttons`' bits), the sticks -1..1, the analog triggers 0..1, when the game read it (ms) |
 | `game.pad.holdBack(buttons)` | those buttons kept from the game from its next read until each is let go |
 | `game.input.free("key0" \| "touchpad")` | the game has that input free: no settings panel, the player's layouts do not use it |
-| `game.input.active()` | the game has the input at all: `false` while the settings panel is open over it |
-| `game.prompts.onDraw(fn)` | at a script's top level: `fn({ device, playstation, codepoint, moved })` as the port draws a button prompt, on the thread that draws it; `true` keeps the font's own glyph (a button icon mod's). `moved`: the player's layout moved those buttons, so the font's glyph would name the wrong one |
+| `game.input.active()` | the game has the input at all: `false` while the port's own settings panel or a text entry has it (Zonai Hook's panel does not take it) |
+| `game.prompts.onDraw(fn)` | at a script's top level: `fn({ device, playstation, codepoint, moved })` as the port draws a button prompt, on the thread that draws it; `true` keeps the font's own glyph (a button icon mod's). `moved`: the player's layout moved those buttons, so the font's glyph would name the wrong one. The port draws a glyph once for each of the game's textures and keeps it: another answer, or the script gone, shows in what it draws next, not in what is drawn already |
 
 ```ts
 game.on("key", (code) => {
