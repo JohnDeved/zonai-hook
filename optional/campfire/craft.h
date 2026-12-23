@@ -20,6 +20,7 @@ typedef enum {
 } TradeEnd;
 
 typedef struct {
+    int cost, yield; /* this trade's */
     int bundles, stock, ticks, stable, last_wood, last_arrows;
 
     enum {
@@ -38,19 +39,36 @@ static int stock_pair(int *w, int *a) {
     return *w >= 0 && *w <= 999 && *a >= 0 && *a <= 999 && *w == sdk_pouch_count(wood) && *a == sdk_pouch_count(arrows);
 }
 
-static int tradable(int w, int a) {
-    return w >= COST_WOOD && a <= MOST_ARROWS - YIELD_ARROWS;
+/* how often the trade can be made at once with this stock */
+static int trades_most(int w, int a) {
+    const int room = (MOST_ARROWS - a) / YIELD_ARROWS;
+    const int paid = w / COST_WOOD;
+    return paid < room ? paid : room;
 }
 
-/* One trade against exactly the stock the player was shown: 1 when it was submitted. Anything else changes nothing. */
-static int trade_start(int shown_wood, int shown_arrows) {
+static int tradable(int w, int a) {
+    return trades_most(w, a) > 0;
+}
+
+/* The trade made times at once, against exactly the stock the player was shown: 1 when it was submitted, charged once.
+   Anything else changes nothing. */
+static int trade_start(int shown_wood, int shown_arrows, int times) {
     int w, a;
-    if (trade.state != READY || !stock_pair(&w, &a) || w != shown_wood || a != shown_arrows || !tradable(w, a)) {
+    if (trade.state != READY || !stock_pair(&w, &a) || w != shown_wood || a != shown_arrows || times < 1
+        || times > trades_most(w, a)) {
         return 0;
     }
-    trade = (Craft){.bundles = w, .stock = a, .last_wood = w, .last_arrows = a, .state = SUBMITTED};
-    int credited = sdk_pouch_add(arrows, YIELD_ARROWS);
-    int spent = credited && sdk_pouch_remove(wood, COST_WOOD, POUCH_REASON_MAKE);
+    trade = (Craft){
+        .cost = COST_WOOD * times,
+        .yield = YIELD_ARROWS * times,
+        .bundles = w,
+        .stock = a,
+        .last_wood = w,
+        .last_arrows = a,
+        .state = SUBMITTED
+    };
+    int credited = sdk_pouch_add(arrows, trade.yield);
+    int spent = credited && sdk_pouch_remove(wood, trade.cost, POUCH_REASON_MAKE);
     ZN_LOG("craft submitted wood=%d arrows=%d credit=%d debit=%d", w, a, credited, spent);
     return 1;
 }
@@ -76,7 +94,7 @@ static TradeEnd trade_poll(int same_player) {
     }
     ++trade.stable;
     int dw = w - trade.bundles, da = a - trade.stock;
-    if (trade.state == SUBMITTED && dw == -COST_WOOD && da == YIELD_ARROWS && trade.stable >= 2) {
+    if (trade.state == SUBMITTED && dw == -trade.cost && da == trade.yield && trade.stable >= 2) {
         ZN_LOG("craft verified wood=%d arrows=%d ticks=%d", w, a, trade.ticks);
         trade.state = READY;
         return TRADE_DONE;
@@ -86,7 +104,7 @@ static TradeEnd trade_poll(int same_player) {
         trade.state = READY;
         return TRADE_UNCHANGED;
     }
-    if (trade.state == SUBMITTED && trade.stable >= 5 && (dw == -COST_WOOD || !dw) && da >= 0 && da <= YIELD_ARROWS
+    if (trade.state == SUBMITTED && trade.stable >= 5 && (dw == -trade.cost || !dw) && da >= 0 && da <= trade.yield
         && (dw || da)) {
         trade.state = UNDO_TRADE;
         ZN_LOG("craft reversing partial result wood=%d arrows=%d", dw, da);
@@ -94,7 +112,7 @@ static TradeEnd trade_poll(int same_player) {
             (void)sdk_pouch_remove(arrows, da, POUCH_REASON_SCRIPT);
         }
         if (dw) {
-            (void)sdk_pouch_add(wood, COST_WOOD);
+            (void)sdk_pouch_add(wood, trade.cost);
         }
     }
     return TRADE_NONE;

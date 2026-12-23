@@ -1,12 +1,13 @@
 /* Linked only in the optional campfire build. The game's KillTime prompt and event own the menu; Rest is the event's
-   own. For Repair Gear and Craft 5 Arrows the event asks (PICK, CRAFT) what to show. It is answered with a page
-   (pages.h), which it shows as the game's own talk, and tells what was chosen; BUSY while a repair or a trade is under
-   way; DONE leads it back to its menu. When nobody answers, the event says it cannot be done now. The controller is
-   never taken: the talks are the game's. */
+   own. For Repair Gear and Craft Arrows the event asks (PICK, CRAFT): the game's own shop screen comes up (shop.h), the
+   buy list for arrows, the grid of owned gear for repairs, and the event is told BUSY. A choice there is confirmed in a
+   talk (pages.h) over it, which tells what was answered; DONE leads the event back to its menu once the screen is gone.
+   When nobody answers, the event says it cannot be done now. */
 #include "craft.h"
 #include "pages.h"
 #include "sdk/repair.h"
 #include "selection.h"
+#include "shop.h"
 
 #include <math.h>
 #include <stdatomic.h>
@@ -30,7 +31,8 @@ enum {
     CLEAR = 45,        /* frames an unequipped or a stored item must read the same */
     WORN = 60,         /* frames the item must be back in hand */
     UNDO_MOST = 60,    /* frames to see a rollback */
-    LINGER = 30
+    LINGER = 30,
+    LOOK = 15 /* frames between two looks at the pouch behind the grid */
 };
 
 static const char signal_path[] = "SimpleIntForMessage";
@@ -44,18 +46,18 @@ static int bound, previous;
 
 typedef enum {
     IDLE,
-    OFFER, /* the event's menu is up */
-    KIND,  /* a talk is asked for from here to CARD, but where something is under way */
-    LIST,
-    CONFIRM,
+    OFFER,    /* the event's menu is up */
+    SHOP,     /* the shop screen: coming up, or the player's */
+    CONFIRM,  /* a talk */
     DISARM,   /* an equipped item: put away */
     STORE,    /* its place written, seen the same */
     EQUIP,    /* the same place equipped again */
     SETTLE,   /* an item that is not equipped: its place written, seen the same */
     ROLLBACK, /* the written life taken back */
-    PREVIEW,
+    PREVIEW,  /* a talk */
     TRADE,
-    CARD,
+    CARD,    /* a talk */
+    CLOSING, /* the shop screen on its way out */
     FINISHED /* the event is told DONE */
 } Phase;
 
@@ -66,11 +68,11 @@ static int request, quiet, locked, action, elapsed,
 static RepairShelf shelf[GEAR_COUNT], reread;
 static RepairPlan plan;
 static int picked, picked_kind;
-static int gear_kind, list_page, list_order[SHELF], list_able,
-    list_n;                   /* the category's items: the repairable first, able of them */
+static int gear_kind, looked;
+static ShopNews news;
 static int left_for;          /* frames since nothing of ours was open */
 static int values_in, posted; /* the page's values are written; its code was answered: its talk may be up */
-static int shown_wood, shown_arrows;
+static int shown_wood, shown_arrows, shown_most; /* most: the largest number its talk takes */
 
 static void at_label(ZNContext *c) {
     if (*enabled && atomic_load(&label)) {
@@ -125,11 +127,11 @@ static int context(void) {
 
 /* ---- the talks ---- */
 static int talk_phase(void) {
-    return phase == KIND || phase == LIST || phase == CONFIRM || phase == PREVIEW || phase == CARD;
+    return phase == CONFIRM || phase == PREVIEW || phase == CARD;
 }
 
 static int open_phase(void) {
-    return phase >= KIND && phase <= CARD;
+    return phase >= SHOP && phase <= CLOSING;
 }
 
 /* a page to be shown, its values still to be set */
@@ -137,6 +139,7 @@ static void page_new(int page) {
     memset(&shown, 0, sizeof shown);
     shown.page = (enum Page)page;
     values_in = posted = 0;
+    shop_hold();
 }
 
 /* what an item is fused with: its own, or the Bow Fuse mod's on a bow ("<material> <icon>" in an older one) */
@@ -190,94 +193,32 @@ static void card(Phase then) {
     );
 }
 
+/* the event goes back to its menu once the screen is gone */
 static void finish(void) {
-    phase = FINISHED;
+    shop_close();
+    phase = CLOSING;
 }
 
-/* ---- the choice ---- */
-static void open_kind(void) {
-    page_new(P_KIND);
-    phase = KIND;
-    ZN_LOG("campfire kinds");
-}
-
-/* The category's items: what can be repaired, the equipped one first (the talk's cursor is on the first), then the
-   rest. The equipped one is a default the player sees, never a stand-in. */
-static int read_kind(void) {
-    RepairShelf *s = &shelf[gear_kind];
-    list_n = list_able = 0;
-    if (!repair_shelf(s, (enum GearKind)gear_kind)) {
-        return 0;
-    }
-    for (int pass = 0; pass < 3; pass++) {
-        for (int i = 0; i < s->size; i++) {
-            const int turn = s->bar[i] != BAR_NONE ? 2 : i == s->equip ? 0 : 1;
-            if (s->row[i].name[0] && turn == pass) {
-                list_order[list_n++] = i;
-                list_able += pass < 2;
+/* ---- the grid ---- */
+/* every place as the grid and its details show it */
+static void look(void) {
+    ShopView *v = shop_view_next();
+    memset(v, 0, sizeof *v);
+    looked = 0;
+    for (int k = 0; k < GEAR_COUNT; k++) {
+        if (!repair_shelf(&shelf[k], (enum GearKind)k)) {
+            continue;
+        }
+        for (int i = 0; i < shelf[k].size; i++) {
+            if (shelf[k].row[i].name[0]) {
+                snprintf(v->row[k][i].name, SDK_NAME, "%s", shelf[k].row[i].name);
+                hits(&shelf[k], i, &v->row[k][i].left, &v->row[k][i].most);
+                v->row[k][i].most = shelf[k].maximum[i] > 0 ? v->row[k][i].most : 0;
+                v->row[k][i].able = shelf[k].bar[i] == BAR_NONE;
             }
         }
     }
-    return 1;
-}
-
-static int pages_of(int n) {
-    return (n + LIST_ITEMS - 1) / LIST_ITEMS;
-}
-
-static void show_list(void) {
-    const RepairShelf *s = &shelf[gear_kind];
-    const int good = pages_of(list_able);
-    const int all = good + pages_of(list_n - list_able);
-    if (!all) {
-        page_new(P_EMPTY);
-        card(KIND);
-        return;
-    }
-    list_page = list_page < all ? list_page : 0;
-    const int bad = list_page >= good;
-    const int first = bad ? list_able + ((list_page - good) * LIST_ITEMS) : list_page * LIST_ITEMS;
-    const int end = bad ? list_n : list_able;
-    const int n = end - first < LIST_ITEMS ? end - first : LIST_ITEMS;
-    page_new(P_LIST + (bad * 8) + ((n - 1) * 2) + (all > 1));
-    for (int i = 0; i < n; i++) {
-        const int slot = list_order[first + i];
-        snprintf(shown.name[i], SDK_NAME, "%s", s->row[slot].name);
-        hits(s, slot, &shown.number[2 * i], &shown.number[(2 * i) + 1]);
-        ZN_LOG(
-            "campfire item %s choice=%d slot=%d item=%s life=%d/%d equipped=%d bar=%d",
-            gear_types[gear_kind].group,
-            i + 1,
-            slot,
-            s->row[slot].name,
-            s->row[slot].life,
-            s->maximum[slot],
-            slot == s->equip,
-            s->bar[slot]
-        );
-    }
-    shown.number[8] = list_page + 1;
-    shown.number[9] = all;
-    phase = LIST;
-    ZN_LOG(
-        "campfire list %s page=%d/%d items=%d able=%d",
-        gear_types[gear_kind].group,
-        list_page + 1,
-        all,
-        n,
-        list_able
-    );
-}
-
-/* the category read (again), its first page: the kinds when it cannot be read */
-static void open_list(void) {
-    list_page = 0;
-    if (!context() || !read_kind()) {
-        ZN_LOG("campfire gear cannot be read");
-        finish();
-        return;
-    }
-    show_list();
+    shop_view_publish();
 }
 
 /* the category must still be what was on the screen: 1, or the change is told and nothing done */
@@ -288,24 +229,33 @@ static int still_shown(void) {
     }
     ZN_LOG("campfire gear changed, nothing repaired");
     page_new(P_CHANGED);
-    card(LIST);
+    card(SHOP);
     return 0;
 }
 
-static void chosen(int choice) {
-    const int good = pages_of(list_able);
-    const int at =
-        (list_page < good ? list_page * LIST_ITEMS : list_able + ((list_page - good) * LIST_ITEMS)) + choice - 1;
-    if (at >= (list_page < good ? list_able : list_n) || !still_shown()) {
+/* A on the grid: the place under its cursor, never another one */
+static void gear_chosen(void) {
+    int category = -1;
+    int index = -1;
+    if (!context()) {
+        finish();
         return;
     }
-    picked = list_order[at];
-    picked_kind = gear_kind;
+    if (!shop_ops->cursor(&category, &index) || kind_of(category) < 0 || index < 0 || index >= SHELF
+        || !shelf[kind_of(category)].row[index].name[0]) {
+        return; /* a free place, or an arrow beside the bows */
+    }
+    gear_kind = kind_of(category);
+    if (!still_shown()) {
+        return;
+    }
     const RepairShelf *s = &shelf[gear_kind];
+    picked = index;
+    picked_kind = gear_kind;
     if (s->bar[picked] != BAR_NONE) {
         ZN_LOG("campfire refused slot=%d bar=%d", picked, s->bar[picked]);
         page_item(P_BARRED + (int)s->bar[picked] - 1, 0, 0);
-        card(CONFIRM); /* back to the same page of the list */
+        card(SHOP);
         return;
     }
     page_item(P_CONFIRM + picked_fused() + (picked == s->equip ? 2 : 0), s->row[picked].life, s->maximum[picked]);
@@ -333,7 +283,7 @@ static void confirmed(void) {
         || plan.maximum != s->maximum[picked] || plan.stowed != (picked != s->equip)
         || plan.before.life != s->row[picked].life) {
         page_new(P_CHANGED);
-        card(LIST);
+        card(SHOP);
         return;
     }
     elapsed = stable = 0;
@@ -400,7 +350,7 @@ static void repaired(void) {
         elapsed
     );
     page_item(P_REPAIRED + picked_fused(), shelf[picked_kind].row[picked].life, reread.row[picked].life);
-    card(LIST);
+    card(SHOP);
 }
 
 static void disarm_step(void) {
@@ -503,9 +453,11 @@ static void page_trade(int page, int w, int w_after, int a, int a_after) {
     shown.number[1] = w_after;
     shown.number[2] = a;
     shown.number[3] = a_after;
+    shown.number[4] = w - w_after;
+    shown.number[5] = a_after - a;
 }
 
-/* what one trade would do to the stock as it is now (changed: it is another one than was shown) */
+/* A on the list: how often, against the stock as it is now (changed: it is another one than was shown) */
 static void open_preview(int changed) {
     if (trade.state == UNCERTAIN) {
         page_new(P_CHECK_STOCK);
@@ -518,24 +470,30 @@ static void open_preview(int changed) {
     }
     if (!context() || !stock_pair(&shown_wood, &shown_arrows)) {
         page_new(P_STOCK_BUSY);
-        card(FINISHED);
+        card(SHOP);
         return;
     }
     const int w = shown_wood;
     const int a = shown_arrows;
     if (tradable(w, a)) {
         page_trade(changed ? P_TRADE_CHANGED : P_TRADE, w, w - COST_WOOD, a, a + YIELD_ARROWS);
+        shown_most = trades_most(w, a);
         phase = PREVIEW;
     } else {
         page_trade(w < COST_WOOD ? P_NO_WOOD : P_NO_ROOM, w, w, a, a);
-        card(FINISHED);
+        card(SHOP);
     }
     ZN_LOG("campfire preview wood=%d arrows=%d able=%d changed=%d", w, a, tradable(w, a), changed);
 }
 
 /* confirmed: only against the very stock the talk showed */
 static void trade_confirmed(void) {
-    if (context() && trade_start(shown_wood, shown_arrows)) {
+    int times = 0;
+    if (!shop_ops->dialled(&times) || times < 1 || times > shown_most) {
+        ZN_LOG("campfire number %d of %d not taken, nothing changed", times, shown_most);
+        page_new(P_STOCK_BUSY);
+        card(SHOP);
+    } else if (context() && trade_start(shown_wood, shown_arrows, times)) {
         phase = TRADE;
     } else {
         open_preview(1);
@@ -546,10 +504,10 @@ static void trade_confirmed(void) {
 static void trade_ended(TradeEnd end) {
     if (end == TRADE_DONE) {
         page_trade(P_CRAFTED, trade.bundles, trade.last_wood, trade.stock, trade.last_arrows);
-        card(PREVIEW);
+        card(SHOP);
     } else if (end == TRADE_UNCHANGED) {
         page_trade(P_NOT_CRAFTED, trade.last_wood, trade.last_wood, trade.last_arrows, trade.last_arrows);
-        card(PREVIEW);
+        card(SHOP);
     } else {
         page_new(P_CHECK_STOCK);
         card(FINISHED);
@@ -559,65 +517,52 @@ static void trade_ended(TradeEnd end) {
 /* the same with the event gone */
 static void trade_notice(TradeEnd end) {
     if (end == TRADE_DONE) {
-        notice("Crafted", "1 wood: 5 arrows", 1, zn_now_ns() + ZN_S(6));
+        notice("Crafted", "Arrows from wood", 1, zn_now_ns() + ZN_S(6));
     } else if (end == TRADE_UNCLEAR) {
         notice("Stopped", "Check wood and arrows", 0, UINT64_MAX);
     }
 }
 
-/* a result was read: on to what comes next */
-static void card_read(void) {
-    if (next == LIST) {
-        if (shown.page != P_CHANGED && !read_kind()) {
-            finish();
-        } else if (shown.page != P_CHANGED && !list_able) {
-            open_kind(); /* nothing left to repair in this category */
-        } else {
-            open_list();
-        }
-    } else if (next == CONFIRM) {
-        show_list();
-    } else if (next == KIND) {
-        open_kind();
-    } else if (next == PREVIEW) {
-        open_preview(0);
-    } else {
-        finish();
+/* back to the screen, as it is now */
+static void to_shop(void) {
+    if (request == PICK) {
+        look();
+    }
+    shop_resume();
+    phase = SHOP;
+    if (shop.step == SHOP_SHUT && !shop_open(request == PICK ? SHOP_GEAR : SHOP_BUY)) {
+        phase = IDLE;
     }
 }
 
 static void answered(int answer) {
     ZN_LOG("campfire answer=%d page=%d", answer, shown.page);
-    if (phase == CARD) {
-        card_read();
-    } else if (phase == KIND) {
-        if (answer >= 1 && answer <= GEAR_COUNT) {
-            gear_kind = answer - 1;
-            open_list();
-        } else {
-            ZN_LOG("campfire gear left, nothing changed");
-            finish();
-        }
-    } else if (phase == LIST) {
-        if (answer == ANSWER_MORE) {
-            list_page++;
-            show_list();
-        } else if (answer >= 1 && answer <= LIST_ITEMS) {
-            chosen(answer);
-        } else {
-            open_kind();
-        }
-    } else if (phase == CONFIRM) {
-        if (answer == 1) {
-            confirmed();
-        } else {
-            show_list();
-        }
-    } else if (answer == 1) {
-        trade_confirmed();
-    } else {
-        ZN_LOG("campfire preview left, nothing changed");
+    if (phase == CARD && next != SHOP) {
         finish();
+    } else if (phase == CARD || answer != 1) {
+        to_shop();
+    } else if (phase == CONFIRM) {
+        confirmed();
+    } else {
+        trade_confirmed();
+    }
+}
+
+/* what the player did on the screen */
+static void shop_news(void) {
+    if (news == SHOP_FAILED || !context()) {
+        ZN_LOG("campfire shop left: failed=%d", news == SHOP_FAILED);
+        shop_close();
+        phase = IDLE; /* unanswered: the event says it cannot be done now */
+    } else if (news == SHOP_BACK) {
+        ZN_LOG("campfire shop left, nothing changed");
+        finish();
+    } else if (news == SHOP_CHOSEN && request == PICK) {
+        gear_chosen();
+    } else if (news == SHOP_CHOSEN) {
+        open_preview(0);
+    } else if (request == PICK && ++looked >= LOOK) {
+        look();
     }
 }
 
@@ -625,6 +570,7 @@ static void answered(int answer) {
 /* The event is gone, a save loads or the mod is off. A native action or Life write may already be committed. Never
    compensate against an unverified slot, or resume a stale request on the next frame. */
 static void abandon(void) {
+    shop_close();
     if (phase == ROLLBACK) {
         notice("Stopped", "Check life and equip", 0, UINT64_MAX);
         request = 0; /* seen to its end without it (rollback_alone) */
@@ -671,9 +617,15 @@ static void begin(int v, uint64_t now) {
     request = v;
     quiet = 0;
     if (v == PICK) {
-        open_kind();
-    } else {
+        look();
+    } else if (trade.state != READY) { /* one whose event was left is still being verified, or never was */
         open_preview(0);
+        return;
+    }
+    phase = SHOP;
+    if (!shop_open(v == PICK ? SHOP_GEAR : SHOP_BUY)) {
+        ZN_LOG("campfire shop not available");
+        phase = IDLE;
     }
 }
 
@@ -801,12 +753,21 @@ static void run(void) {
         repair_step();
     } else if (working && phase == ROLLBACK && request) {
         rollback_step();
+    } else if (phase == SHOP) {
+        shop_news();
+    } else if (phase == CLOSING && shop.step == SHOP_SHUT) {
+        phase = FINISHED;
     }
     if (v == request && open_phase() && talk_phase()) {
         /* the values a frame before the code, so the talk never reads another page's */
-        if (!values_in) {
+        if (shop.step != SHOP_SHUT && !shop_held()) {
+            (void)sdk_gd_set_int(signal_path, BUSY); /* its buttons go off first */
+        } else if (!values_in) {
             page_write();
             values_in = 1;
+        } else if (phase == PREVIEW && !posted && !shop_ops->dial(shown_most)) {
+            ZN_LOG("campfire number refused");
+            finish();
         } else {
             if (!posted) {
                 ZN_LOG("campfire page=%d offered", shown.page);
@@ -842,6 +803,13 @@ static void tidy(void) {
 }
 
 static void menu_frame_tick(void) {
+    if (sdk_loading()) { /* the screen goes with the scene; nothing of the game's is called meanwhile */
+        shop_close();
+        shop_ops->undress();
+        news = SHOP_NOTHING;
+    } else {
+        news = shop_frame();
+    }
     run();
     tidy();
 }
@@ -851,13 +819,14 @@ static const ZNSite sites[] = {ZN_AFTER("docommand_killtime_label", at_label, ZN
 /* unloaded: nothing more is answered, and the game's own values are back */
 ZN_STOP {
     atomic_store(&stopping, 1);
-    return 1;
+    shop_ops->undress();
+    return shop.step == SHOP_SHUT;
 }
 
 ZN_MOD(campfire, 80, "campfire", "Campfire menu: Rest, Repair Gear and Craft Arrows", "Campfire", NULL) {
     char path[1200];
     enabled = h->sw("campfire");
-    bound = selection_init() && h->hud;
+    bound = selection_init() && h->hud && shop_bind();
     h->data_path("durability.txt", path, sizeof path);
     const int known = repair_limits(path);
     ZN_LOG("campfire exact selection ready=%d, %d maximum lives", bound, known);

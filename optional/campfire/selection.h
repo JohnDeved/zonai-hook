@@ -22,8 +22,8 @@ static uint64_t selection_manager(void) {
 static int select_detached(uint64_t manager, const GearType *g, int slot) {
     int index = 0;
     if (!manager || !selection.pouch_equip_selected || sdk_loading() || !sdk_player_actor() || slot < 0
-        || slot >= sdk_gd_size(g->content) || !sdk_gd_get_int(g->index, &index)
-        || index != -1 || sdk_player_equipped(g->actor_slot) || selection_manager() != manager) {
+        || slot >= sdk_gd_size(g->content) || !sdk_gd_get_int(g->index, &index) || index != -1
+        || sdk_player_equipped(g->actor_slot) || selection_manager() != manager) {
         return 0;
     }
     selection.pouch_equip_selected((void *)(uintptr_t)manager, g->category, slot, -1);

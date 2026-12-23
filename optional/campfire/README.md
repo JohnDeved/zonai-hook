@@ -9,30 +9,35 @@ python3.14 -B optional/campfire/gen/campfire_ui.py "$DISPOSABLE_ROMFS" "$NEW_OVE
 
 Use a new empty scratch parent for the new overlay directory. Its event and messages are generated locally from the owner's game. Keep the generated files private. Use the matched 1.4.3 names table with the entries from names.txt and g_pouch_mgr. Never load the old standalone campfire library alongside this SDK. Use a fresh disposable profile, the exclusive game slot and separate overlay, loader, SDK, proof, cache, settings, input and socket. No installer or hot swap is included.
 
-`durability.txt` must be in the data folder: without it only equipped items can be repaired. No icons and no hook beyond the prompt's are needed.
+`durability.txt` must be in the data folder: without it only equipped items can be repaired. No hook beyond the prompt's is needed.
 
-## The game's own dialogs
+## The game's own shop screen
 
-Everything the player sees is a talk of the game's, in the fire's own event. For Repair Gear and Craft 5 Arrows the event writes a request to SimpleIntForMessage and menu.c answers with a page (pages.h). The event shows that page's talk, writes what was chosen, and asks again. BUSY keeps it waiting while a repair or a trade is under way, DONE leads back to the menu, and three questions without an answer end it with "can't be done now". The controller is never taken. **Rest** is the game's own path.
+**Not run in the game yet.** Rest, Repair Gear and Craft Arrows are the event's own menu; nothing else is a choice in a talk but Yes and Back. Both features use the screen of the game's shops, ShopMenu_00 (shop.h):
 
-What changes in a talk is read by the game as it draws it, with its own tags: item names `{2.11}` and numbers `{2.14}`, from values its shops and messages use as scratch and never save. menu.c writes them a frame before it offers the page and puts the game's values back afterwards. `Shop_ScrapResultSub` is saved and so not used, and the game itself resets `Shop_ExpectSelectNum` as a talk opens. The event asks for five pages in one go and then waits a frame: the game ends an event that makes more than ten checks in a row. The texts use only signs the game's own texts have in that language (no arrow, no number sign).
+* **Craft Arrows**: the buy list (Beedle's). One row, Arrow x5. On the right the game shows its picture, what it needs (Wood Bundle, owned/needed) and the arrows owned.
+* **Repair Gear**: the grid of owned items (Mubs's), with the tabs Bows, Shields and Weapons. On the right the game shows the item; its price box holds the durability left and most, the box beside it the cost (none, as before). What cannot be repaired is grey; A on it says why.
 
-A talk stands still: a stock that changes behind it is noticed when something is chosen, not while it is up. The game's item windows are not used: its shop list stayed empty at a fire, and a get window without an item never closes.
+None of the game's shop events run, so it never buys, sells or takes a currency. SDK nodes load, open and close the screen; a choice is confirmed in one talk over it, and craft.h and repair.c do the work as before. No Rupee counter is opened, and the box with a Rupee price is hidden or used for the durability.
+
+The campfires own their goods as the game's shops do: gen/campfire_ui.py adds a ShopParam to the three fires' packs (an arrow bundle, paid with one wood bundle, no price, stock or currency display). A fire without exactly these goods opens no list, and the event says it cannot be done now.
+
+Nothing is hooked. While the screen is ours, the object uses a copy of its function table with three entries replaced: its setup (all three gear tabs, every item), its cursor (the details) and its A. The original table is back before the screen closes, on a load and before the library goes. Its buttons are off before a talk comes up, so one press never answers both.
+
+The event shows a page (pages.h) as a talk and writes what was chosen; BUSY keeps it waiting while the screen is up, DONE leads back to the menu. What changes in a talk is read by the game with its own tags from values its shops use as scratch and never save; they are put back afterwards. The game ends an event that makes more than ten checks in a row, so there are never more than eight, with 8 frames between.
 
 ## Repair Gear
 
-Melee weapon, Bow or Shield, then that category's items, four to a talk with their names and durability, More and Back. What can be repaired comes first, the equipped item at its top. An item leads to a confirmation with its name, its fusion, its number in the pouch, whether it is equipped, its durability before and after, and that it is free. What cannot be repaired comes after, each with its reason. Back changes nothing anywhere.
-
-Two items of one name and durability look alike in the list; the confirmation tells them apart by fusion and number. The game has no serial for an item, so its identity is its place while the whole category reads the same. It is read again after the list and after the confirmation. Any difference: told, nothing repaired, the list anew.
+A takes the place under the cursor, never another one. The game has no serial for an item: it is its place while the whole category reads the same. It is read again at A and after the confirmation; any difference is told and nothing is repaired. The confirmation has the item's name, fusion, number in the pouch, whether it is equipped, its durability and that it is free.
 
 * An item that is not equipped: only its Life is written, to its maximum in durability.txt. What is equipped is not touched.
-* The equipped item: put away with EventPlayerSwitchEquipment, its Life written, the same place equipped again. Its maximum is its actor's.
+* The equipped item: put away with EventPlayerSwitchEquipment, its Life written, the same place equipped again.
 
-The result is told only when the whole category reads as before except for that one life. Supported and excluded items are as before. A bow keeps its Bow Fuse (pouch_raised).
+The result is told only when the whole category reads as before except for that one life. Costs, supported and excluded items are as before. A bow keeps its Bow Fuse (pouch_raised).
 
-## Craft 5 Arrows
+## Craft Arrows
 
-A talk with the wood and the arrows now and after one trade: Craft or Back. The trade is only made against the numbers it showed, else the new ones are shown. The receipt has the counts read after it, then the preview again. Without wood or above 994 arrows it says so. A partial trade is reversed; one that stays unclear blocks further trades for the session.
+A on the row asks how many wood bundles, with the game's own number dial, up to what the wood and the room for arrows allow. The trade is made once for that number, only against the stock the talk showed. A number outside the dial's range does nothing. The receipt has the counts read after it, then the list again. A partial trade is reversed; one that stays unclear blocks further trades for the session.
 
 ## Interruptions
 
@@ -40,6 +45,8 @@ When the event ends, the mod is switched off or a save loads, a repair of an ite
 
 ## Tests
 
-`campfire-test`: menu.c, craft.h and repair.c through Use Campfire against a pouch and an event of its own, every success checked as it is told, each step and talk interrupted, and rounds at random. The generator walks every choice of every page. Live: how the talks look (long names in the choices, six choices, B), and everything above once.
+`campfire-test`: menu.c, shop.h, craft.h and repair.c against a pouch, an event and a shop screen of its own, every success checked as it is told, each step, screen and talk interrupted, and rounds at random; then shop.h's calls against objects laid out as 1.4.3's. The generator walks every page, reads the fires' packs back and compares every language's own texts.
+
+Open, only the game can show them: whether a fire takes a shop, how the screen and its two boxes look, the number dial, tabs with the bows, and putting away and equipping behind the open screen.
 
 The generator is for a fresh private overlay or a private copy. Do not replace an existing shared manifest, language pack or resource table wholesale. Only one campfire provider may be loaded.

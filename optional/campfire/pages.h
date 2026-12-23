@@ -9,34 +9,29 @@
 enum {
     PAGE_CODE = -7400,
     ANSWER_CODE = -7500,
-    ANSWERS = 6,
-    ANSWER_MORE = 5
+    ANSWERS = 2
 };
 
 enum Page {
-    P_KIND,       /* 1 melee, 2 bow, 3 shield */
     P_CONFIRM,    /* 1 repair; + 1 fused, + 2 equipped */
-    P_BARRED = 5, /* why not: + enum RepairBar - 1 */
-    P_EMPTY = 11,
-    P_CHANGED,
+    P_BARRED = 4, /* why not: + enum RepairBar - 1 */
+    P_CHANGED = 10,
     P_REPAIRED, /* + 1 fused */
-    P_NOTHING = 15,
+    P_NOTHING = 13,
     P_UNDONE,
     P_CHECK_GEAR,
-    P_TRADE,
-    P_TRADE_CHANGED, /* 1 craft */
+    P_TRADE,         /* 1 craft, as often as its number says */
+    P_TRADE_CHANGED, /* the same */
     P_NO_WOOD,
     P_NO_ROOM,
     P_STOCK_BUSY,
     P_CRAFTED,
     P_NOT_CRAFTED,
     P_CHECK_STOCK,
-    P_LIST = 30, /* + 8 not repairable, + 2 (items - 1), + 1 more pages */
-    P_COUNT = 46
+    P_COUNT
 };
 
 enum {
-    LIST_ITEMS = 4,
     NUMBERS = 11,
     NAMES = 4
 };
