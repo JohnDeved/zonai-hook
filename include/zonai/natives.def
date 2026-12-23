@@ -284,7 +284,7 @@ NATIVE(map, overlay_state, int, (const char *owner, int *markers, int *routes, i
 NATIVE(rail, find, int, (const char *actor, int index, char *id, int *points, int *closed), "i:siSII",
        "the index'th (from 0) of the rails the map files give an actor (Enemy_Dragon_Fire: the way it flies): its id "
        "(text: past 53 bits), how many points it has, 1 when it is closed. As authored, not where the actor is now: "
-       "1 when there is one, 0 also without <data>/zonai/rails.txt (tools/gen/world.py) (any thread)")
+       "1 when there is one, 0 also without <data>/zonai/rails.txt (zn.py install makes it) (any thread)")
 NATIVE(rail, points, int, (const char *id, int first, int *next, char *rows), "i:siIT",
        "a rail's points from first on as lines \"x y z\", or \"x y z x0 y0 z0 x1 y1 z1\" with the two handles of a "
        "cubic curve (before the point, after it); as many as fit: continue at next until it is -1. 1 when there are "
@@ -292,7 +292,7 @@ NATIVE(rail, points, int, (const char *id, int first, int *next, char *rows), "i
 NATIVE(place, near, int, (const char *kind, const float *xyz, float radius, char *id, float *at, char *name), "i:svfSVL",
        "the named place nearest to a point on the map (x and z), within radius metres, of one category (\"\": any; "
        "data/game/locations.txt: CaveEntranceSpecial the chasms, Shrine, Tower ...): its id, position and English name. "
-       "1 when there is one, 0 also without <data>/zonai/places.txt (tools/gen/world.py) (any thread)")
+       "1 when there is one, 0 also without <data>/zonai/places.txt (zn.py install makes it) (any thread)")
 NATIVE(place, find, int, (const char *id, char *kind, float *at, char *name), "i:sSVL",
        "a named place by its id (data/game/locations.txt): its category, position and English name: 1 when the map "
        "files have it (any thread)")
@@ -303,13 +303,13 @@ NATIVE(item, places, int, (const char *item, int first, int *next, char *rows), 
        "gated (by another flag), unknown (always there, but how it is reached nothing says; quest \"-\"); from "
        "first on (0) as many as fit: continue at next until it is -1. As authored: not whether it is taken. Not what "
        "people give, enemies drop or a shop's list has. 1 when there are some, 0 also without "
-       "<data>/zonai/finds.txt (tools/gen/world.py) (any thread)")
+       "<data>/zonai/finds.txt (zn.py install makes it) (any thread)")
 NATIVE(item, ranks, int, (const char *item, char *rows), "i:sT",
        "an armor piece's IDs one a line, as found first, then as each upgrade makes it, asked by any of them: 1 when "
        "it is one (finds.txt) (any thread)")
 NATIVE(quest, start, int, (const char *id, char *who, float *at, int *layer), "i:sSVI",
        "where the one who gives a quest stands: the actor, its position and map layer, only where the map files have it at a single "
-       "place by the quest's own location: 1 when it is known, 0 otherwise, also without <data>/zonai/finds.txt (tools/gen/world.py). "
+       "place by the quest's own location: 1 when it is known, 0 otherwise, also without <data>/zonai/finds.txt (zn.py install makes it). "
        "Not whether they are there now (any thread)")
 NATIVE(quest, track, int, (const char *id, const char *expected), "i:ss",
        "the tracking marker onto a quest the journal has open, by its ID, only while the marker still is where the caller "

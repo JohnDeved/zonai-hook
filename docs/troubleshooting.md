@@ -197,6 +197,9 @@ file and save it: the folder is looked at every 60 frames and the scripts run ag
 TypeScript's type errors do not show in the game: types are taken out, not checked. Your editor checks them with the
 `game.d.ts` and `tsconfig.json` that `zn.py install` writes beside the scripts ([TypeScript](js/typescript.md)).
 
+A script's note "no map data" (the dragon routes, the missing armor): close the game and run
+`python3 tools/zn.py install`, which makes it ([the map data](install.md#the-map-data)).
+
 ## Messages from the tools
 
 | Message | What to do |
@@ -209,6 +212,7 @@ TypeScript's type errors do not show in the game: types are taken out, not check
 | `[zn] the node schema was not made (the SDK's node natives fail)` | install with `python3.14` available |
 | `[zn] the game data names were not made (gamedata.txt)` | the same |
 | `[zn] the enums were not made (enums.txt: no enum names in scripts and the socket)` | the same |
+| `[zn] no new map data (dragon routes, places, chests): ...` | the line says why: [the map data](install.md#the-map-data) |
 
 ## Getting the old totk-homebrew folder back
 

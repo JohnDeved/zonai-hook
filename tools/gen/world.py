@@ -2,7 +2,9 @@
 """rails.txt, places.txt and finds.txt from the installed game's files, for the SDK's rail, place and item natives
 (Python 3.14).
 
-  python3.14 tools/gen/world.py <folder>        # <data>/zonai, or a folder of a kit
+  python3.14 tools/gen/world.py <folder> [--romfs <the app's romfs folder>]
+
+zn.py install, its sessions and make reload run it (tools/zonai/world.py): nobody has to, but for a folder of a kit.
 
 rails.txt    the rails the map's records name (what a dragon, a patrol or a trolley follows): "R <id> <0|1 closed> <actor>
              ..." (the records' actors), then a line a point, "x y z", or "x y z x0 y0 z0 x1 y1 z1" where the game
@@ -193,8 +195,9 @@ def main() -> None:
     """The command line."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("out", type=Path, help="the folder")
-    out = ap.parse_args().out
-    rom = romfs.Rom()
+    ap.add_argument("--romfs", type=Path, default=romfs.ROMFS, help="the app's romfs folder")
+    a = ap.parse_args()
+    out, rom = a.out, romfs.Rom(a.romfs)
     items = list(table(rom, ITEMS))
     prices = {str(r.get("__RowId")): int(r.get("BuyingPrice") or 0) for r in items}
     rails, places, found = read(rom, prices, quest_givers(rom))

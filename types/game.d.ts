@@ -35005,7 +35005,7 @@ interface Game {
     tracked(): { id: string; shown: string; title: string; objective: string } | undefined;
     /** clear tracking only for the specified currently tracked open ID, on the game thread. 1 confirmed, 0 refused, 2 awaiting hash commit, -1 uncertain. Read quest.tracked again, never auto-retry. */
     clear(expected: string): number;
-    /** where the one who gives a quest stands: the actor, its position and map layer, only where the map files have it at a single place by the quest's own location: 1 when it is known, 0 otherwise, also without <data>/zonai/finds.txt (tools/gen/world.py). Not whether they are there now (any thread) */
+    /** where the one who gives a quest stands: the actor, its position and map layer, only where the map files have it at a single place by the quest's own location: 1 when it is known, 0 otherwise, also without <data>/zonai/finds.txt (zn.py install makes it). Not whether they are there now (any thread) */
     start(id: string): { who: string; at: Vec3; layer: number } | undefined;
     /** the tracking marker onto a quest the journal has open, by its ID, only while the marker still is where the caller saw it: expected is quest.tracked's ID, or "none" for no marker. As picked in the journal, the quest's progress untouched. 1 confirmed (also when it is tracked already: nothing sent), 0 refused, nothing sent (not open, no such ID, expected out of date, a load, a selection an event will restore), 2 selected, its hash not committed yet, -1 uncertain. Read quest.tracked again, never auto-retry. Main thread. */
     track(id: string, expected: string): number;
@@ -35019,19 +35019,19 @@ interface Game {
     name(id: number): string | undefined;
   };
   rail: {
-    /** the index'th (from 0) of the rails the map files give an actor (Enemy_Dragon_Fire: the way it flies): its id (text: past 53 bits), how many points it has, 1 when it is closed. As authored, not where the actor is now: 1 when there is one, 0 also without <data>/zonai/rails.txt (tools/gen/world.py) (any thread) */
+    /** the index'th (from 0) of the rails the map files give an actor (Enemy_Dragon_Fire: the way it flies): its id (text: past 53 bits), how many points it has, 1 when it is closed. As authored, not where the actor is now: 1 when there is one, 0 also without <data>/zonai/rails.txt (zn.py install makes it) (any thread) */
     find(actor: string, index: number): { id: string; points: number; closed: number } | undefined;
     /** a rail's points from first on as lines "x y z", or "x y z x0 y0 z0 x1 y1 z1" with the two handles of a cubic curve (before the point, after it); as many as fit: continue at next until it is -1. 1 when there are some (any thread) */
     points(id: string, first: number): { next: number; rows: string } | undefined;
   };
   place: {
-    /** the named place nearest to a point on the map (x and z), within radius metres, of one category ("": any; data/game/locations.txt: CaveEntranceSpecial the chasms, Shrine, Tower ...): its id, position and English name. 1 when there is one, 0 also without <data>/zonai/places.txt (tools/gen/world.py) (any thread) */
+    /** the named place nearest to a point on the map (x and z), within radius metres, of one category ("": any; data/game/locations.txt: CaveEntranceSpecial the chasms, Shrine, Tower ...): its id, position and English name. 1 when there is one, 0 also without <data>/zonai/places.txt (zn.py install makes it) (any thread) */
     near(kind: string, xyz: Vec3, radius: number): { id: string; at: Vec3; name: string } | undefined;
     /** a named place by its id (data/game/locations.txt): its category, position and English name: 1 when the map files have it (any thread) */
     find(id: string): { kind: string; at: Vec3; name: string } | undefined;
   };
   item: {
-    /** where the map files put an item ("Armor_*": every one that begins so), as lines "item how x y z layer price access quest": how chest (in one) or sale (on a stand, for price rupees), layer 0 sky, 1 surface, 2 depths; access what the files prove: open (for sale, always there), quest (there by a flag of that quest's), gated (by another flag), unknown (always there, but how it is reached nothing says; quest "-"); from first on (0) as many as fit: continue at next until it is -1. As authored: not whether it is taken. Not what people give, enemies drop or a shop's list has. 1 when there are some, 0 also without <data>/zonai/finds.txt (tools/gen/world.py) (any thread) */
+    /** where the map files put an item ("Armor_*": every one that begins so), as lines "item how x y z layer price access quest": how chest (in one) or sale (on a stand, for price rupees), layer 0 sky, 1 surface, 2 depths; access what the files prove: open (for sale, always there), quest (there by a flag of that quest's), gated (by another flag), unknown (always there, but how it is reached nothing says; quest "-"); from first on (0) as many as fit: continue at next until it is -1. As authored: not whether it is taken. Not what people give, enemies drop or a shop's list has. 1 when there are some, 0 also without <data>/zonai/finds.txt (zn.py install makes it) (any thread) */
     places(item: string, first: number): { next: number; rows: string } | undefined;
     /** an armor piece's IDs one a line, as found first, then as each upgrade makes it, asked by any of them: 1 when it is one (finds.txt) (any thread) */
     ranks(item: string): string | undefined;

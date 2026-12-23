@@ -14,7 +14,7 @@ is [docs/README.md](README.md).
 | MacNativeGames' port of Tears of the Kingdom, game version 1.4.3, at `/Applications/Tears of the Kingdom.app` | the loader looks for 1.4.3's own code in the game's main and does nothing without it; another place works with `--app` |
 | The Xcode Command Line Tools | `make` builds with `xcrun clang` and signs with `codesign` |
 | Python 3.9 or later as `python3` | `tools/zn.py` (install, check, update) |
-| Python 3.14 as `python3.14` | the tools the install runs to read the game (`tools/gen/nodes.py`, `enums.py`) run as `python3.14`; `tools/re/romfs.py`, which `enums.py`, `make game-data` and `tools/zn romfs` use, reads the game's files with `compression.zstd` |
+| Python 3.14 as `python3.14` (`brew install python@3.14`) | the tools the install runs to read the game (`tools/gen/nodes.py`, `enums.py`) run as `python3.14`; `tools/re/romfs.py`, which `enums.py`, `make game-data` and `tools/zn romfs` use, reads the game's files with `compression.zstd` |
 
 The Command Line Tools install with:
 
@@ -74,18 +74,37 @@ is out without a button icon mod).
    there, which the loader checks ([places](concepts.md#places)).
 6. Writes `<data>/zonai/nodes.txt`: the game's script node classes, for the SDK's node natives.
 7. Writes `<data>/zonai/gamedata.txt`: the game data names, the first time only (about half a minute).
-8. Writes `<data>/zonai/enums.txt`: the game's enums by name; then checks that `include/zonai/game_enums.h` and
+8. Makes the map data (`rails.txt`, `places.txt`, `finds.txt`) where it is missing or out of date
+   ([below](#the-map-data)).
+9. Writes `<data>/zonai/enums.txt`: the game's enums by name; then checks that `include/zonai/game_enums.h` and
    `game.h` match this game, and says so when they do not.
-9. Writes `game.d.ts` and `tsconfig.json` into `<data>/zonai/scripts` for the scripts' editor.
-10. Sets `DYLD_INSERT_LIBRARIES` in the app's `Info.plist` (`LSEnvironment`) to `<data>/zonai/libzonai.dylib`. When
+10. Writes `game.d.ts` and `tsconfig.json` into `<data>/zonai/scripts` for the scripts' editor.
+11. Sets `DYLD_INSERT_LIBRARIES` in the app's `Info.plist` (`LSEnvironment`) to `<data>/zonai/libzonai.dylib`. When
     that value changed, it signs the app again (ad hoc, with the app's bundle identifier as its designated
     requirement), verifies the signature and registers the app with LaunchServices again.
 
-Steps 4 to 8 need `python3.14`. When one of them fails the install says so and goes on: without the icons fused bows
+Steps 4 to 9 need `python3.14`. When one of them fails the install says so and goes on: without the icons fused bows
 show blank icons; without `nodes.txt` the node natives fail; without `enums.txt` scripts and the socket have no enum
-names.
+names; without the map data there are no dragon routes. Put right what it names and install again.
 
 The install never changes the game's own files beyond `Info.plist` and the signature.
+
+### The map data
+
+The dragons' routes, the named places and what chests and stands hold (`game.rail`, `game.place`, `game.item`) come from
+the map files of your own installed game. There is nothing to export: `zn.py install`, `zn.py update` and `make reload`
+look at `<data>/zonai/rails.txt`, `places.txt` and `finds.txt` each time, and make them again, in a minute or two, only
+when one is missing or damaged, or when the game's files or their reader (`tools/gen/world.py`) are others than they were
+made from (`world.json` beside them says which). A `check` or `session` copies the installed ones.
+
+New ones take the place of the old only once all are complete. When they cannot be made, the old ones stay, the rest of
+the install goes on, and a line says why:
+
+| `[zn] no new map data (dragon routes, places, chests): ...` | What to do |
+| --- | --- |
+| `it needs Python 3.14` | `brew install python@3.14`, or the installer from [python.org](https://www.python.org/downloads/macos/); then install again |
+| `No such file or directory: ...romfs...` | the app is not the port's 1.4.3, or it is somewhere else: `--app` |
+| anything else | the reader's own error; install again, and report it when it comes back |
 
 ### Moving from totk-homebrew
 
@@ -111,8 +130,9 @@ make
 ```
 
 With the game running, `make reload` swaps the changed libraries in at once, for this session
-([concepts](concepts.md#start-versions-and-builds-from-elsewhere)). To make them the start versions, and to get a new
-loader (the loader itself is never reloaded), close the game and install again:
+([concepts](concepts.md#start-versions-and-builds-from-elsewhere)), and makes [the map data](#the-map-data) when the new
+source needs it. To make them the start versions, and to get a new loader (the loader itself is never reloaded), close
+the game and install again:
 
 ```sh
 python3 tools/zn.py install

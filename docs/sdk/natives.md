@@ -641,7 +641,7 @@ Arguments: string, int out, int out, int out, char[256] out; returns int.
 
 ## rail.find
 
-`int rail_find(const char *actor, int index, char *id, int *points, int *closed)`: the index'th (from 0) of the rails the map files give an actor (Enemy_Dragon_Fire: the way it flies): its id (text: past 53 bits), how many points it has, 1 when it is closed. As authored, not where the actor is now: 1 when there is one, 0 also without <data>/zonai/rails.txt (tools/gen/world.py) (any thread).
+`int rail_find(const char *actor, int index, char *id, int *points, int *closed)`: the index'th (from 0) of the rails the map files give an actor (Enemy_Dragon_Fire: the way it flies): its id (text: past 53 bits), how many points it has, 1 when it is closed. As authored, not where the actor is now: 1 when there is one, 0 also without <data>/zonai/rails.txt (zn.py install makes it) (any thread).
 
 Arguments: string, int, char[64] out, int out, int out; returns int.
 
@@ -653,7 +653,7 @@ Arguments: string, int, int out, char[4096] out; returns int.
 
 ## place.near
 
-`int place_near(const char *kind, const float *xyz, float radius, char *id, float *at, char *name)`: the named place nearest to a point on the map (x and z), within radius metres, of one category ("": any; data/game/locations.txt: CaveEntranceSpecial the chasms, Shrine, Tower ...): its id, position and English name. 1 when there is one, 0 also without <data>/zonai/places.txt (tools/gen/world.py) (any thread).
+`int place_near(const char *kind, const float *xyz, float radius, char *id, float *at, char *name)`: the named place nearest to a point on the map (x and z), within radius metres, of one category ("": any; data/game/locations.txt: CaveEntranceSpecial the chasms, Shrine, Tower ...): its id, position and English name. 1 when there is one, 0 also without <data>/zonai/places.txt (zn.py install makes it) (any thread).
 
 Arguments: string, float[3] (x,y,z; [x, y, z] in JavaScript), float, char[64] out, float[3] out, char[256] out; returns int.
 
@@ -665,7 +665,7 @@ Arguments: string, char[64] out, float[3] out, char[256] out; returns int.
 
 ## item.places
 
-`int item_places(const char *item, int first, int *next, char *rows)`: where the map files put an item ("Armor_*": every one that begins so), as lines "item how x y z layer price access quest": how chest (in one) or sale (on a stand, for price rupees), layer 0 sky, 1 surface, 2 depths; access what the files prove: open (for sale, always there), quest (there by a flag of that quest's), gated (by another flag), unknown (always there, but how it is reached nothing says; quest "-"); from first on (0) as many as fit: continue at next until it is -1. As authored: not whether it is taken. Not what people give, enemies drop or a shop's list has. 1 when there are some, 0 also without <data>/zonai/finds.txt (tools/gen/world.py) (any thread).
+`int item_places(const char *item, int first, int *next, char *rows)`: where the map files put an item ("Armor_*": every one that begins so), as lines "item how x y z layer price access quest": how chest (in one) or sale (on a stand, for price rupees), layer 0 sky, 1 surface, 2 depths; access what the files prove: open (for sale, always there), quest (there by a flag of that quest's), gated (by another flag), unknown (always there, but how it is reached nothing says; quest "-"); from first on (0) as many as fit: continue at next until it is -1. As authored: not whether it is taken. Not what people give, enemies drop or a shop's list has. 1 when there are some, 0 also without <data>/zonai/finds.txt (zn.py install makes it) (any thread).
 
 Arguments: string, int, int out, char[4096] out; returns int.
 
@@ -677,7 +677,7 @@ Arguments: string, char[4096] out; returns int.
 
 ## quest.start
 
-`int quest_start(const char *id, char *who, float *at, int *layer)`: where the one who gives a quest stands: the actor, its position and map layer, only where the map files have it at a single place by the quest's own location: 1 when it is known, 0 otherwise, also without <data>/zonai/finds.txt (tools/gen/world.py). Not whether they are there now (any thread).
+`int quest_start(const char *id, char *who, float *at, int *layer)`: where the one who gives a quest stands: the actor, its position and map layer, only where the map files have it at a single place by the quest's own location: 1 when it is known, 0 otherwise, also without <data>/zonai/finds.txt (zn.py install makes it). Not whether they are there now (any thread).
 
 Arguments: string, char[64] out, float[3] out, int out; returns int.
 

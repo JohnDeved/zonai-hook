@@ -144,16 +144,17 @@ tools/zn romfs get GameData/GameDataList.Product.140.byml.zs -o /tmp/gamedata.by
 
 ## tools/zn.py
 
-`tools/zn.py` installs Zonai Hook and runs the game in scripted sessions. Every command but `new` and `bench` refuses
+`tools/zn.py` installs Zonai Hook and runs the game in scripted sessions. Every command but `new`, `bench` and `world` refuses
 to run while a game runs (`a game is running: close it first`).
 
 | Command | What it does |
 | --- | --- |
-| `tools/zn.py install [--app A] [--remove]` | builds (`make`), then puts the loader and every library into `<data>/zonai` as the start versions, writes the data the SDK and the scripts read (`names.txt`, `nodes.txt`, `gamedata.txt`, `enums.txt`, `bow_fuse`'s icons, the scripts' `game.d.ts` and `tsconfig.json`), checks the game's enums and offsets (`tools/gen/enums.py check`) and adds the loader to the app's `Info.plist` (signing the app again). An old `<data>/homebrew` folder is moved to `<data>/zonai` once, backed up first. `--remove`: the loader out of `Info.plist` |
+| `tools/zn.py install [--app A] [--remove]` | builds (`make`), then puts the loader and every library into `<data>/zonai` as the start versions, writes the data the SDK and the scripts read (`names.txt`, `nodes.txt`, `gamedata.txt`, `enums.txt`, [the map data](../install.md#the-map-data), `bow_fuse`'s icons, the scripts' `game.d.ts` and `tsconfig.json`), checks the game's enums and offsets (`tools/gen/enums.py check`) and adds the loader to the app's `Info.plist` (signing the app again). An old `<data>/homebrew` folder is moved to `<data>/zonai` once, backed up first. `--remove`: the loader out of `Info.plist` |
 | `tools/zn.py check --app A --out DIR [--build DIR] [--prompts playstation] [--controls "south = a\neast = b"] [--reload-test]` | a scripted session on a copy of the save with every library: every mod in, the free camera flying, a bow fused; `--reload-test` adds the reloads, refusals, the panel, the socket, the SDK's natives and nodes, and the scripts in `tests/scripts`. Prints each check and writes `DIR/result.json` |
 | `tools/zn.py session --app A --out DIR [--build DIR] [--mods LIB,...]` | a game for research on a copy of the save (3 hours at most, 30 minutes idle): `tools/zn` on its socket, buttons with `tools/zn pad`; `--mods`: only those libraries ([workflow](workflow.md#a-game-for-research)) |
 | `tools/zn.py update [--bench] [--force] [--no-install] [--app A] [--backups DIR]` | upstream's latest into the app: a backup (the app, the data, the loader and libraries; the last three kept), upstream's `update_runtime.py`, install, check, and with `--bench` the benchmark; any failure puts the backup back. `--force`: also when up to date; `--no-install`: try it, then put the backup back |
 | `tools/zn.py bench --a A --b B [--a-env K=V] [--b-env K=V] [--out DIR]` | the apps A and B in the order A B B A on a fixed camera route; B fails when it is slower than the noise allows |
+| `tools/zn.py world [--app A]` | `make reload`'s last step, beside the running game: the map data made when it is missing or out of date, then the SDK and the scripts loaded again |
 | `tools/zn.py new mod <name>` | `mods/<name>.c` from `tools/zonai/templates/mod.c` ([your first C mod](../c/getting-started.md)) |
 | `tools/zn.py new script <name> [--scripts DIR]` | `<data>/zonai/scripts/<name>.ts` from `tools/zonai/templates/script.ts` ([your first script](../js/getting-started.md)) |
 

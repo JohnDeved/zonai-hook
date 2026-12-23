@@ -14,6 +14,7 @@ from zonai.game import session
 from zonai.install import install
 from zonai.new import new
 from zonai.update import update
+from zonai.world import live_world
 
 
 def parser() -> argparse.ArgumentParser:
@@ -42,6 +43,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true")
     p.add_argument("--no-install", action="store_true")
     p.add_argument("--backups", type=Path, default=BACKUPS)
+    p = sub.add_parser("world")  # make reload's own step
+    p.add_argument("--app", type=Path, default=APP)
     p = sub.add_parser("new")
     p.add_argument("kind", choices=("mod", "script"))
     p.add_argument("name")
@@ -75,6 +78,9 @@ def main() -> None:
     a = parser().parse_args()
     if a.cmd == "new":
         new(a.kind, a.name, a.scripts)
+        return
+    if a.cmd == "world":  # beside the running game
+        live_world(a.app)
         return
     if a.cmd != "bench" and game_running():
         say("a game is running: close it first", 1)

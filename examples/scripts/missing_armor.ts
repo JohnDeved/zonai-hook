@@ -141,7 +141,7 @@ function look(): void {
   places = finds()
   starts = questStarts(places)
   if (!places.length) {
-    game.note("Missing armor: no finds.txt beside the SDK's data (tools/gen/world.py)", true)
+    game.note('Missing armor: no map data: close the game, run tools/zn.py install', true)
   }
 }
 

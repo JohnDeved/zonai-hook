@@ -12,6 +12,7 @@ from typing import IO, TYPE_CHECKING
 
 from zonai.common import DATA, run, say
 from zonai.install import OLD_HOME, bow_icons, migrate, write_enums, write_gamedata, write_names, write_nodes
+from zonai.world import write_world
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -38,6 +39,7 @@ def prepare(app: Path, out: Path, build: Path, prompts: str | None, controls: st
     write_nodes(app, out / "settings/zonai/nodes.txt")
     write_enums(app, out / "settings/zonai/enums.txt")
     write_gamedata(out / "settings/zonai/gamedata.txt")  # game.data's schema
+    write_world(app, out / "settings/zonai", DATA / "zonai")  # the installed one, when it is this app's
     # its own copy of the loader: a build meanwhile never touches the running one
     shutil.copy2(build / "libzonai.dylib", out / "libzonai.dylib")
     root = app / "Contents/Resources/totk"

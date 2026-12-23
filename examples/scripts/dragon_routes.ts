@@ -22,7 +22,7 @@ function show(): void {
   for (const { actor, name, color } of DRAGONS) {
     const rail = railOf(actor)
     if (!rail) {
-      game.note("Dragon routes: no rails.txt beside the SDK's data (tools/gen/world.py)", true)
+      game.note('Dragon routes: no map data: close the game, run tools/zn.py install', true)
       return
     }
     const { pieces, crossings } = cut(follow(rail, STEP))

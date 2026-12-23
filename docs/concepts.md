@@ -117,6 +117,9 @@ make reload           # build, then the changed libraries into the running game 
 make reload FORCE=1   # all of them, unchanged ones too
 ```
 
+After that it makes the SDK's [map data](install.md#the-map-data) when it is missing or out of date, and loads the SDK
+and the scripts again so that they have it.
+
 | Command | In the panel | What it does |
 | --- | --- | --- |
 | `reload <path>...` | | builds swapped in as one batch; an unchanged one skipped |

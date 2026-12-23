@@ -210,8 +210,9 @@ overlay.clear();
   on the minimap, 256 lines.
 
 `game.rail`, `game.place` and `game.item` say where things are by the game's own map files, so no script has to carry
-coordinates; `examples/scripts/dragon_routes.ts` and `missing_armor.ts` are made of them. They answer from files made
-once from the installed game (`python3.14 tools/gen/world.py <data>/zonai`).
+coordinates; `examples/scripts/dragon_routes.ts` and `missing_armor.ts` are made of them. They answer from files
+`tools/zn.py install` and `make reload` make out of the installed game by themselves
+([the map data](../install.md#the-map-data)).
 
 ## Script nodes
 
