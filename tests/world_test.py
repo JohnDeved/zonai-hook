@@ -229,6 +229,7 @@ class WorldTest(unittest.TestCase):
             info=lambda _app: {},
             update_runtime=new_runtime,
             check=check,
+            choose=lambda *_: "slot_00",
         )
         with there, contextlib.redirect_stdout(io.StringIO()):
             update.update(self.app, self.top / "backups", save, bench_too=False, force=False, no_install=False)

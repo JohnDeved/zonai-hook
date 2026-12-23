@@ -10,7 +10,8 @@ import sys
 from typing import TYPE_CHECKING
 
 from zonai.bench import bench
-from zonai.check.run import check
+from zonai.check.fixture import choose
+from zonai.check.run import QUICK, check
 from zonai.common import (
     DATA,
     LIB_HOME,
@@ -115,6 +116,7 @@ def update(app: Path, backups: Path, save: Path, *, bench_too: bool, force: bool
     runs, dest = RUNS / f"update-{name}", backups / f"update-{name}"
     refuse(os.environ)  # its check is light: known before anything of the app changes
     test_save(save)
+    choose(save, QUICK)  # and one its check can be judged on
     runs.mkdir(parents=True)
     if game_running():
         say("a game is running: close it first", 1)

@@ -347,6 +347,8 @@ class Runs(Base):
     def check(self, **own: Any) -> Any:  # noqa: ANN401 (a result, with own the parts stood in for)
         """zn.py check, its phases and the other checks stood in for."""
         parts: dict[str, Any] = {
+            "choose": lambda *_: "slot_00",
+            "make_ready": lambda *_: [],
             "wait_for_world": lambda _p: True,
             "started_unproven": lambda _t: [],
             "measure": lambda _ask: 30.0,
@@ -511,6 +513,7 @@ class Update(Base):
             "install": lambda _app: None,
             "restore": restore,
             "check": check,
+            "choose": lambda *_: "slot_00",
         }
         with mock.patch.multiple(update, **parts), contextlib.redirect_stdout(io.StringIO()):
             try:

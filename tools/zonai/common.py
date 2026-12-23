@@ -65,6 +65,7 @@ class Result(Outcome, total=False):
     """A check's outcome, as result.json has it."""
 
     phases: list[str]  # the phases that ran
+    slot: str  # the test save's slot they ran on
     seconds: dict[str, float]  # each phase's, the load's and the whole run's
     waits_ran_out: list[str]  # the log lines waited for in vain
     fps: float | None  # the frames a second measured in the world (light)

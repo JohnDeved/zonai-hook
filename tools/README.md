@@ -32,6 +32,7 @@ how they are used together: [the RE workflow](../docs/re/workflow.md).
 | `zonai/check/__init__.py` | `check`'s package: the scripted session's phases and their checks, one module each |
 | `zonai/check/run.py` | `check`: the session prepared (the scripts of `tests/scripts` copied in, the test libraries built), its phases driven in order (all, or `--only`'s), each timed, then judged into `result.json` |
 | `zonai/check/play.py` | the running check: commands, input and socket requests, each followed by a wait on what it caused, never on time: a line in the loader's log (or a mark once the loader ran every command before it), an event after a sequence number (the socket's `await`: the SDK's, the pad's `pad_done`), the game's frames |
+| `zonai/check/fixture.py` | the test save made ready: each slot read (`progress.sav`), the newest that has what the phases need played, or the check ended with what is missing |
 | `zonai/check/basic.py` | every mod in, the old data folder moved, upstream's prompts through the loader's hook; the save's load (`game_loaded`); the free camera flying and letting go, and the script one (`examples/scripts/freecam.ts`, the scriptcam phase: kept flying across an install, its minimap and world patches) |
 | `zonai/check/bow.py` | the bow fuse: fused from the menu, its cost once, its arrows, its icon; reloaded, unloaded and back with its fuse kept |
 | `zonai/check/reload.py` | the reload tests (reloads while flying, refusals, keep, start, latest, unloads) and the developer socket (read, dis, window, trace, watch) |

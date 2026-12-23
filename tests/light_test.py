@@ -216,7 +216,7 @@ class Policy(unittest.TestCase):
             "update": lambda: update.update(self.app, made, made, bench_too=False, force=True, no_install=False),
         }
         with (
-            mock.patch.object(check_run, "prepare", side_effect=AssertionError("made")),
+            mock.patch.object(check_run, "inputs", side_effect=AssertionError("made")),
             mock.patch.object(game, "prepare", side_effect=AssertionError("made")),
             mock.patch.object(update, "RUNS", made),
             mock.patch.object(update, "git", side_effect=AssertionError("git")),
@@ -408,6 +408,9 @@ class Sessions(unittest.TestCase):
             "judge": lambda *_: {},
             "measure": lambda _ask: fps,
             "footprint": dict,
+            "inputs": lambda *_: None,
+            "choose": lambda *_: "slot_00",
+            "make_ready": lambda *_: [],
             "isolation_checks": lambda *_: ({}, []),
             "strays": lambda *_: [],
         }

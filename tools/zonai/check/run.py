@@ -8,10 +8,11 @@ import os
 import re
 import shutil
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 from zonai.check.basic import basic_checks, flight_checks, save_checks, scriptcam_checks
 from zonai.check.bow import bow_checks, bow_phase, bow_reload_checks, bow_reload_phase
+from zonai.check.fixture import choose, make_ready
 from zonai.check.input import input_checks, input_phase
 from zonai.check.patches import patches_checks, patches_phase, talk_checks
 from zonai.check.play import Play
@@ -39,7 +40,7 @@ from zonai.check.variants import build_variants
 from zonai.check.vitals import vitals_checks, vitals_phase
 from zonai.common import ROOT, Result, main_binary, run, say
 from zonai.game import close, prepare, start_game, wait_for_load
-from zonai.isolation import footprint, isolation_checks, strays
+from zonai.isolation import footprint, inputs, isolation_checks, strays
 from zonai.light import FRAMES_LIMIT_S, light_checks, measure, refuse, started_unproven
 
 if TYPE_CHECKING:
@@ -232,6 +233,22 @@ def play(app: Path, p: Play, phases: list[str], var: Path, *, full: bool) -> tup
     return loaded, fps
 
 
+class Why(TypedDict):
+    """Why a run was not isolated, or not light."""
+
+    not_isolated: list[str]
+    not_light: list[str]
+
+
+def held_checks(
+    text: str, out: Path, before: dict[str, tuple[int, int, int]], fps: float | None, *, full: bool
+) -> tuple[dict[str, bool], Why]:
+    """What every run is held to: isolated, and light unless full; with the reasons."""
+    isolated, not_isolated = isolation_checks(text, out, before)
+    light, not_light = ({}, []) if full else light_checks(text, fps)
+    return isolated | light, {"not_isolated": not_isolated, "not_light": not_light}
+
+
 def put_scripts(scripts: Path) -> None:
     """The check's scripts and modules (tests/scripts), the C mods ported to scripts beside them."""
     shutil.copytree(ROOT / "tests/scripts", scripts, dirs_exist_ok=True)
@@ -250,7 +267,8 @@ def check(
 ) -> Result:
     """A scripted session with the libraries and some phases: its checks, in out/result.json.
 
-    copies: the app, the test save, the build and the RomFS mods (zonai.isolation: the installation's are refused).
+    copies: the app, the test save, the build and the RomFS mods (zonai.isolation: the installation's are refused). The
+    save's newest slot that has what the phases need is played (zonai.check.fixture).
     only: the phases, comma-separated ("all": every one; None: freecam, bow). full: the game as the player runs it
     (1080p, uncapped); else light (zonai.light: 640x360 at 30 fps, which is all the checks need), and the check fails
     unless the game's log shows that it was.
@@ -259,8 +277,11 @@ def check(
         refuse(os.environ)  # before the folder is made anew
     out = out.resolve()
     phases = phases_for(only)
+    inputs(copies, out)  # refused before the save is read
+    slot = choose(copies.save, phases)
     before = footprint()
     prepare(copies, out, prompts=prompts, controls=controls)
+    make_ready(out / "save", slot)
     # the script's camera off (key 0 is the C one's), survival off till its phase (its HUD, its drain)
     (out / "settings/zonai-mods.txt").write_text("freecam.on+survival.on\n")
     var = build_variants(out) if VARIANTS & set(phases) else out / "variants"  # before the game: its time is dear
@@ -272,22 +293,18 @@ def check(
     checks = basic_checks(text, out, loaded=loaded) | save_checks(text)
     checks["enums: game_enums.h and game.h's offsets are the game's"] = enums_ok
     checks |= judge(text, out, phases)
-    not_light: list[str] = []
-    isolated, not_isolated = isolation_checks(text, out, before)
-    checks |= isolated
-    if not full:
-        light, not_light = light_checks(text, fps)
-        checks |= light
+    held, why = held_checks(text, out, before, fps, full=full)
+    checks |= held
     result: Result = {
         "app": str(copies.app),
         "passed": all(checks.values()),
         "checks": checks,
         "phases": phases,
+        "slot": slot,
         "seconds": p.timings,
         "waits_ran_out": p.timeouts,
         "fps": None if fps is None else round(fps, 2),
-        "not_light": not_light,
-        "not_isolated": not_isolated,
+        **why,
     }
     (out / "result.json").write_text(json.dumps(result, indent=1) + "\n")
     return result

@@ -196,11 +196,13 @@ cp -Rc "/Applications/Tears of the Kingdom.app" ~/totk-test/Test.app   # a clone
 python3 tools/zn.py check --app ~/totk-test/Test.app --save ~/totk-test/save --out <dir>
 ```
 
-Keep the test copy: at a new copy's first start macOS scans the app and builds its shaders anew (about ten minutes of a busy
-Mac); later starts take a minute.
+Keep the test copy: at a new copy's first start macOS scans the app and builds its shaders anew (about ten minutes of
+a busy Mac); later starts take a minute.
 
-`--save` is a test save's folder, the one that holds `slot_00` and so on: a copy you made once, not the folder the game
-you play saves to. It is copied for each check and never written.
+`--save` is a test save's folder, the one that holds `slot_00` and so on: a copy you made once, not the folder the
+game you play saves to. It is copied for each check and never written. The check plays its newest slot that has what
+the phases need (a start on the surface for `survival` and `recipes`, bows to tell apart for `sdk`, ...); with none it
+ends before anything is made and says what each slot lacks (`tools/zonai/check/fixture.py`).
 
 The game in a check never uses your installation (`tools/zonai/isolation.py`). A copy that is, holds or lies in your data
 folder or the installed app, by whatever link or spelling, is refused, and so is one that shares a file with them. The
