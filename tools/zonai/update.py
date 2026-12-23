@@ -135,6 +135,9 @@ def check_copy(app: Path, save: Path, runs: Path) -> Result:
     run("cp", "-Rc", app, copy, check=True)
     run("cp", "-Rc", MODS_HOME, build / "mods", check=True)
     shutil.copy2(LIB_HOME, build / LIB_HOME.name)
+    names = DATA / "zonai/names.txt"  # with the optional libraries' own, which are among the mods
+    if names.is_file():
+        shutil.copy2(names, build / names.name)
     mods = runs / "romfs-mods"
     if (DATA / "mods/v143").is_dir():
         run("cp", "-Rcp", DATA / "mods/v143", mods, check=True)

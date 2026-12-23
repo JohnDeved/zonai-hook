@@ -53,6 +53,9 @@ def mod_keys() -> list[str]:
 MODS = mod_keys()
 
 
+LIBRARIES = {
+
+
 class Outcome(TypedDict):
     """A check's outcome: passed or not, and each check."""
 

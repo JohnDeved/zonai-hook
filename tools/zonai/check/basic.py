@@ -7,7 +7,7 @@ import re
 from typing import TYPE_CHECKING
 
 from zonai.check.util import between
-from zonai.common import MODS
+from zonai.common import LIBRARIES, MODS
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -24,17 +24,30 @@ FLIGHT_M = 20  # the free camera's flight: at least this far
 ICON_FONT = "Font/Font.Nin_NX_NVN.bfarc.zs"  # the button icon mod, among the session's RomFS mods (ps_prompts needs it)
 
 
+def others_in(text: str, libraries: set[str]) -> int | None:
+    """How many mods the optional libraries have, all of them in (None: one is not, or its library says nothing)."""
+    total = 0
+    for name in libraries - LIBRARIES:
+        m = re.search(rf"\[zonai\] {re.escape(name)}: generation 1 in, (\d+) of (\d+) mods \(start version\)", text)
+        if not m or m[1] != m[2] or m[1] == "0":
+            return None
+        total += int(m[1])
+    return total
+
+
 def basic_checks(text: str, out: Path, *, loaded: bool) -> dict[str, bool]:
-    """The session: the old folder moved, the save loaded, every mod in, no failure."""
+    """The session: the old folder moved, the save loaded, every mod in (an optional library's too), no failure."""
     expected = [m for m in MODS if m != "ps_prompts" or (out / "romfs-mods" / ICON_FONT).is_file()]
-    libraries = len(list((out / "mods").glob("*.dylib")))
-    n = len(expected)
-    summary = f"[zonai] mods: {n} of {len(MODS)} in, {n} switched on, {libraries} libraries (started)"
+    libraries = {f.stem for f in (out / "mods").glob("*.dylib")}
+    others = others_in(text, libraries)
+    n, of = len(expected) + (others or 0), len(MODS) + (others or 0)
+    summary = f"[zonai] mods: {n} of {of} in, {n} switched on, {len(libraries)} libraries (started)"
     missing = [m for m in expected if f"[zonai] {m} in" not in text]
+    whole = others is not None and not missing and summary in text
     return {
         "the old data folder moved to Zonai Hook's (backed up)": (out / "migrated").read_text() == "1",
         "save loaded": loaded,
-        f"every mod in{' (not: ' + ', '.join(missing) + ')' if missing else ''}": not missing and summary in text,
+        f"every mod in{' (not: ' + ', '.join(missing) + ')' if missing else ''}": whole,
         "no failure line": not re.search(FAILURE, text),
         "upstream draws its own prompts through the hook": "prompts itself" in text,
     }

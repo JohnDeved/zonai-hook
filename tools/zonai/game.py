@@ -54,6 +54,8 @@ def prepare(copies: Copies, out: Path, *, prompts: str | None = None, controls: 
     copy_in(save, out / "save")
     copy_in(romfs_mods, out / "romfs-mods")
     shutil.copytree(build / "mods", out / "mods")  # the start versions (keep writes here)
+    if (build / "names.txt").is_file():  # an installation's (update): what its optional libraries added is kept
+        shutil.copy2(build / "names.txt", out / "settings/zonai/names.txt")
     write_names(app, out / "settings/zonai/names.txt")
     write_nodes(app, out / "settings/zonai/nodes.txt")
     write_enums(app, out / "settings/zonai/enums.txt")
