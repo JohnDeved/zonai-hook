@@ -213,7 +213,7 @@ class WorldTest(unittest.TestCase):
         self.install()
         self.whole("one")
 
-    def update(self, *, passes: bool, no_install: bool = False) -> int:
+    def update(self, *, passes: bool = True, no_install: bool = False) -> int:
         """zn.py update over a real checkout of upstream, its new runtime another main and other map files: its exit."""
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@localhost"]
         origin, upstream = self.top / "origin", self.top / "upstream"
@@ -279,6 +279,94 @@ class WorldTest(unittest.TestCase):
             self.whole("one")
             for folder in ("origin", "upstream", "runs", "backups"):
                 shutil.rmtree(self.top / folder)
+
+    def aborted(self, where: str) -> None:
+        """An update that stops there: exit 1, app, upstream and data as before; what others wrote meanwhile stays."""
+        mine = self.home / "scripts/mine.ts"
+        self.file(mine, "before")
+        self.file(self.data / "profile/save", "a save")
+        before = self.tree()
+        plist = self.app / "Contents/Info.plist"
+        self.file(plist, "old")
+
+        def icons() -> None:
+            self.file(self.home / "icons/new.png", "made by the install")
+            (self.home / "icons/one.png").write_text("changed", encoding="utf-8")
+            mine.write_text("edited meanwhile", encoding="utf-8")
+
+        def fail(at: str, how: BaseException) -> object:
+            def f(*args: object, **_options: object) -> subprocess.CompletedProcess[str]:
+                if at == "make" and args[0] != "make":
+                    return ok()
+                if at == "set_lib":
+                    plist.write_text("new", encoding="utf-8")
+                raise how
+
+            return f
+
+        stops = {
+            "make": {"run": lambda *a, **_o: subprocess.CompletedProcess([], 2 if a[0] == "make" else 0, "", "")},
+            "place": {"place": self.half_placed},
+            "enums": {"write_enums": fail("enums", OSError("no space left"))},
+            "interrupt": {"write_typings": fail("typings", KeyboardInterrupt())},
+            "set_lib": {"set_lib": fail("set_lib", SystemExit(1))},
+        }
+        with mock.patch.multiple(install, bow_icons=icons, **stops[where]):
+            self.assertEqual(self.update(), 1, where)
+        self.assertEqual(self.at_check, [], "it stopped before the check")
+        if where not in {"make", "place"}:  # the icons were reached, and a script saved while it ran
+            before["scripts/mine.ts"] = b"edited meanwhile"
+        self.assertEqual(self.tree(), before, where)
+        self.assertEqual((self.main_bin.read_bytes(), plist.read_text(encoding="utf-8")), (b"\1" * 64, "old"))
+        self.assertEqual((self.data / "profile/save").read_text(encoding="utf-8"), "a save")
+        heads = [
+            subprocess.run(
+                ["git", "-C", self.top / "upstream", "log", "-1", "--format=%s", *ref],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+            for ref in ([], ["origin/main"])
+        ]
+        self.assertEqual(heads, ["a", "b"], "upstream's checkout as it was: the next update tries again")
+        for folder in ("origin", "upstream", "runs", "backups"):
+            shutil.rmtree(self.top / folder)
+
+    @staticmethod
+    def half_placed(_src: Path, dest: Path) -> None:
+        """The disk full while a library is copied beside the old one."""
+        dest.with_suffix(".new").write_text("half", encoding="utf-8")
+        raise OSError(28, "No space left on device")
+
+    def test_update_stopped_by_its_install(self) -> None:
+        """The build, a copy, a generator, Ctrl-C, the signature: whichever ends the install, the backup is back."""
+        self.install()
+        self.own_names()
+        self.file(self.home / "icons/one.png", "an icon")
+        self.file(self.home / "bow_fuse/kept.txt", "a mod's own")
+        for where in ("make", "place", "enums", "interrupt", "set_lib"):
+            with self.subTest(where):
+                self.aborted(where)
+                self.assertIn(OWN[0], (self.home / "names.txt").read_text(encoding="utf-8"))
+                self.whole("one")
+
+    def test_update_stopped_after_moving_the_old_folder(self) -> None:
+        """A totk-homebrew folder the install had moved (migrate) is where it was, with its settings."""
+        self.file(self.data / "homebrew/scripts/a.js", "a script")
+        self.file(self.data / "homebrew/libtotk-homebrew.dylib", "the old loader")
+        self.file(self.data / "homebrew/homebrew-values.txt", "values")
+        self.file(self.data / "homebrew-mods.txt", "none")
+
+        def everything() -> dict[str, bytes]:
+            files = (p for p in self.data.rglob("*") if p.is_file() and "backups" not in p.parts)
+            return {str(p.relative_to(self.data)): p.read_bytes() for p in files}
+
+        before = everything()
+        stop = mock.Mock(side_effect=SystemExit(1))
+        with mock.patch.multiple(install, set_lib=stop):
+            self.assertEqual(self.update(), 1)
+        stop.assert_called_once()
+        self.assertEqual(everything(), before)
 
     def test_failed_update_of_an_older_install(self) -> None:
         """What that install did not have yet (world.json) is out again."""

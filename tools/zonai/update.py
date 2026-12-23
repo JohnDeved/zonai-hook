@@ -5,17 +5,13 @@ from __future__ import annotations
 import datetime
 import shutil
 import sys
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 from zonai.bench import bench
 from zonai.check.run import check
 from zonai.common import DATA, LIB_HOME, LSREGISTER, MODS_HOME, RUNS, UPSTREAM, WORK, game_running, info, run, say
-from zonai.install import install, place
+from zonai.install import OLD_HOME, OLD_SETTINGS, install, place
 from zonai.world import FILES, STAMP
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
 
 # what install writes in <data>/zonai from the app and the repository, beside the libraries: of the app's own version
 WRITTEN = (
@@ -29,6 +25,8 @@ WRITTEN = (
     STAMP,
     "scripts/game.d.ts",
     "scripts/tsconfig.json",
+    "icons",
+    "bow_fuse/icons",  # where they were before
 )
 
 
@@ -51,14 +49,34 @@ def backup(app: Path, dest: Path, backups: Path) -> None:
         shutil.rmtree(old, ignore_errors=True)
 
 
+def files_in(root: Path) -> set[Path]:
+    """A folder's files, relative to it; a file's own: Path() (none for nothing there)."""
+    return {Path()} if root.is_file() else {p.relative_to(root) for p in root.rglob("*") if p.is_file()}
+
+
+def put_back(old: Path, new: Path) -> None:
+    """A file or a folder's files as the backup has them, the others out again; what is the same is not touched."""
+    kept = files_in(old)
+    for name in files_in(new) - kept:
+        (new / name).unlink()
+    for name in kept:
+        a, b = old / name, new / name
+        if not b.is_file() or a.read_bytes() != b.read_bytes():
+            place(a, b)
+    new.with_suffix(".new").unlink(missing_ok=True)  # a copy cut short (install's place)
+    for folder in [*sorted((p for p in new.rglob("*") if p.is_dir()), reverse=True), new]:  # what is left empty
+        if folder.is_dir() and not any(folder.iterdir()) and not (old / folder.relative_to(new)).is_dir():
+            folder.rmdir()
+
+
 def restore_written(dest: Path) -> None:
-    """The data install writes (WRITTEN) as the backup has it; what was not there before the update out again."""
+    """The data install writes (WRITTEN) as the backup has it; a totk-homebrew folder it moved (migrate) back too."""
+    was = dest / "TOTK-data"
     for name in WRITTEN:
-        old, new = dest / "TOTK-data/zonai" / name, DATA / "zonai" / name
-        if old.is_file():
-            place(old, new)
-        else:
-            new.unlink(missing_ok=True)
+        put_back(was / "zonai" / name, DATA / "zonai" / name)
+    if (was / OLD_HOME).is_dir():
+        for name in (OLD_HOME, "zonai", *OLD_SETTINGS, *(s.replace(OLD_HOME, "zonai") for s in OLD_SETTINGS)):
+            put_back(was / name, DATA / name)
 
 
 def restore(app: Path, dest: Path, runs: Path, before: str, text: str, code: int = 1) -> None:
@@ -67,9 +85,10 @@ def restore(app: Path, dest: Path, runs: Path, before: str, text: str, code: int
         run("mv", app, runs / f"updated {app.name}", check=True)
     run("cp", "-Rc", dest / app.name, app, check=True)
     if (dest / LIB_HOME.name).exists():
-        shutil.copy2(dest / LIB_HOME.name, LIB_HOME)
+        place(dest / LIB_HOME.name, LIB_HOME)
     else:
         LIB_HOME.unlink(missing_ok=True)
+        LIB_HOME.with_suffix(".new").unlink(missing_ok=True)
     shutil.rmtree(MODS_HOME, ignore_errors=True)
     if (dest / "mods").exists():
         shutil.copytree(dest / "mods", MODS_HOME)
@@ -88,6 +107,23 @@ def update_runtime(app: Path, runs: Path) -> bool:
     python = info(app).get("MNGBuildPython") or sys.executable
     with (runs / "update-app.log").open("w") as f:
         return run(python, UPSTREAM / "update_runtime.py", app, "--work", WORK, cwd=UPSTREAM, log=f).returncode == 0
+
+
+def attempt(app: Path, runs: Path, dest: Path, *, had_lib: bool, bench_too: bool) -> str:
+    """The new runtime, the install, the check (and the benchmark) on the backed-up app: "", or what failed."""
+    if not update_runtime(app, runs):
+        return f"the app's update failed ({runs / 'update-app.log'})"
+    install(app)
+    r = check(app, runs / "check", LIB_HOME.parent)
+    if not r["passed"]:
+        return "the check failed: " + ", ".join(k for k, v in r["checks"].items() if not v)
+    a_env: list[str] = []
+    if had_lib and (dest / LIB_HOME.name).exists():
+        a_env = [f"DYLD_INSERT_LIBRARIES={dest / LIB_HOME.name}", f"ZONAI_MODS={dest / 'mods'}"]
+    b_env = [f"DYLD_INSERT_LIBRARIES={LIB_HOME}", f"ZONAI_MODS={MODS_HOME}"]
+    if bench_too and not bench(dest / app.name, app, runs / "bench", a_env, b_env):
+        return "the benchmark did not pass"
+    return ""
 
 
 def update(app: Path, backups: Path, *, bench_too: bool, force: bool, no_install: bool) -> None:
@@ -109,18 +145,16 @@ def update(app: Path, backups: Path, *, bench_too: bool, force: bool, no_install
     say(f"{new} upstream commits: {head}")
     had_lib = "DYLD_INSERT_LIBRARIES" in (info(app).get("LSEnvironment") or {})
     backup(app, dest, backups)
-    if not update_runtime(app, runs):
-        restore(app, dest, runs, before, f"the app's update failed ({runs / 'update-app.log'})")
-    install(app)
-    r = check(app, runs / "check", LIB_HOME.parent)
-    if not r["passed"]:
-        restore(app, dest, runs, before, "the check failed: " + ", ".join(k for k, v in r["checks"].items() if not v))
-    a_env: list[str] = []
-    if had_lib and (dest / LIB_HOME.name).exists():
-        a_env = [f"DYLD_INSERT_LIBRARIES={dest / LIB_HOME.name}", f"ZONAI_MODS={dest / 'mods'}"]
-    b_env = [f"DYLD_INSERT_LIBRARIES={LIB_HOME}", f"ZONAI_MODS={MODS_HOME}"]
-    if bench_too and not bench(dest / app.name, app, runs / "bench", a_env, b_env):
-        restore(app, dest, runs, before, "the benchmark did not pass")
+    try:
+        why = attempt(app, runs, dest, had_lib=had_lib, bench_too=bench_too)
+    except SystemExit:  # the install's own end: the build, the signature (it said which)
+        why = "the update stopped (above)"
+    except KeyboardInterrupt:
+        why = "interrupted"
+    except Exception as e:  # noqa: BLE001  (whatever it is, the app is half updated)
+        why = f"the update stopped ({type(e).__name__}: {e})"
+    if why:
+        restore(app, dest, runs, before, why)
     if no_install:
         restore(app, dest, runs, before, f"upstream {head} passed; --no-install", 0)
     say(f"done: upstream {head} with the library; the backup is {dest}")

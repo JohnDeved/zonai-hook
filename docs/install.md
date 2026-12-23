@@ -159,8 +159,8 @@ It (`tools/zonai/update.py`):
 6. with `--bench`, runs the benchmark: the old app and the new one on a fixed camera route, in the order A B B A; it
    fails when the new one's average frame rate is below 92 % of the old one's, or its 1 % low below 80 %.
 
-When the runtime update, the check or the benchmark fails, the backup's app, loader and start versions are put back,
-and the data the install writes for them (`names.txt`, `nodes.txt`, `enums.txt`, the map data, the typings, ...);
+When the runtime update, the install, the check or the benchmark fails or is interrupted (Ctrl-C), the backup's app, loader and start versions are put back,
+and the data the install writes for them (`names.txt`, `nodes.txt`, `enums.txt`, the map data, the icons, the typings, ...);
 upstream's checkout goes back to where it was, and the updated app is kept in the run's folder as
 `updated Tears of the Kingdom.app`. The rest of `<data>` is not put back by itself: its copy is in the backup (`TOTK-data`).
 
