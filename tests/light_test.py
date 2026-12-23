@@ -523,6 +523,17 @@ class Waiting(unittest.TestCase):
         line = "预热进度：已处理 {} / 9 项"
         self.assertFalse(self.wait([line.format(n) for n in range(999)]))
 
+    def test_declared(self) -> None:
+        """The port closes a scripted game over its declared time, or idle: a check declares what it may really take."""
+        limits = {k: int(v) for k, v in game.CHECK_LIMITS.items()}
+        self.assertGreaterEqual(limits["TOTK_AGENT_IDLE_S"], game.WARM_LIMIT_S)
+        self.assertGreater(limits["TOTK_SLOT_EXPECT_S"], game.WARM_LIMIT_S + 900)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(check_run, "start_game") as start:
+            start.side_effect = OSError("not here")
+            with self.assertRaises(OSError):
+                check_run.play(Path("app"), mock.Mock(out=Path(folder)), [], Path("var"), full=False)
+        self.assertIn(game.CHECK_LIMITS, start.call_args.args)
+
 
 if __name__ == "__main__":
     unittest.main()

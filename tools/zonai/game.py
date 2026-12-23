@@ -203,6 +203,8 @@ def start_game(
 
 # a research game's limits: upstream closes a scripted game after its expected time (+60 s) or when idle (no line in its
 # input file; the socket's commands do not count)
+# a check's: its shaders may take WARM_LIMIT_S before its first input, its phases the rest; the check closes it itself
+CHECK_LIMITS = {"TOTK_SLOT_EXPECT_S": str(WARM_LIMIT_S + 1800), "TOTK_AGENT_IDLE_S": str(WARM_LIMIT_S)}
 RESEARCH_LIMITS = {"TOTK_SLOT_EXPECT_S": "10800", "TOTK_AGENT_IDLE_S": "1800"}
 
 

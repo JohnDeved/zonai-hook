@@ -39,7 +39,7 @@ from zonai.check.survival import survival_checks, survival_phase
 from zonai.check.variants import build_variants
 from zonai.check.vitals import vitals_checks, vitals_phase
 from zonai.common import ROOT, Result, main_binary, run, say
-from zonai.game import close, prepare, start_game, wait_for_load
+from zonai.game import CHECK_LIMITS, close, prepare, start_game, wait_for_load
 from zonai.isolation import footprint, inputs, isolation_checks, strays
 from zonai.light import FRAMES_LIMIT_S, light_checks, measure, refuse, started_unproven
 
@@ -215,7 +215,7 @@ def play(app: Path, p: Play, phases: list[str], var: Path, *, full: bool) -> tup
     """
     log, fps, t0 = p.out / "game.log", None, time.time()
     with log.open("w") as game_log:
-        proc = start_game(app, p.out, game_log, light=not full)
+        proc = start_game(app, p.out, game_log, CHECK_LIMITS, light=not full)
         loaded = False
         try:
             loaded = wait_for_load(proc, log)
