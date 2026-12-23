@@ -88,7 +88,7 @@ def bow_phase(p: Play) -> None:
     # the bow picker (aiming, Right held): its cells set up, the fused one's material in its corner. bow_fuse asks for
     # the material's icon at the fuse, so it is there before the first cell shows it
     p.mark("picker")
-    material = fused_material(p.log.read_text(encoding="utf-8", errors="replace"), "picker")
+    material = fused_material((p.out / "game.log").read_text(encoding="utf-8", errors="replace"), "picker")
     icon = {"material": material, "before": p.ask(f"call icon.texture {material}") if material else ""}
     p.pad("zr 1.2 then zr+right 1.5 then zr 0.4 then zr+b 0.3 then b 0.3")
     icon["after"] = p.ask(f"call icon.texture {material}") if material else ""

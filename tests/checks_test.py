@@ -132,6 +132,58 @@ class Picker(unittest.TestCase):
                 self.assertFalse(self.ok(*good, **icon))
 
 
+class BowPlay:
+    """A game for the bow phase: its two logs as the loader writes them, icon.texture answered as the SDK does."""
+
+    def __init__(self, out: Path) -> None:
+        """Nothing logged yet."""
+        self.out, self.log = out, out / "zonai.log"
+        self.asked: list[str] = []
+
+    def say(self, line: str) -> None:
+        """A line in both: the game's with the loader's name before it, the loader's own with the time."""
+        for path, start in ((self.out / "game.log", "[zonai]"), (self.log, "08:18:03")):
+            with path.open("a") as f:
+                f.write(f"{start} {line}\n")
+
+    def mark(self, name: str) -> None:
+        """A phase's mark."""
+        self.say(f"mark {name}")
+
+    def pad(self, plan: str) -> None:
+        """The buttons: the first plan fuses."""
+        if "zr+zl" in plan:
+            self.say(Picker.FUSED)
+            self.say("sdk: icon: WaterFruit's texture loaded")
+
+    def ask(self, line: str) -> str:
+        """The socket's answers."""
+        self.asked.append(line)
+        return Picker.TEXTURE if line == "call icon.texture WaterFruit" else "= 0\nok\n"
+
+    def seq(self) -> int:
+        """The newest event."""
+        return 0
+
+    def nothing(self, *_: object, **__: object) -> bool:
+        """What the phase sends or waits for, with nothing to answer."""
+        return True
+
+    cmd = sync = wait = event = frames = nothing
+
+
+class BowPhase(unittest.TestCase):
+    """The phase itself, from the marks it sets to the check on what it wrote."""
+
+    def test_asks(self) -> None:
+        """The fused material found in the running game's log, its texture asked for before and after the picker."""
+        with tempfile.TemporaryDirectory() as folder:
+            p = BowPlay(Path(folder))
+            bow.bow_phase(p)
+            self.assertEqual(p.asked.count("call icon.texture WaterFruit"), 2)
+            self.assertTrue(bow.icon_loaded((p.out / "game.log").read_text(), p.out))
+
+
 class Panel:
     """The panel as the loader logs it: a cursor over rows of which only some hold a value, and the check's Play."""
 
