@@ -13,10 +13,10 @@ Use a new empty scratch parent for the new overlay directory. Its event and mess
 
 ## The game's own shop screen
 
-**Not run in the game yet.** Rest, Repair Gear and Craft Arrows are the event's own menu; nothing else is a choice in a talk but Yes and Back. Both features use the screen of the game's shops, ShopMenu_00 (shop.h):
+Rest, Repair Gear and Craft Arrows are the event's own menu; nothing else is a choice in a talk but Yes and Back. Both features use the screen of the game's shops, ShopMenu_00 (shop.h):
 
 * **Craft Arrows**: the buy list (Beedle's). One row, Arrow x5. On the right the game shows its picture, what it needs (Wood Bundle, owned/needed) and the arrows owned.
-* **Repair Gear**: the grid of owned items (Mubs's), with the tabs Bows, Shields and Weapons. On the right the game shows the item; its price box holds the durability left and most, the box beside it the cost (none, as before). What cannot be repaired is grey; A on it says why.
+* **Repair Gear**: the grid of owned items (Mubs's), with the tabs Bows, Shields and Weapons. On the right the game shows the item; its price box holds the durability left and most, the box beside it the cost (none, as before). What cannot be repaired is grey, but not while the cursor is on it: then its details show, and A says why.
 
 None of the game's shop events run, so it never buys, sells or takes a currency. SDK nodes load, open and close the screen; a choice is confirmed in one talk over it, and craft.h and repair.c do the work as before. No Rupee counter is opened, and the box with a Rupee price is hidden or used for the durability.
 

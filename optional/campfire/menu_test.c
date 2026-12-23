@@ -1779,9 +1779,16 @@ static void n_setup(uint64_t s) {
     setups++;
 }
 
+static int native_next = -1, grey_seen; /* where the game puts the cursor; whether it found that cell grey */
+
 static void n_moved(uint64_t s, uint64_t b) {
     (void)s;
     (void)b;
+    if (native_next >= 0) {
+        grey_seen = greys[native_next];
+        native_index = native_next;
+        native_next = -1;
+    }
     moves++;
 }
 
@@ -1993,8 +2000,19 @@ static void natively(void) {
             assert(!strcmp(put_label[2], "Zonai_Campfire_Cost") && !strcmp(put_label[3], "Zonai_Campfire_CostNone"));
             assert(values_late.number[0] == 7 && values_late.number[1] == 15);
             for (int i = 0; i < 10; i++) {
-                assert(greys[i] == !shop_view()->row[MELEE][i].able);
+                assert(greys[i] == (i != native_index && !shop_view()->row[MELEE][i].able));
             }
+            put_n = 0; /* onto one that cannot be repaired: not grey as the game looks, its details there, A taken */
+            grey_seen = -1;
+            native_next = 4;
+            slot2(SLOT_CURSOR, 0x9004);
+            assert(grey_seen == 0 && greys[4] == 0 && put_n == 4 && pane_on(0) && pane_on(1));
+            slot2(SLOT_DECIDE, 0x9004);
+            assert(shop_pressed);
+            atomic_store(&shop_pressed, 0);
+            native_next = 3; /* and away: grey again */
+            slot2(SLOT_CURSOR, 0x9003);
+            assert(greys[4] == 1 && greys[3] == 0);
             native_index = 15; /* a free place: neither box */
             slot2(SLOT_CURSOR, 0);
             assert(!pane_on(0) && !pane_on(1));

@@ -5,7 +5,7 @@ English and German were checked by reading. The others follow the game's wording
 
 WORDS: dict[str, dict[str, str]] = {
     "en": {
-        "HOW_MANY": "How many wood bundles do you want to use? Each makes 5 arrows.",
+        "HOW_MANY": "How many wood bundles? Each makes 5 arrows.",
         "REPAIR": "Repair Gear",
         "CRAFT": "Craft 5 Arrows",
         "REPAIRED": "Repaired",
@@ -42,7 +42,7 @@ WORDS: dict[str, dict[str, str]] = {
         "ARROWS": "Arrows",
     },
     "de": {
-        "HOW_MANY": "Wie viele Holzbündel möchtest du verwenden? Jedes ergibt 5 Pfeile.",
+        "HOW_MANY": "Wie viele Holzbündel? Jedes ergibt 5 Pfeile.",
         "REPAIR": "Ausrüstung reparieren",
         "CRAFT": "5 Pfeile herstellen",
         "REPAIRED": "Repariert",
@@ -79,7 +79,7 @@ WORDS: dict[str, dict[str, str]] = {
         "ARROWS": "Pfeile",
     },
     "fr": {
-        "HOW_MANY": "Combien de fagots de bois utiliser ? Chacun donne 5 flèches.",
+        "HOW_MANY": "Combien de fagots ? Chacun donne 5 flèches.",
         "REPAIR": "Réparer l'équipement",
         "CRAFT": "Fabriquer 5 flèches",
         "REPAIRED": "Réparé",
@@ -116,7 +116,7 @@ WORDS: dict[str, dict[str, str]] = {
         "ARROWS": "Flèches",
     },
     "es": {
-        "HOW_MANY": "¿Cuántos montones de leña quieres usar? Cada uno da 5 flechas.",
+        "HOW_MANY": "¿Cuántos montones? Cada uno da 5 flechas.",
         "REPAIR": "Reparar el equipo",
         "CRAFT": "Fabricar 5 flechas",
         "REPAIRED": "Reparado",
@@ -153,7 +153,7 @@ WORDS: dict[str, dict[str, str]] = {
         "ARROWS": "Flechas",
     },
     "it": {
-        "HOW_MANY": "Quanti fasci di legna vuoi usare? Ognuno dà 5 frecce.",
+        "HOW_MANY": "Quanti fasci? Ognuno dà 5 frecce.",
         "REPAIR": "Ripara l'equipaggiamento",
         "CRAFT": "Crea 5 frecce",
         "REPAIRED": "Riparato",
@@ -190,7 +190,7 @@ WORDS: dict[str, dict[str, str]] = {
         "ARROWS": "Frecce",
     },
     "nl": {
-        "HOW_MANY": "Hoeveel houtbundels wil je gebruiken? Elke bundel geeft 5 pijlen.",
+        "HOW_MANY": "Hoeveel houtbundels? Elke geeft 5 pijlen.",
         "REPAIR": "Uitrusting repareren",
         "CRAFT": "5 pijlen maken",
         "REPAIRED": "Gerepareerd",
@@ -227,7 +227,7 @@ WORDS: dict[str, dict[str, str]] = {
         "ARROWS": "Pijlen",
     },
     "pt": {
-        "HOW_MANY": "Quantos feixes de lenha quer usar? Cada um rende 5 flechas.",
+        "HOW_MANY": "Quantos feixes? Cada um rende 5 flechas.",
         "REPAIR": "Consertar equipamento",
         "CRAFT": "Fazer 5 flechas",
         "REPAIRED": "Consertado",
@@ -264,7 +264,7 @@ WORDS: dict[str, dict[str, str]] = {
         "ARROWS": "Flechas",
     },
     "ru": {
-        "HOW_MANY": "Сколько вязанок дров использовать? Из каждой выходит 5 стрел.",
+        "HOW_MANY": "Сколько вязанок? Из каждой 5 стрел.",
         "REPAIR": "Починить снаряжение",
         "CRAFT": "Сделать 5 стрел",
         "REPAIRED": "Починено",
@@ -301,7 +301,7 @@ WORDS: dict[str, dict[str, str]] = {
         "ARROWS": "Стрелы",
     },
     "ja": {
-        "HOW_MANY": "薪の束を いくつ使う？\n1つで 矢が5本できる",
+        "HOW_MANY": "薪の束を いくつ使う？ 1つで矢5本",
         "REPAIR": "装備を修理する",
         "CRAFT": "矢を5本作る",
         "REPAIRED": "修理した",
@@ -338,7 +338,7 @@ WORDS: dict[str, dict[str, str]] = {
         "ARROWS": "矢",
     },
     "ko": {
-        "HOW_MANY": "장작 묶음을 몇 개 사용할까?\n1개로 화살 5개를 만든다",
+        "HOW_MANY": "장작 묶음 몇 개? 1개로 화살 5개",
         "REPAIR": "장비 수리",
         "CRAFT": "화살 5개 만들기",
         "REPAIRED": "수리했다",
@@ -375,7 +375,7 @@ WORDS: dict[str, dict[str, str]] = {
         "ARROWS": "화살",
     },
     "cn": {
-        "HOW_MANY": "要使用几个木柴捆？\n每个可制作5支箭。",
+        "HOW_MANY": "使用几个木柴捆？每个5支箭。",
         "REPAIR": "修理装备",
         "CRAFT": "制作5支箭",
         "REPAIRED": "修理完成",
@@ -412,7 +412,7 @@ WORDS: dict[str, dict[str, str]] = {
         "ARROWS": "箭",
     },
     "tw": {
-        "HOW_MANY": "要使用幾個木柴捆？\n每個可製作5支箭。",
+        "HOW_MANY": "使用幾個木柴捆？每個5支箭。",
         "REPAIR": "修理裝備",
         "CRAFT": "製作5支箭",
         "REPAIRED": "修理完成",

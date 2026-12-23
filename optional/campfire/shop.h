@@ -313,8 +313,10 @@ static void shop_details(uint64_t screen) {
     shop_text(have, "T_PorchNum_00", "Zonai_Campfire_CostNone");
 }
 
-/* every cell on the screen: grey when its item cannot be repaired. The button of the cell under the cursor */
-static uint64_t shop_cells(uint64_t screen) {
+/* Every cell on the screen: grey when its item cannot be repaired. Not the one under the cursor (at: its button, 0:
+   where the pouch's cursor is): the game shows no details of a grey one and takes no A there, so its reason could not
+   be told. The button of the cell under the pouch's cursor. */
+static uint64_t shop_cells(uint64_t screen, uint64_t at_button) {
     int category = -1;
     int index = -1;
     uint64_t button = 0;
@@ -333,7 +335,8 @@ static uint64_t shop_cells(uint64_t screen) {
                 continue;
             }
             if (shop_view()->row[k][i].name[0]) {
-                sg.cell_grey(cell, !shop_view()->row[k][i].able);
+                const int on = at_button ? game_u64(cell + 0xa8) == at_button : (int)i == index;
+                sg.cell_grey(cell, !on && !shop_view()->row[k][i].able);
             }
             button = (int)i == index ? game_u64(cell + 0xa8) : button;
         }
@@ -445,7 +448,7 @@ static void shop_turn(uint64_t screen) {
         }
     }
     if (game_u32(screen + SHOP_TYPE) != 0 && game_u8(screen + SHOP_STATE) == 2) {
-        (void)shop_cells(screen);
+        (void)shop_cells(screen, 0);
         if (atomic_exchange(&shop_stale, 0)) {
             shop_details(screen);
         }
@@ -462,10 +465,13 @@ static void shop_moved(uint64_t screen, uint64_t button) {
         part_show(game_u64(game_u64(screen + SHOP_PANEL) + PANEL_PRICE), 0);
         return;
     }
+    if (game_u32(screen + SHOP_TYPE) != 0) {
+        (void)shop_cells(screen, button); /* before the game looks whether it is grey */
+    }
     shop_own.was_cursor(screen, button);
     shop_details(screen);
     if (game_u32(screen + SHOP_TYPE) != 0) {
-        (void)shop_cells(screen);
+        (void)shop_cells(screen, 0);
     }
 }
 
@@ -475,7 +481,7 @@ static void shop_decided(uint64_t screen, uint64_t button) {
         return;
     }
     shop_own.was_decide(screen, button);
-    const uint64_t on = buy ? sg.goods_of(game_u64(screen + SHOP_LIST), button) : shop_cells(screen);
+    const uint64_t on = buy ? sg.goods_of(game_u64(screen + SHOP_LIST), button) : shop_cells(screen, 0);
     if (atomic_load(&shop_listening) && (buy ? on != 0 : on == button && button)) {
         atomic_store(&shop_pressed, 1);
     }

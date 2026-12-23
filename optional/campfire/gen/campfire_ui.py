@@ -85,6 +85,7 @@ def pages(lang: str) -> dict[int, tuple[str, tuple[tuple[int, int], ...]]]:
     stock = f"{w['WOOD']}: {{n0}} ... {{n1}} (-{{n4}})\n{w['ARROWS']}: {{n2}} ... {{n3}} (+{{n5}})"
     still = f"{w['WOOD']}: {{n0}}\n{w['ARROWS']}: {{n2}}"
     how_many = w["HOW_MANY"]
+    short = f"{w['WOOD']}: {{n0}}   {w['ARROWS']}: {{n2}}"  # one line: a talk has three
     repair, craft = ((C_REPAIR, 1), (C_BACK, 0)), ((C_CRAFT, 1), (C_BACK, 0))
     out: dict[int, tuple[str, tuple[tuple[int, int], ...]]] = {
         P_CHANGED: (w["ITEMS_CHANGED"], ()),
@@ -92,7 +93,7 @@ def pages(lang: str) -> dict[int, tuple[str, tuple[tuple[int, int], ...]]]:
         P_UNDONE: (f"{w['NOT_REPAIRED']}: {item}\n{w['UNDONE']}", ()),
         P_CHECK_GEAR: (f"{item}\n{w['CHECK_GEAR']}", ()),
         P_TRADE: (f"{how_many}\n{still}", craft),
-        P_TRADE_CHANGED: (f"{sentences(w['STOCK_CHANGED'])[0]}\n{how_many}\n{still}", craft),
+        P_TRADE_CHANGED: (f"{sentences(w['STOCK_CHANGED'])[0]}\n{how_many}\n{short}", craft),
         P_NO_WOOD: (f"{w['NO_WOOD']}\n{still}", ()),
         P_NO_ROOM: (f"{w['NO_ROOM']}\n{still}", ()),
         P_STOCK_BUSY: (f"{w['NOT_CRAFTED']}\n{w['CHECK_STOCK']}", ()),
