@@ -197,6 +197,8 @@ int sdk_icon_compose(const char *base, const char *overlay, int category, int nu
         *overlay_png++ = 0;
         char *out_png = strchr(overlay_png, '\n');
         *out_png++ = 0;
+        /* the game takes the folder out as it starts on a profile without captured icons */
+        (void)mkdir(dest_dir, 0755);
         if (!compose(base_png, overlay_png, out_png)) {
             ZN_LOG("icon: %s not made", out_png);
         }
