@@ -19,6 +19,11 @@ The running game itself: make reload and tools/zn (the loader's developer socket
   update [--bench] [--force] [--no-install] [--app A] [--backups DIR]
                                  upstream's latest into the app: backup, update_runtime.py, install, check (and bench);
                                  any failure puts the backup back; --no-install: try it, then put the backup back
+  rehearse --top NEW --app A --zonai DIR --save SAVE --upstream DIR --work DIR
+           [--verdict pass|fail|sign|interrupt] [--play]
+                                 update on clones in one new folder, in a macOS sandbox that lets it write there alone;
+                                 the runtime's build and the check stood in for (--verdict: how they end), no game;
+                                 --play: both for real, one silent light game
   bench --a A --b B [--a-env K=V] [--b-env K=V]   A B B A on a fixed route; fails when B is slower than the noise
   new mod <name> | new script <name> [--scripts DIR]
                                  a mod (mods/<name>.c) or a script (<data>/zonai/scripts/<name>.ts) that works as is

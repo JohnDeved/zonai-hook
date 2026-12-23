@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import plistlib
+import pwd
 import re
 import subprocess
 import sys
@@ -22,6 +24,12 @@ UPSTREAM, WORK = HOME / "Developer/MacNativeGames", HOME / "Developer/TOTK_build
 
 
 DATA = HOME / "Library/Application Support/MacNativeGames/TOTK"
+
+
+PLAYER = Path(pwd.getpwuid(os.getuid()).pw_dir)  # the home folder itself, whatever HOME says (a rehearsal's is another)
+
+
+PLAYER_DATA = PLAYER / "Library/Application Support/MacNativeGames/TOTK"
 
 
 LIB_HOME = DATA / "zonai/libzonai.dylib"
@@ -54,6 +62,10 @@ MODS = mod_keys()
 
 
 LIBRARIES = {
+    "sdk",
+    "scripts",
+    *(f.stem for f in (ROOT / "mods").glob("*.c")),
+}  # the repository's own, as make builds them
 
 
 class Outcome(TypedDict):

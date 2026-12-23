@@ -173,6 +173,18 @@ upstream's checkout goes back to where it was, and the updated app is kept in th
 | `--app <app>` | another app than `/Applications/Tears of the Kingdom.app` |
 | `--backups <dir>` | another folder for the backups |
 
+To see what it would do first, `zn.py rehearse` runs the same update on clones in one new folder:
+
+```sh
+python3 tools/zn.py rehearse --top /private/tmp/zr --app <a test copy> --zonai <a copy of <data>/zonai> \
+  --save <a test save's folder> --upstream <upstream's checkout> --work <the app's work folder>
+```
+
+macOS itself holds it there (`sandbox-exec`): it can write in that folder alone, sets no preferences, registers no app,
+signals no other program and cannot read the work folder and checkout it cloned. The app's copy has an ID of its own. No
+game starts: the runtime's build and the played check are stood in for, and `--verdict fail`, `sign` or `interrupt` ends
+them badly, after which every file has to be as before. `--play` does both for real, with the light game of a check.
+
 ## Removing Zonai Hook
 
 Close the game, then:

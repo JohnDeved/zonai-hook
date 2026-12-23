@@ -42,8 +42,13 @@ class Copies(NamedTuple):
 
 
 def real() -> tuple[Path, ...]:
-    """The installation: the player's data folder and app."""
-    return (common.DATA, common.APP)
+    """The installation: the player's data folder and app, with another HOME (a rehearsal) that one's data too."""
+    return tuple(dict.fromkeys((common.DATA, common.PLAYER_DATA, common.APP)))
+
+
+def slot() -> Path:
+    """The Mac's one game slot, wherever HOME is."""
+    return common.PLAYER_DATA / SLOT
 
 
 def identity(path: Path) -> tuple[int, int] | None:
@@ -181,7 +186,7 @@ def folders(out: Path) -> dict[str, str]:
         "TOTK_ROMFS_MODS": str(out / "romfs-mods"),
         "TOTK_SHADER_CACHE": str(out / "cache"),
         "TOTK_CONTROLS": str(out / "settings/controls.txt"),
-        "TOTK_GAME_SLOT_DIR": str(common.DATA / SLOT),
+        "TOTK_GAME_SLOT_DIR": str(slot()),
     }
 
 
@@ -222,11 +227,11 @@ def strays(text: str, out: Path) -> list[str]:
         wrong.append("the save: its folder is not in the log")
     if "save" not in dict(mounts):
         wrong.append("the save's mount: not in the log")
-    data = str(common.DATA)
+    data = {str(common.DATA), str(common.PLAYER_DATA)}
     wrong += [
         f"the log names {line.strip()[:200]}"
         for line in text.splitlines()
-        if data in line and f"{data}/{SLOT}" not in line
+        if any(d in line for d in data) and str(slot()) not in line
     ]
     return wrong
 
@@ -237,7 +242,7 @@ def footprint() -> dict[str, tuple[int, int, int]]:
     for place in real():
         if place.is_dir():
             for e in entries(place):
-                if not e.is_dir(follow_symlinks=False) and not e.path.startswith(f"{common.DATA / SLOT}{os.sep}"):
+                if not e.is_dir(follow_symlinks=False) and not e.path.startswith(f"{slot()}{os.sep}"):
                     try:
                         s = e.stat(follow_symlinks=False)
                     except FileNotFoundError:  # gone since it was listed

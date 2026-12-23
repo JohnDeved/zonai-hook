@@ -98,7 +98,7 @@ class Base(unittest.TestCase):
         write(self.romfs / "manifest.tsv", "a mod")
         self.out = self.top / "out"
         self.copies = isolation.Copies(self.app, self.save, self.build, self.romfs)
-        self.enter(mock.patch.multiple(common, DATA=self.data, APP=self.real_app))
+        self.enter(mock.patch.multiple(common, DATA=self.data, PLAYER_DATA=self.data, APP=self.real_app))
         self.enter(mock.patch.dict(os.environ, {"HOME": str(self.home), "PATH": os.environ["PATH"]}, clear=True))
         quiet = {n: lambda *_a, **_k: None for n in ("write_names", "write_nodes", "write_enums", "write_gamedata")}
         self.enter(mock.patch.multiple(game, read_out=lambda *_: None, **quiet))

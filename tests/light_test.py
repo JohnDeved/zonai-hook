@@ -152,7 +152,7 @@ class Policy(unittest.TestCase):
         own = dict(os.environ)
         other = AssertionError("another program")
         with (
-            mock.patch.object(common, "DATA", data),
+            mock.patch.multiple(common, DATA=data, PLAYER_DATA=data),
             mock.patch.object(game, "run", side_effect=other),
             mock.patch.object(game.subprocess, "run", side_effect=other),
             mock.patch.object(os, "system", side_effect=other),

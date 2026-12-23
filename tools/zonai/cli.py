@@ -14,6 +14,7 @@ from zonai.game import session
 from zonai.install import install
 from zonai.isolation import Copies
 from zonai.new import new
+from zonai.rehearsal import VERDICTS, Sources, inside, rehearse
 from zonai.update import update
 from zonai.world import live_world
 
@@ -51,6 +52,17 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true")
     p.add_argument("--no-install", action="store_true")
     p.add_argument("--backups", type=Path, default=BACKUPS)
+    p = sub.add_parser("rehearse", help="the update on clones in one new folder, in a sandbox; no game without --play")
+    p.add_argument("--top", type=Path, required=True, help="the new folder (a short path)")
+    p.add_argument("--app", type=Path, required=True, help="a test copy of the app: cloned")
+    p.add_argument("--zonai", type=Path, required=True, help="an installed <data>/zonai or a copy: cloned")
+    p.add_argument("--save", type=Path, required=True, help="a test save's folder (slot_*): cloned")
+    p.add_argument("--upstream", type=Path, required=True, help="upstream's checkout: cloned, never written")
+    p.add_argument("--work", type=Path, required=True, help="the app's work folder: cloned, never written")
+    p.add_argument("--verdict", choices=VERDICTS, default="pass", help="how the stand-in for the check or install ends")
+    p.add_argument(
+        "--play", action="store_true", help="the runtime's build and the played check for real (starts a game)"
+    )
     p = sub.add_parser("world")  # make reload's own step
     p.add_argument("--app", type=Path, default=APP)
     p = sub.add_parser("new")
@@ -87,12 +99,18 @@ def main() -> None:
         app, out, upstream = sys.argv[2:5]
         bench_one(app, out, upstream, sys.argv[5:])
         sys.exit(0)
+    if sys.argv[1:2] == ["_rehearse"]:  # rehearse's own, in its sandbox
+        inside(Path(sys.argv[2]), sys.argv[3], play=sys.argv[4] == "play")
+        return
     a = parser().parse_args()
     if a.cmd == "new":
         new(a.kind, a.name, a.scripts)
         return
     if a.cmd == "world":  # beside the running game
         live_world(a.app)
+        return
+    if a.cmd == "rehearse":
+        rehearse(a.top, Sources(a.app, a.zonai, a.save, a.upstream, a.work), a.verdict, play=a.play)
         return
     if a.cmd != "bench" and game_running():
         say("a game is running: close it first", 1)

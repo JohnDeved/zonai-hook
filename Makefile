@@ -119,6 +119,7 @@ test: $(TESTS)
 	python3 -B tests/light_test.py
 	python3 -B tests/isolation_test.py
 	python3 -B tests/checks_test.py
+	python3 -B tests/rehearsal_test.py
 $(OUT)/tests/%: tests/%.c $(wildcard src/hook/*) $(API) $(wildcard src/loader/dev/watchpoint.*) $(wildcard src/sdk/*) $(wildcard mods/*.[ch]) Makefile
 	@mkdir -p $(OUT)/tests
 	xcrun clang $(CFLAGS) -g $(SAN_$*) $< $(SRC_$*) -o $@
