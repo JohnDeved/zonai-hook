@@ -819,7 +819,8 @@ def check_flowchart(game: bytes) -> dict[str, bool]:
         and all(f'"{x}"' in h for x in (*NUMBERS, *NAMES))
         and re.findall(r'"(\w+)"', h[h.index("number_paths") : h.index("static struct")]) == [*NUMBERS, *NAMES]
         and (
-            f"PAGE_CODE = {PAGE}, ANSWER_CODE = {ANSWER}, ANSWERS = {MORE_ANSWER + 1}, ANSWER_MORE = {MORE_ANSWER}" in h
+            f"PAGE_CODE = {PAGE}, ANSWER_CODE = {ANSWER}, ANSWERS = {MORE_ANSWER + 1}, ANSWER_MORE = {MORE_ANSWER}"
+            in " ".join(h.split())
         )
     )
     n = len(ev.events)
