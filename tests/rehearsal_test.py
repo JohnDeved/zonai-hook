@@ -20,7 +20,7 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tools"))
-from zonai import cli, common, isolation, rehearsal, update  # noqa: E402  (the package is found by the line above)
+from zonai import cli, common, install, isolation, rehearsal, update  # noqa: E402  (the package is found by the line above)
 from zonai.check import basic  # noqa: E402
 
 NORMAL_ID = "org.macnativegames.totk"
@@ -136,6 +136,7 @@ class Refusals(Base):
         write(self.data / "profile/slot_00/progress.sav")
         self.refused("--save", "the real", save=self.data / "profile")
         self.refused("--work", "no totk in it", work=self.base / "copies")
+        self.refused("--romfs-mods", "no manifest.tsv", romfs_mods=self.base / "copies")
         self.refused("--upstream", "no update_runtime.py", upstream=self.base / "copies")
 
     def test_no_defaults(self) -> None:
@@ -304,13 +305,14 @@ class Optional(Base):
 
     LINE = "[zonai] mods: {} of {} in, {} switched on, {} libraries (started)\n"
 
-    def whole(self, n: int, of: int, said: str, extra: tuple[str, ...] = ("entity_source",)) -> bool:
+    def whole(self, n: int, of: int, said: str, extra: tuple[str, ...] = ("entity_source",), sdk: bytes = b"x") -> bool:
         """The check that every mod is in, on such a start."""
         out = self.base / "session"
         shutil.rmtree(out, ignore_errors=True)
         names = [*sorted(common.LIBRARIES), *extra]
         for name in names:
             write(out / f"mods/{name}.dylib")
+        (out / "mods/sdk.dylib").write_bytes(sdk)
         write(out / "migrated", "1")
         text = "".join(f"[zonai] {m} in\n" for m in common.MODS) + said + self.LINE.format(n, of, n, len(names))
         checks = basic.basic_checks(text, out, loaded=True)
@@ -333,6 +335,45 @@ class Optional(Base):
                 self.assertFalse(self.whole(*case))
         self.assertFalse(self.whole(n - 1, of, "", extra=()))
         self.assertFalse(self.whole(n + 1, of + 1, there.format(1, 1), extra=()))
+
+    def test_campfire(self) -> None:
+        """An SDK with the campfire in it has a mod more; one that is not in, or not counted, fails; without it as ever."""
+        n, of = len(common.MODS) - 1, len(common.MODS)
+        there = "[zonai] entity_source: generation 1 in, 1 of 1 mods (start version)\n"
+        self.assertIn(common.CAMPFIRE.decode(), (REPO / "optional/campfire/menu.c").read_text())
+        for sdk, said, one, ok in (
+            (common.CAMPFIRE, "[zonai] campfire in\n", 1, True),
+            (common.CAMPFIRE, "[zonai] campfire in\n", 0, False),
+            (common.CAMPFIRE, "", 1, False),
+            (b"plain", "[zonai] campfire in\n", 1, False),
+            (b"plain", "", 0, True),
+        ):
+            with self.subTest(sdk=sdk, said=said, one=one):
+                self.assertEqual(self.whole(n + 1 + one, of + 1 + one, there + said, sdk=sdk), ok)
+
+    def test_campfire_kept(self) -> None:
+        """An install over an SDK with the campfire builds and places that one; over another, the ordinary; or it ends."""
+        root, mods = self.base / "checkout", self.data / "zonai/mods"
+        for name in ("sdk", "bow"):
+            write(root / f"build/mods/{name}.dylib", "ordinary")
+        made = root / "build/campfire/mods/sdk.dylib"
+        code, builds = 0, []
+
+        def run(*args: object, **_options: object) -> subprocess.CompletedProcess[str]:
+            builds.append(args)
+            write(made, common.CAMPFIRE.decode() if code == 0 else "ordinary")
+            return subprocess.CompletedProcess([], 0)
+
+        with mock.patch.multiple(install, ROOT=root, MODS_HOME=mods, run=run):
+            write(mods / "sdk.dylib", "ordinary")
+            self.assertEqual([f.parent.parent.name for f in install.built_libraries()], ["build", "build"])
+            self.assertEqual(builds, [])
+            write(mods / "sdk.dylib", common.CAMPFIRE.decode())
+            self.assertEqual(install.built_libraries(), [root / "build/mods/bow.dylib", made])
+            self.assertIn("campfire-sdk", builds[0])
+            code = 1
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                install.built_libraries()
 
     def test_names(self) -> None:
         """The check's copy has the installation's names.txt, for the optional libraries' own."""

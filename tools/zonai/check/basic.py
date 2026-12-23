@@ -7,7 +7,7 @@ import re
 from typing import TYPE_CHECKING
 
 from zonai.check.util import between
-from zonai.common import LIBRARIES, MODS
+from zonai.common import LIBRARIES, MODS, has_campfire
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -38,9 +38,11 @@ def others_in(text: str, libraries: set[str]) -> int | None:
 def basic_checks(text: str, out: Path, *, loaded: bool) -> dict[str, bool]:
     """The session: the old folder moved, the save loaded, every mod in (an optional library's too), no failure."""
     expected = [m for m in MODS if m != "ps_prompts" or (out / "romfs-mods" / ICON_FONT).is_file()]
+    inside = ["campfire"] if has_campfire(out / "mods/sdk.dylib") else []  # a second mod in the SDK's own library
+    expected += inside
     libraries = {f.stem for f in (out / "mods").glob("*.dylib")}
     others = others_in(text, libraries)
-    n, of = len(expected) + (others or 0), len(MODS) + (others or 0)
+    n, of = len(expected) + (others or 0), len(MODS) + len(inside) + (others or 0)
     summary = f"[zonai] mods: {n} of {of} in, {n} switched on, {len(libraries)} libraries (started)"
     missing = [m for m in expected if f"[zonai] {m} in" not in text]
     whole = others is not None and not missing and summary in text

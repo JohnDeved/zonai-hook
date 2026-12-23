@@ -68,6 +68,14 @@ LIBRARIES = {
 }  # the repository's own, as make builds them
 
 
+CAMPFIRE = b"Campfire menu: Rest, Repair Gear and Craft Arrows"  # its switch's title (optional/campfire/menu.c)
+
+
+def has_campfire(sdk: Path) -> bool:
+    """Whether an sdk.dylib is the optional build with the campfire's mod in it (optional/campfire/build.mk)."""
+    return sdk.is_file() and CAMPFIRE in sdk.read_bytes()
+
+
 class Outcome(TypedDict):
     """A check's outcome: passed or not, and each check."""
 

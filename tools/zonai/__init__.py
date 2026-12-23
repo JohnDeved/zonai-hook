@@ -20,7 +20,7 @@ The running game itself: make reload and tools/zn (the loader's developer socket
                                  upstream's latest into the app: backup, update_runtime.py, install, check (and bench);
                                  any failure puts the backup back; --no-install: try it, then put the backup back
   rehearse --top NEW --app A --zonai DIR --save SAVE --upstream DIR --work DIR
-           [--verdict pass|fail|sign|interrupt] [--play]
+           [--romfs-mods DIR] [--verdict pass|fail|sign|interrupt] [--play]
                                  update on clones in one new folder, in a macOS sandbox that lets it write there alone;
                                  the runtime's build and the check stood in for (--verdict: how they end), no game;
                                  --play: both for real, one silent light game

@@ -52,6 +52,7 @@ class Sources(NamedTuple):
     save: Path  # a test save's folder (slot_*)
     upstream: Path
     work: Path
+    romfs_mods: Path | None = None  # an installed <data>/mods/v143, or a copy: the campfire's files, the button icons
 
 
 def refuse(what: str) -> None:
@@ -63,7 +64,7 @@ def real_places(sources: Sources) -> dict[str, Path]:
     """What the rehearsal's folder may not be, hold or lie in."""
     return {
         **{f"the installation {p}": p for p in isolation.real()},
-        **{f"--{k}": p for k, p in sources._asdict().items()},
+        **{f"--{k}": p for k, p in sources._asdict().items() if p is not None},
         "the work folder": common.PLAYER / "Developer/TOTK_build",
         "upstream's checkout": common.PLAYER / "Developer/MacNativeGames",
         "the backups": common.PLAYER / "Developer/TOTK-backups",
@@ -105,6 +106,8 @@ def check_sources(sources: Sources) -> None:
     for name, inside in wants.items():
         if not (getattr(sources, name) / inside).exists():
             refuse(f"--{name} {getattr(sources, name)}: no {inside} in it")
+    if sources.romfs_mods is not None and not (sources.romfs_mods / "manifest.tsv").is_file():
+        refuse(f"--romfs-mods {sources.romfs_mods}: no manifest.tsv in it")
     isolation.apart("--app", sources.app)
     isolation.test_save(sources.save)
     choose(sources.save, QUICK)
@@ -184,6 +187,8 @@ def make(top: Path, sources: Sources) -> None:
     clone(sources.app, top / "Game.app")
     clone(sources.zonai, top / "home" / isolation_data() / "zonai")
     (top / "home" / isolation_data() / "zonai/dev.sock").unlink(missing_ok=True)
+    if sources.romfs_mods is not None:
+        clone(sources.romfs_mods, top / "home" / isolation_data() / "mods/v143")
     clone(sources.save, top / "save")
     clone(sources.upstream, top / "upstream")
     clone(sources.work, top / "work")
@@ -301,7 +306,7 @@ def state(top: Path) -> dict[str, str]:
     for p in (app / "Contents/Info.plist", app / "Contents/_CodeSignature/CodeResources", common.main_binary(app)):
         found[str(p.relative_to(top))] = hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else "none"
     head = run("git", "-C", top / "upstream", "rev-parse", "HEAD", quiet=True, check=True).stdout.strip()
-    return {**found, "upstream": head}
+    return {**found, "upstream": head, "campfire": str(common.has_campfire(data / "zonai/mods/sdk.dylib"))}
 
 
 def own_names(top: Path) -> list[str]:
@@ -316,7 +321,7 @@ def outer(sources: Sources) -> dict[str, tuple[int, ...]]:
     """Every file the rehearsal must not change: the installation, the sources, the app's preferences."""
     found: dict[str, tuple[int, ...]] = dict(isolation.footprint())
     prefs = common.PLAYER / "Library/Preferences"
-    files = [Path(e.path) for src in sources for e in isolation.entries(src) if e.is_file(follow_symlinks=False)]
+    files = [Path(e.path) for src in sources if src for e in isolation.entries(src) if e.is_file(follow_symlinks=False)]
     for p in [*files, *(prefs / f"{name}.plist" for name in ("org.macnativegames.totk", APP_ID))]:
         try:
             s = p.lstat()
@@ -333,6 +338,7 @@ def judge(top: Path, code: int, before: Mapping[str, str], names: list[str], *, 
     checks = {
         "the update ended as asked": passes is None or code == (0 if passes else 1),
         "the optional libraries' names are there, as they were": own_names(top) == names,
+        "the campfire is in the SDK as before, or as before not": before["campfire"] == after["campfire"],
         "the app's signature is whole": run("codesign", "--verify", "--strict", app, quiet=True).returncode == 0,
         "the app's ID is the rehearsal's": info(app).get("CFBundleIdentifier") == APP_ID,
     }
@@ -355,7 +361,7 @@ def registered(top: Path) -> bool:
 
 def rehearse(top: Path, sources: Sources, verdict: str, *, play: bool) -> None:
     """The whole rehearsal: refusals, clones, the update in its sandbox, what it left; top/rehearsal.json, the exit."""
-    sources = Sources(*(Path(os.path.realpath(p)) for p in sources))
+    sources = Sources(*(None if p is None else Path(os.path.realpath(p)) for p in sources))  # type: ignore[arg-type]
     check_top(top, sources)
     check_sources(sources)
     if play and game_running():

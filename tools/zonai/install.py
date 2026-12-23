@@ -10,7 +10,7 @@ import tarfile
 import time
 from typing import TYPE_CHECKING
 
-from zonai.common import DATA, LIB_HOME, LSREGISTER, MODS_HOME, ROOT, TEXT_END, main_binary, run, say
+from zonai.common import DATA, LIB_HOME, LSREGISTER, MODS_HOME, ROOT, TEXT_END, has_campfire, main_binary, run, say
 from zonai.world import write_world
 
 if TYPE_CHECKING:
@@ -176,6 +176,18 @@ def migrate(data: Path) -> bool:
     return True
 
 
+def built_libraries() -> list[Path]:
+    """What make built; when the installed SDK has the campfire in it, this checkout's build with it in its place."""
+    libraries = sorted((ROOT / "build/mods").glob("*.dylib"))
+    if not has_campfire(MODS_HOME / "sdk.dylib"):
+        return libraries
+    files = ("-f", "Makefile", "-f", "optional/campfire/build.mk", "OUT=build/campfire")
+    sdk = ROOT / "build/campfire/mods/sdk.dylib"
+    if run("make", *files, "campfire-sdk", cwd=ROOT).returncode or not has_campfire(sdk):
+        say("the SDK with the campfire does not build", 1)
+    return [sdk if f.name == sdk.name else f for f in libraries]
+
+
 def install(app: Path, *, remove: bool = False) -> None:
     """The loader and every library as the start versions, the loader in the app's Info.plist (remove: out)."""
     if remove:
@@ -184,9 +196,10 @@ def install(app: Path, *, remove: bool = False) -> None:
         return
     if run("make", cwd=ROOT).returncode:
         say("the library does not build", 1)
+    libraries = built_libraries()
     migrate(DATA)
     place(ROOT / "build/libzonai.dylib", LIB_HOME)
-    for f in sorted((ROOT / "build/mods").glob("*.dylib")):
+    for f in libraries:
         place(f, MODS_HOME / f.name)
     bow_icons()
     write_names(app, DATA / "zonai/names.txt")

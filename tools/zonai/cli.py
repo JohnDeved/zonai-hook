@@ -59,6 +59,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--save", type=Path, required=True, help="a test save's folder (slot_*): cloned")
     p.add_argument("--upstream", type=Path, required=True, help="upstream's checkout: cloned, never written")
     p.add_argument("--work", type=Path, required=True, help="the app's work folder: cloned, never written")
+    p.add_argument("--romfs-mods", type=Path, help="an installed <data>/mods/v143 or a copy: cloned (default: none)")
     p.add_argument("--verdict", choices=VERDICTS, default="pass", help="how the stand-in for the check or install ends")
     p.add_argument(
         "--play", action="store_true", help="the runtime's build and the played check for real (starts a game)"
@@ -110,7 +111,7 @@ def main() -> None:
         live_world(a.app)
         return
     if a.cmd == "rehearse":
-        rehearse(a.top, Sources(a.app, a.zonai, a.save, a.upstream, a.work), a.verdict, play=a.play)
+        rehearse(a.top, Sources(a.app, a.zonai, a.save, a.upstream, a.work, a.romfs_mods), a.verdict, play=a.play)
         return
     if a.cmd != "bench" and game_running():
         say("a game is running: close it first", 1)
