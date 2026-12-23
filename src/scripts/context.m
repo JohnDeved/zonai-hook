@@ -30,7 +30,8 @@
      game.later(fn)
          fn on the game's main thread at its next frame
      game.value(key, title, lo, hi, fallback)
-         a live value in the panel (as <script>.<key>): a function reading it
+         a live value in the panel (as <script>.<key>): a function reading it, its onChange(fn) told of each change
+         (switches.m)
      game.patch.prefix(name, fn), .postfix(name, fn), .hook(name, fn)
          at the top level, on a named place (data/names.txt): fn(ctx) on the game's thread there, 2000 calls a
          second at most (then it is left out); ctx.x(i), ctx.setX(i, v), ctx.ret(v) (a prefix: return v), ctx.arg(i)
@@ -413,11 +414,13 @@ static void add_others_and_values(JSValue *game, NSString *stem) {
                 [@"game.value: " stringByAppendingString:why ? why : @"no value slot left (64 for all mods)"]
             );
         }
-        return [JSValue
+        JSValue *reader = [JSValue
             valueWithObject:^double {
                 return *v;
             }
                   inContext:cx];
+        add_value_changes(reader, v);
+        return reader;
     };
 }
 
@@ -510,6 +513,7 @@ JSContext *new_context(NSString *file) {
     JSValue *game = [JSValue valueWithNewObjectInContext:cx];
     add_natives(game);
     add_events(game);
+    add_timers(game);
     add_tools(game, stem);
     add_dualsense(game);
     add_offsets(game);

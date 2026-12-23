@@ -73,6 +73,13 @@ interface ScriptSwitch {
    * time that changes, whoever turns it: the panel, tools/zn, Scripts above it (fn(false) comes then too) */
   onChange(fn: (on: boolean) => void): boolean
 }
+/** a live number of the script's (game.value): called, the number as it is now */
+interface ScriptValue {
+  (): number
+  /** at a script's top level: fn on the game's main thread with the number as the script starts, then each time it
+   * changes, whoever sets it: the panel or tools/zn. While Scripts is off nothing is told; once it is on, what changed */
+  onChange(fn: (value: number) => void): boolean
+}
 interface PatchContext {
   /** a register x0..x30 */
   x(i: number): number
@@ -259,8 +266,9 @@ interface Game {
   on(event: string, fn: (data: unknown) => void): boolean
   /** fn on the game's main thread at its next frame */
   later(fn: () => void): void
-  /** a live number in the Zonai Hook panel (as <script>.<key>): a function reading it */
-  value(key: string, title: string, lo: number, hi: number, fallback: number): () => number
+  /** at a script's top level: a live number in the Zonai Hook panel (as <script>.<key>): a function reading it, and its
+   * onChange */
+  value(key: string, title: string, lo: number, hi: number, fallback: number): ScriptValue
   /** at a script's top level: a switch of its own in the Zonai Hook panel, under Scripts (as <script>.<key>, key "on"
    * by default; saved in zonai-mods.txt; off with Scripts): a function reading it, and its onChange */
   switch(title: string, key?: string): ScriptSwitch

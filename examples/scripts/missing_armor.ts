@@ -3,6 +3,8 @@
 // soon as its piece is in the inventory, upgraded or not, and comes back when it is sold. The places are read from the
 // game's own map files through the SDK (game.item); pieces that people hand over or that shops keep behind the counter
 // are not in those, so not here. Nothing in the game is changed, and only the script's own markers go with it.
+// It is told of its switch, of "spoiler-free" (onChange) and of a loaded save (game_loaded). Only for what the game has
+// no event for, a quest's step while spoiler-free and a player not in the world yet, it looks again once a second.
 //
 // "Spoiler-free" in the panel (off at first) leaves only what is proven to need no solving: everything that belongs to a
 // quest or a puzzle goes, and everything it is not known of. For a quest not yet accepted, where the one who gives it is
@@ -10,7 +12,7 @@
 import { ACCESS } from './lib/armor_access'
 
 const COLOR = { chest: 0x28e5deff, sale: 0xffa44aff, start: 0xffffffff }
-const LOOK_AGAIN = 1000 // ms between two looks at the quests
+const LOOK_AGAIN = 1000 // ms between two looks at what no event tells of
 
 const wanted = game.switch('Missing armor on the map')
 const spoilerFree = game.value('spoiler_free', 'Missing armor: spoiler-free (0 off, 1 on)', 0, 1, 0)
@@ -117,23 +119,23 @@ const startMarker = ({ at, layer, pieces }: (typeof starts)[number]): MapOverlay
   armor: pieces.map(item => ({ ids: idsOf(item) })),
 })
 
-/** what is to be on the map now, as one word: another one, and the map is set again */
-function wish(): string {
-  if (!wanted() || (!read && !game.player.pos())) {
+/** what is to be on the map while the switch is on, as one word: another one, and the map is set again */
+function wish(free: boolean): string {
+  if (!read && !game.player.pos()) {
     // (the names are there once a save is in)
     return 'off'
   }
-  if (spoilerFree() < 0.5) {
+  if (!free) {
     return 'all'
   }
-  look()
+  readPlaces()
   return `free ${starts
     .filter(s => accepted(s.quest) === false)
     .map(s => s.quest)
     .join(' ')}`
 }
 
-function look(): void {
+function readPlaces(): void {
   if (read) {
     return
   }
@@ -150,7 +152,7 @@ function show(what: string): void {
     overlay.clear()
     return
   }
-  look()
+  readPlaces()
   const free = what !== 'all'
   const open = new Set(what.split(' ').slice(1))
   const markers = [
@@ -165,17 +167,40 @@ function show(what: string): void {
 }
 
 let shown = 'off'
-let looked = 0
+let again = 0 // the timer of the next look: there only while the switch is on and something has no event
 
-game.on('frame', () => {
-  const now = Date.now()
-  if (shown.startsWith('free') && wanted() && spoilerFree() >= 0.5 && now - looked < LOOK_AGAIN) {
-    return // (the quests, once a second)
-  }
-  looked = now
-  const what = wish()
+function put(what: string): void {
   if (what !== shown) {
     shown = what
     show(what)
   }
+}
+
+/** while the switch is on: the map as it is to be now, and a next look only where no event will say. (That one asks no
+ * switch: a change is told, and it is another look's then) */
+function look(free: boolean): void {
+  game.cancel(again)
+  const what = wish(free)
+  if (what === 'off' || (what !== 'all' && starts.length > 0)) {
+    again = game.after(LOOK_AGAIN, () => look(free))
+  }
+  put(what)
+}
+const update = (): void => look(spoilerFree() >= 0.5)
+
+wanted.onChange(on => {
+  if (on) {
+    shown = 'off' // (told anew after an install that was refused: "stop" had cleared the map)
+    update()
+  } else {
+    game.cancel(again)
+    put('off')
+  }
 })
+const updateIfOn = (): void => {
+  if (wanted()) {
+    update()
+  }
+}
+spoilerFree.onChange(updateIfOn)
+game.on('game_loaded', updateIfOn) // a save is in, or another one: the player there, its own quests

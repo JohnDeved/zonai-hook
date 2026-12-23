@@ -81,7 +81,10 @@ function take(want: boolean): boolean {
   return true
 }
 
-// once a frame: the controller given back once it is not the camera's (landed, the world standing, a menu)
+// once a frame: the controller given back once it is not the camera's (landed, the world standing, a menu). This one
+// has to be a frame handler: the world standing is that the camera's hook does not come any more, which nothing tells,
+// and it is counted in frames (a slow frame alone is no menu); it runs while the hook does not, so that a menu never
+// waits for its controller. It asks no switch
 game.on('frame', () => {
   frames++
   const why = fc.want ? notOurs(true) : 'landed'
@@ -99,6 +102,10 @@ function fly(want: boolean): void {
   fc.want = want
   if (!want) take(false)
 }
+// switched off while it flies, itself or Scripts above it: back to Link, the controller at once
+on.onChange(is => {
+  if (!is && fc.want) fly(false)
+})
 
 // landing always; no take-off while the controller is not the camera's to have (a menu: it stays the menu's)
 function toggle(): void {
@@ -313,9 +320,6 @@ const gameCam = game.upstream('g_vr_cam') + VR_CAM_GAMEPLAY
 game.patch.hook(
   'lookat_camera_update_site',
   ctx => {
-    if (fc.want && !on()) {
-      fly(false) // switched off while it flies: back to Link
-    }
     const camera = ctx.x(20)
     if (!camera || camera !== game.mem.u64(gameCam)) {
       return // only the gameplay camera

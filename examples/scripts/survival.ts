@@ -87,8 +87,9 @@ function put(m: Meter, v: number): void {
   s.level[m] = now
 }
 
-function show(): void {
-  if (!on() || menuOpen || game.event.playing()) {
+/** the meters in the HUD, while the mod is on */
+function draw(): void {
+  if (menuOpen || game.event.playing()) {
     game.hud.clear()
     return
   }
@@ -100,6 +101,15 @@ function show(): void {
       text: `${Math.round(v)}%`,
       color: v < LOW ? 'red' : COLOR[m],
     })
+  }
+}
+
+/** after an event or a command, which come while it is off too */
+function show(): void {
+  if (on()) {
+    draw()
+  } else {
+    game.hud.clear()
   }
 }
 
@@ -175,9 +185,9 @@ function hurt(): void {
   }
 }
 
-// once a second: the clock read, the meters drained or filled, kept with the slot, shown
+// once a second while it is on: the clock read, the meters drained or filled, kept with the slot, shown
 function tick(): void {
-  if (on() && game.player.actor()) {
+  if (game.player.actor()) {
     const now = clock()
     const passed = s.clock < 0 ? 0 : (now - s.clock + DAY) % DAY
     s.clock = now
@@ -189,7 +199,7 @@ function tick(): void {
     hurt()
     game.store.set('survival', 'meters', METERS.map(m => s[m].toFixed(1)).join(' '))
   }
-  show()
+  draw()
 }
 
 /** what is left of his speed with the emptier of the two meters at worst */
@@ -203,7 +213,8 @@ function slowedBy(worst: number): number {
   return worst < LOW ? 0.85 : 1
 }
 
-// four times a second: low meters slow Link (the stick scaled for a while, renewed) and slow his stamina's return
+// four times a second while it is on: low meters slow Link (the stick scaled for a while, renewed) and slow his
+// stamina's return
 function body(): void {
   const worst = Math.min(s.hunger, s.thirst)
   const tired = s.rest < VERY_LOW ? 0.8 : 1
@@ -294,16 +305,26 @@ game.on('command', line => {
 game.on('ready', () => {
   battle = game.hold.SoundCheckInBattle()
   s.clock = -1
-  const second = (): void => {
-    tick()
-    game.after(1000, second)
+})
+
+// its two timers: there only while it is on
+let nextTick = 0
+let nextBody = 0
+function second(): void {
+  tick()
+  nextTick = game.after(1000, second)
+}
+function quarter(): void {
+  body()
+  nextBody = game.after(250, quarter)
+}
+on.onChange(is => {
+  game.cancel(nextTick)
+  game.cancel(nextBody)
+  if (is) {
+    second()
+    quarter()
+  } else {
+    game.hud.clear()
   }
-  const quarter = (): void => {
-    if (on()) {
-      body()
-    }
-    game.after(250, quarter)
-  }
-  second()
-  quarter()
 })

@@ -50,7 +50,9 @@ interface Layer {
   const call: Handler = game.__node
   const raw = { state: game.node.state as Handler, stop: game.node.stop as Handler }
   const waiting: Waiting[] = []
+  const wake: Handler = game.__wake
   delete game.__node
+  delete game.__wake
   const value = (t: string): string | number | number[] => {
     if (/^-?[\d.e+-]+,-?[\d.e+-]+,-?[\d.e+-]+$/.test(t)) {
       return t.split(',').map(Number)
@@ -84,6 +86,7 @@ interface Layer {
     // oxlint-disable-next-line unicorn/no-thenable -- the API's own word since its first version: game.execute.X().then(fn)
     then(fn: Handler) {
       waiting.push({ id, fn })
+      wake(0)
     },
   })
   game.node.start = (name: string, params: Loose, owner: Loose) =>
@@ -111,25 +114,26 @@ interface Layer {
     execute: kind('seq.execute', true),
   })
 
-  // ---- timers, and the started nodes that are done: each frame ----
+  // ---- timers, and the started nodes that are done: run when the library finds the time asked for has come (timers.m),
+  // not each frame ----
   const timers = new Map<number, { at: number; fn: Handler }>()
   let next = 1
   game.after = (ms: number, fn: Handler) => {
     const id = next++
-    timers.set(id, { at: Date.now() + ms, fn })
+    const at = Date.now() + ms
+    timers.set(id, { at, fn })
+    wake(at)
     return id
   }
   game.cancel = (id: number) => {
     timers.delete(id)
   }
-  game.on('frame', () => {
-    if (timers.size > 0) {
-      const now = Date.now()
-      for (const [id, { at, fn }] of timers) {
-        if (at <= now) {
-          timers.delete(id)
-          fn()
-        }
+  const run = () => {
+    const now = Date.now()
+    for (const [id, { at, fn }] of timers) {
+      if (at <= now) {
+        timers.delete(id)
+        fn()
       }
     }
     for (let i = waiting.length - 1; i >= 0; i--) {
@@ -140,7 +144,19 @@ interface Layer {
         fn(s)
       }
     }
+  }
+  game.__due(() => {
+    try {
+      run()
+    } finally {
+      // what is left, whether one of them failed or not
+      timers.forEach(({ at }) => wake(at))
+      if (waiting.length > 0) {
+        wake(0) // a node still busy: looked at each frame till it is done
+      }
+    }
   })
+  delete game.__due
 
   // ---- small 3D math ----
   const v3 =

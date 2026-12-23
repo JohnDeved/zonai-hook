@@ -24,6 +24,8 @@ function game() {
     enums: { name: note('name'), members: note('members') },
     node: { state: note('state'), stop: note('stop') },
     __node: note('node'),
+    __due: note('due'),
+    __wake: note('wake'),
     on: () => {},
     gd: { fake: note('fake'), unfake: note('unfake') },
     mem: { __read: note('read') },

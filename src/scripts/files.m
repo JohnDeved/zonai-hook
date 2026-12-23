@@ -57,6 +57,7 @@ static void frame(void) {
         call_handlers(@"ready", @[]); /* the SDK's natives answer from here */
     }
     switches_frame();
+    timers_frame();
     call_handlers(@"frame", @[]);
     static int was_live = 1;
     const int live = scripts_live();
@@ -240,6 +241,7 @@ ZN_MOD(scripts, 2, "scripts", "JavaScript and TypeScript mods (<data>/zonai/scri
     patches_install();
     reach_install();
     switches_install();
+    timers_install();
     marks_install();
     asked_again = 0;
     if (!sdk) {

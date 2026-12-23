@@ -13,7 +13,8 @@ TypeScript and modules. Writing scripts: [your first script](../../docs/js/getti
 | File | What it does |
 | --- | --- |
 | `context.m` | the scripts' contexts and the `game` object: `game.on`, `game.later`, `game.value`, `game.modSwitch`, `game.patch`, `game.offsets`, `game.dualsense` (the DualSense handlers), `game.note`, `console.log`, and the prelude (`prelude.ts`) run in each; the events handed to the game's main thread; the Scripts switch honoured; errors reported as `<file>:<line>: <message>` |
-| `switches.m` | `game.switch` and its `onChange`: the loader's slots compared with what each script was told, in C, once a frame on the game's main thread; JavaScript runs only for a change, the start and Scripts going off among them; nothing after a "stop" |
+| `switches.m` | `game.switch` and its `onChange`, and `game.value`'s `onChange`: the loader's slots compared with what each script was told, in C, once a frame on the game's main thread; JavaScript runs only for a change, the start and Scripts going off among them; nothing after a "stop" |
+| `timers.m` | when `game.after`'s timers and a started node's `then` run: the soonest of all scripts compared with the clock, in C, once a frame; JavaScript (`prelude.ts`) runs only once it is due |
 | `input.m` | `game.pad` (the controller taken, read with its analog triggers, buttons held back), `game.input.free` and `active`, `game.prompts.onDraw`, `game.buttons` and `game.keys`, `game.keep` (objects kept across installs, as JSON in the loader's kept memory, written at `ZN_STOP`), and the `key`, `tick` and `command` events |
 | `marks.m` | `game.marks`: dots and polygons over the picture, checked, every script's kept by its name and handed to the loader as the library's one set |
 | `zonai_inputs.inc` | `zonai.h`'s button and key names for `game.buttons` and `game.keys`, made by `tools/gen/docs.py` (`make docs`) |

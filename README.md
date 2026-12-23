@@ -41,16 +41,15 @@ A script, saved into `<data>/zonai/scripts/where.ts` while the game runs (`<data
 
 ```ts
 const every = game.value("seconds", "Where: a note every (s)", 5, 600, 60);
-let last = 0;
 
-game.on("frame", () => {
-  const now = Date.now() / 1000;
+function note() {
+  game.after(every() * 1000, note); // the next one
   const pos = game.player.pos();
-  if (pos && now - last >= every()) {
-    last = now;
+  if (pos) {
     game.note(`Link at ${pos.map((v) => v.toFixed(0)).join(", ")}`);
   }
-});
+}
+game.on("ready", note);
 ```
 
 A C mod (`mods/cart_surf.c`, shortened): two sites on named places in the game's code, swapped in with `make reload`:

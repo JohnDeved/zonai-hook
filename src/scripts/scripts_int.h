@@ -18,6 +18,7 @@ enum {
     SIGNATURE = 8192,      /* the scripts' names and times */
     JS_STACK = 256 * 1024, /* the stack JavaScriptCore is given room for, at least */
     SWITCHES = 8,          /* game.switch: the loader's add_switch takes 8 a library */
+    NUMBERS = 64,          /* game.value's told of changes: as many as the loader has values */
     OTHERS = 16,           /* game.modSwitch: other mods' switches read, all scripts */
 };
 
@@ -117,12 +118,20 @@ void scripts_game_thread(void);
 void scripts_hud_clear(void); /* context.m: every script's rows of the HUD out */
 extern int game_calls;
 
-/* switches.m: game.switch: a script's part of game; onChange's functions told what changed (each frame, the game's main
-   thread), and no more once "stop" is said (before its handlers: the command thread) */
+/* switches.m: game.switch: a script's part of game; a game.value's onChange, put on its reader; onChange's functions
+   told what changed (each frame, the game's main thread), and no more once "stop" is said (before its handlers: the
+   command thread) */
 void switches_install(void);
 void add_switches(JSValue *game, NSString *stem);
+void add_value_changes(JSValue *reader, const double *v);
 void switches_frame(void);
 void switches_stop(int unloading);
+
+/* timers.m: when the preludes' timers run: a script's part of game (taken away by the prelude), and those due run (each
+   frame, the game's main thread) */
+void timers_install(void);
+void add_timers(JSValue *game);
+void timers_frame(void);
 
 /* marks.m: game.marks, dots and polygons over the picture: installed, a script's part of game, the switch looked at (each
    frame, the scripts' thread), all taken out (stopping: any thread) */

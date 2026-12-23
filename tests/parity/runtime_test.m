@@ -7,7 +7,8 @@
       a thread of their own), marks over the picture: several scripts' as one set, refusals, whose go with what.
    3. a script's own switches told as they change, turned through the loader's own store (switch_store.m): the start, the
       panel's and tools/zn's way, Scripts above them, from inside a call, an install, one refused, an unload.
-   4. examples/scripts/dragon_routes.ts and missing_armor.ts as they are, beside another owner's markers and the search's armor batch: what it
+   4. a script's values told as they change, and its timers: run when due, no JavaScript in between (scripts/timers.ts).
+   5. examples/scripts/dragon_routes.ts and missing_armor.ts as they are, beside another owner's markers and the search's armor batch: what it
       hands to the renderer's interface (checked by check.ts against the prepared data when there is some), its switch,
       the renderer out and in again, a script deleted, everything unloaded: its own markers go, nobody else's; and armor
       had from the start, acquired, sold.
@@ -435,14 +436,18 @@ static void host_make(void) {
     host.shape_marks = h_shape_marks_;
 }
 
+static const Lib *running; /* whose frame handler runs now */
+
 static void frames(int n) {
     for (int i = 0; i < n; i++) {
         @autoreleasepool {
             for (int l = 0; l < LIBS; l++) {
+                running = &lib[l];
                 for (int k = 0; lib[l].in && k < lib[l].frames; k++) {
                     lib[l].frame[k]();
                 }
             }
+            running = NULL;
             for (;;) {
                 pthread_mutex_lock(&queue_lock);
                 const int any = nqueued > 0;
@@ -819,9 +824,11 @@ static void gameplay(const char *scripts_lib) {
 /* ---- 3: a script's own switches told as they change (scripts/switches.ts) ---- */
 static int heard; /* how much of what the script said was looked at */
 
+static NSString *speaker = @"test_switches"; /* the script's list */
+
 /* what the script said since the last look: exactly these, " | " between them */
 static void hears(const char *what, const char *want) {
-    NSArray<NSString *> *said = told_of(@"test_switches")[@"said"];
+    NSArray<NSString *> *said = told_of(speaker)[@"said"];
     said = said ? said : @[];
     const NSUInteger from = MIN((NSUInteger)heard, said.count);
     NSString *new = [[said subarrayWithRange:NSMakeRange(from, said.count - from)] componentsJoinedByString:@" | "];
@@ -954,7 +961,98 @@ static void switch_events(const char *scripts_lib) {
     [NSFileManager.defaultManager removeItemAtPath:file error:nil];
 }
 
-/* ---- 4: the examples, over the renderer's own library ---- */
+/* ---- 4: its values told as they change, its timers (scripts/timers.ts) ---- */
+#define SIZE(n) "size " n " number " n " called | second " n
+
+static int clock_asked(void) {
+    command("timers asked");
+    frames(1);
+    return [told_of(@"test_asked")[@"asked"] intValue];
+}
+
+static void values_told(void) {
+    const int bad = bad_notes;
+    *value_of("timers.size") = 30;
+    hears("a value set: not on the thread that sets it", "");
+    frames(1);
+    hears("each function once, at the next frame", SIZE("30"));
+    check("the one that fails: a red note", bad_notes == bad + 1);
+    *value_of("timers.size") = 40;
+    *value_of("timers.size") = 30;
+    *value_of("timers.silent") = 1;
+    frames(5);
+    hears("there and back between two frames, one only read: nothing", "");
+    store_turn("scripts", 0);
+    frames(2);
+    hears("Scripts off: the switch alone", "switch false");
+    *value_of("timers.other") = 1;
+    frames(5);
+    hears("a value set then: not told", "");
+    store_turn("scripts", 1);
+    frames(5);
+    hears("on: the switch, then what changed", "switch true | other 1");
+}
+
+static void timers_run(void) {
+    const int asked = clock_asked();
+    frames(200);
+    check("a timer that waits: no JavaScript for it in 200 frames", clock_asked() == asked);
+    const int bad = bad_notes;
+    command("timers set");
+    frames(5);
+    hears("not due yet", "");
+    usleep(150000);
+    frames(3);
+    hears("due: in order, one that fails none of the others' matter", "100, fails | 100");
+    check("a red note for it", bad_notes == bad + 1);
+    usleep(2000000);
+    frames(3);
+    hears("the later one, and none that was taken back", "2000");
+    command("timers one");
+    frames(1);
+    store_turn("scripts", 0);
+    frames(1);
+    usleep(60000);
+    frames(5);
+    hears("Scripts off: it waits", "switch false");
+    store_turn("scripts", 1);
+    frames(1);
+    hears("on: at the first frame, after its switch is told", "switch true | one");
+}
+
+static void values_and_timers(const char *scripts_lib) {
+    speaker = @"test_timers";
+    heard = 0;
+    put(@"timers.ts", own_script(@"timers.ts"));
+    Lib *l = load(6, scripts_lib);
+    frames(5);
+    hears("they start: ready, the switch, how each value stands", "ready | switch true | " SIZE("20") " | other 0");
+    NSDictionary *refused = told_of(@"test_refused");
+    check("a function only, at the top level only", [refused[@"what"] length] && [refused[@"late"] length]);
+    values_told();
+    timers_run();
+
+    /* an install that is refused: told again; then an unload */
+    ((void (*)(void))dlsym(l->image, "zn_save"))();
+    *value_of("timers.size") = 50;
+    frames(3);
+    hears("stopped: nothing after it", "stop false");
+    void (*due)(void *) = delayed.fn;
+    delayed.fn = NULL;
+    due(delayed.arg);
+    frames(3);
+    hears("they stay: told how all stand", "switch true | " SIZE("50") " | other 1");
+    unload(l);
+    *value_of("timers.size") = 60;
+    @autoreleasepool {
+        l->frame[0]();
+    }
+    hears("unloaded: stop, and no more", "stop true");
+    [NSFileManager.defaultManager removeItemAtPath:[NSString stringWithFormat:@"%s/data/scripts/timers.ts", folder]
+                                             error:nil];
+}
+
+/* ---- 5: the examples, over the renderer's own library ---- */
 static NSMutableArray<NSDictionary *> *handed; /* what reached the renderer's interface: {fn, owner, text} */
 static const ZNBulkMarkers *real; /* the library's own functions, behind the spies */
 
@@ -1011,7 +1109,16 @@ static int fake_string(const char *path, char *out) {
 
 static _Atomic int in_world;
 
+/* how often the armor's example asked for the player or a quest's step (the renderer asks for the player too: in its own
+   frame, on its own thread) */
+static _Atomic int looked;
+
+static void count_look(void) {
+    atomic_fetch_add(&looked, pthread_main_np() && !(running && running->surface));
+}
+
 static int fake_pos(float *xyz) {
+    count_look();
     xyz[0] = xyz[1] = xyz[2] = 0;
     return atomic_load(&in_world);
 }
@@ -1020,6 +1127,7 @@ static _Atomic(const char *) quest_step; /* the riddle's, NULL: not to be read *
 static const char *riddle;               /* a quest with a chest of armor whose giver's place is known */
 
 static int fake_enum(const char *path, char *out) {
+    count_look();
     const char *step = strncmp(path, "Step_", 5) == 0 && strcmp(path + 5, riddle) == 0 ? atomic_load(&quest_step) : NULL;
     snprintf(out, SDK_NAME, "%s", step ? step : "");
     return step != NULL;
@@ -1087,6 +1195,19 @@ static void put_example(NSString *name) {
     put([NSString stringWithFormat:@"%@.%@", name, extension], example_text(name));
 }
 
+/* 200 frames, then what is due after a second: the example asks for the player or a quest at most so often */
+static void idle(const char *when, int most) {
+    atomic_store(&looked, 0);
+    frames(200);
+    usleep(1050000);
+    frames(3);
+    const int n = atomic_load(&looked);
+    if (n > most) {
+        printf("missing_armor: %s: %d questions\n", when, n);
+    }
+    check("nothing asked in between", n <= most);
+}
+
 /* missing_armor.ts: two pieces had from the start, one of them upgraded twice; one acquired; one sold */
 static void armor_example(Lib **scripts, const char *scripts_lib, const Lib *bulk) {
     atomic_store(&worn[0], "Armor_006_Head"); /* the Zora Helm as found */
@@ -1104,9 +1225,17 @@ static void armor_example(Lib **scripts, const char *scripts_lib, const Lib *bul
                                                       "  Armor_702_Head: { is: 'free', basis: 'the files prove it is not' },\n"
                                                       "}"]);
     }
+    atomic_store(&looked, 0);
     till_loaded_again(scripts, 6, scripts_lib);
     check("no save in yet: nothing put on the map", !state_of("missing_armor").markers);
+    const int asked = atomic_load(&looked);
+    frames(200);
+    printf("missing_armor: the player looked for %d times, then %d in 200 frames\n", asked, atomic_load(&looked) - asked);
+    check("the player looked for as it starts (told of its switch, of the value), then not each frame",
+          asked > 0 && asked <= 3 && atomic_load(&looked) - asked <= 1);
+    const int slot = 0;
     atomic_store(&in_world, 1);
+    host.emit("game_loaded", &slot, sizeof slot);
     frames(3);
     State all = state_of("missing_armor"); /* (no reading in between: what was had is left out from the first picture) */
     printf("missing_armor: %d places, %d of them had already\n", all.markers, all.hidden);
@@ -1135,8 +1264,39 @@ static void armor_example(Lib **scripts, const char *scripts_lib, const Lib *bul
     store_turn("missing_armor.on", 1);
     frames(2);
     check("and back", state_of("missing_armor").markers == all.markers);
+    store_turn("scripts", 0);
+    frames(2);
+    check("Scripts off: gone too", !state_of("missing_armor").markers);
+    store_turn("scripts", 1);
+    frames(2);
+    check("Scripts on: back", state_of("missing_armor").markers == all.markers);
+    idle("every place shown", 0);
     atomic_store(&worn[0], "Armor_006_Head");
     usleep(700000);
+}
+
+/* the scripts' folder changed: they are installed again. The armor's example with its switch off, then on with no save
+   in and none told of */
+static void armor_again(Lib **scripts, const char *scripts_lib) {
+    const int all = state_of("missing_armor").markers;
+    store_turn("missing_armor.on", 0);
+    frames(2);
+    put(@"other.ts", [own_script(@"other.ts") stringByAppendingString:@"\n"]);
+    till_loaded_again(scripts, 7, scripts_lib);
+    check("installed again, switched off: nothing", !state_of("missing_armor").markers);
+    idle("switched off", 0);
+    store_turn("missing_armor.on", 1);
+    frames(2);
+    check("switched on: all of it", state_of("missing_armor").markers == all);
+    atomic_store(&in_world, 0);
+    put(@"other.ts", [own_script(@"other.ts") stringByAppendingString:@"\n\n"]);
+    till_loaded_again(scripts, 6, scripts_lib);
+    check("installed again, no player: nothing yet", !state_of("missing_armor").markers);
+    atomic_store(&in_world, 1);
+    usleep(1050000);
+    frames(3);
+    check("the player there, no load told: within a second", state_of("missing_armor").markers == all);
+    idle("shown", 0);
 }
 
 static int count_in(NSString *text, NSString *what) {
@@ -1167,7 +1327,8 @@ static void spoilers(void) {
 
     atomic_store(&quest_step, NULL);
     *value_of("missing_armor.spoiler_free") = 1;
-    NSString *t = spoiler_free();
+    frames(1);
+    NSString *t = last_text("missing_armor");
     const int free_ = armor_open + made; /* for sale and always there, and the one the list has as free */
     check("on: only what is proven free", state_of("missing_armor").markers == free_);
     check("the quest's step not to be read: no start, nothing in its place", !count_in(t, @"Quest start"));
@@ -1185,6 +1346,30 @@ static void spoilers(void) {
                                                                   && state_of("missing_armor").markers == free_ + 1);
         check("where the giver stands", count_in(t, start) == 1);
     }
+    idle("spoiler-free: the one quest, once a second", 2); /* (a look due as it begins, and one after a second) */
+    store_turn("missing_armor.on", 0);
+    frames(2);
+    check("switched off: nothing left", !state_of("missing_armor").markers);
+    idle("spoiler-free, switched off", 0);
+    store_turn("missing_armor.on", 1);
+    frames(2);
+    check("on: spoiler-free from its first picture", [last_text("missing_armor") isEqualToString:t]);
+    store_turn("scripts", 0);
+    frames(2);
+    check("Scripts off: nothing left", !state_of("missing_armor").markers);
+    idle("Scripts off", 0);
+    store_turn("scripts", 1);
+    frames(2);
+    check("Scripts on: the same", [last_text("missing_armor") isEqualToString:t]);
+    atomic_store(&quest_step, "Step01"); /* another save, the quest begun in it */
+    const int slot = 1;
+    host.emit("game_loaded", &slot, sizeof slot);
+    frames(2);
+    check("a save loaded: its quests at once", !count_in(last_text("missing_armor"), @"Quest start"));
+    atomic_store(&quest_step, "Ready");
+    host.emit("game_loaded", &slot, sizeof slot);
+    frames(2);
+    check("and back", [last_text("missing_armor") isEqualToString:t]);
     NSString *line = nil;
     for (NSString *row in [t componentsSeparatedByString:@"\n"]) {
         line = [row hasSuffix:@"\tQuest start"] ? row : line;
@@ -1213,7 +1398,8 @@ static void spoilers(void) {
     check("complete: the same", !count_in(t, @"Quest start") && state_of("missing_armor").markers == free_);
     check("nobody else's changed", state_of("other.camp").markers == 2 && real->count() == 2);
     *value_of("missing_armor.spoiler_free") = 0;
-    t = spoiler_free();
+    frames(1);
+    t = last_text("missing_armor");
     check("off again: as before", [t isEqualToString:all]);
 }
 
@@ -1358,6 +1544,7 @@ static void example(const char *scripts_lib, const char *bulk_lib, const char *w
           state_of("other.camp").markers == 2 && real->count() == 2 && says(bulk, "1 of 2 markers hidden"));
 
     armor_example(&scripts, scripts_lib, bulk);
+    armor_again(&scripts, scripts_lib);
     spoilers();
 
     /* unloaded */
@@ -1385,6 +1572,7 @@ int main(int argc, char **argv) {
         quest_marker(argv[1]);
         gameplay(argv[1]);
         switch_events(argv[1]);
+        values_and_timers(argv[1]);
         example(argv[1], argv[2], argv[5]);
         printf("the scripts' runtime: %d checks, %d failed\n", checks, failures);
         return failures != 0;

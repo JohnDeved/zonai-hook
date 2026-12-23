@@ -40,29 +40,27 @@ Save this as `<data>/zonai/scripts/hello.js` while the game runs:
 // hello.js: Link's position in a note every 30 seconds.
 console.log("hello.js is in");
 
-let last = 0;
-game.on("frame", () => {
-  const now = Date.now() / 1000;
-  if (now - last < 30) {
-    return;
-  }
-  last = now;
+function note() {
+  game.after(30 * 1000, note); // the next one
   const pos = game.player.pos();
   if (pos) {
     game.note(`Link at ${pos.map((v) => v.toFixed(0)).join(", ")}`);
   }
-});
+}
+game.on("ready", note);
 ```
 
-`console.log` writes a line to the log. The `"frame"` handler runs once a frame; `game.player.pos()` is one of the
-SDK's natives and returns `[x, y, z]`, or `undefined` while there is no player (before a save is loaded); `game.note`
-shows a line over the game.
+`console.log` writes a line to the log. `"ready"` comes once, at the script's first frame; `game.after` runs a function
+once so many milliseconds have passed, so `note` asks for its own next turn, and nothing of the script runs in between.
+`game.player.pos()` is one of the SDK's natives and returns `[x, y, z]`, or `undefined` while there is no player (before
+a save is loaded); `game.note` shows a line over the game. There is a `"frame"` event too, once a frame: for what really
+changes each frame, not for waiting, and not for asking a switch or a value, whose `onChange` tells of a change.
 
 ## Seeing it run
 
 Within a second of saving, the loader's green note for the install shows at the bottom of the game window
-(`Zonai installed again: scripts gen 2 · ...`), and then the first note with Link's position: `last` starts at 0, so
-the handler's first frame shows one. Another follows every 30 seconds.
+(`Zonai installed again: scripts gen 2 · ...`), and then the first note with Link's position, at the
+script's first frame. Another follows every 30 seconds.
 
 The log, `<data>/zonai/zonai.log`, has the library's lines:
 
@@ -105,20 +103,21 @@ value as it is now:
 
 ```js
 const every = game.value("seconds", "Hello: a note every (s)", 5, 600, 30);
+let next = 0;
 
-let last = 0;
-game.on("frame", () => {
-  const now = Date.now() / 1000;
-  if (now - last < every()) {
-    return;
-  }
-  last = now;
+function note() {
+  game.cancel(next);
+  next = game.after(every() * 1000, note);
   const pos = game.player.pos();
   if (pos) {
     game.note(`Link at ${pos.map((v) => v.toFixed(0)).join(", ")}`);
   }
-});
+}
+every.onChange(note);
 ```
+
+Its `onChange` calls `note` with the number at the script's first frame, then each time the player changes it: a new
+time counts at once.
 
 The panel (key 9; [using the mods](../using.md)) lists it on its Values page with its title, under the scripts
 library. Its key is the script's name and the value's: `hello.seconds`. A change is kept in
@@ -136,24 +135,20 @@ is left out with a note):
 ```ts
 // hello.ts: Link's position and the Keese Wings in the pouch, in a note every so many seconds.
 const every: () => number = game.value("seconds", "Hello: a note every (s)", 5, 600, 30);
-let last = 0;
 
 function where(pos: Vec3): string {
   return pos.map((v) => v.toFixed(0)).join(", ");
 }
 
-game.on("frame", (): void => {
-  const now = Date.now() / 1000;
-  if (now - last < every()) {
-    return;
-  }
-  last = now;
+function note(): void {
+  game.after(every() * 1000, note); // the next one
   const pos = game.player.pos();
   const wings: number = game.pouch.count("Item_Enemy_18");
   if (pos) {
     game.note(`Link at ${where(pos)}, ${wings} Keese Wings`);
   }
-});
+}
+game.on("ready", note);
 ```
 
 The types are taken out when the file loads; they are not checked there. The editor checks them.
@@ -194,19 +189,15 @@ export function where(pos: Vec3): string {
 import { where } from "./lib/format";
 
 const every = game.value("seconds", "Hello: a note every (s)", 5, 600, 30);
-let last = 0;
 
-game.on("frame", () => {
-  const now = Date.now() / 1000;
-  if (now - last < every()) {
-    return;
-  }
-  last = now;
+function note(): void {
+  game.after(every() * 1000, note); // the next one
   const pos = game.player.pos();
   if (pos) {
     game.note(`Link at ${where(pos)}`);
   }
-});
+}
+game.on("ready", note);
 ```
 
 A module runs once for each script that imports it, in that script's context: two scripts importing one module each

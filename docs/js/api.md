@@ -23,7 +23,7 @@ numbers and errors. A first script: [your first script](getting-started.md); Typ
 | `game.pouch.items(category)` | a pouch category's items as objects | handlers, patches |
 | `game.on(event, fn)` | `fn` on each event, on the game's main thread | a script's top level |
 | `game.later(fn)` | `fn` on the game's main thread at its next frame | anywhere |
-| `game.value(key, title, lo, hi, fallback)` | a live number in the Zonai Hook panel | a script's top level |
+| `game.value(key, title, lo, hi, fallback)`, its `onChange(fn)` | a live number in the Zonai Hook panel, and `fn` told of its changes | a script's top level |
 | `game.patch.hook` / `after` / `prefix` / `postfix(place, fn)` | `fn` at a named place in the game's code | a script's top level |
 | `game.switch(title, key)`, its `onChange(fn)` | a switch of the script's own in the Zonai Hook panel, and `fn` told of its changes | a script's top level |
 | `game.modSwitch(key)` | another mod's switch, read | a script's top level |
@@ -48,8 +48,8 @@ A script's code runs in three places, and what it may call depends on which:
 
 | Where | Runs | May call |
 | --- | --- | --- |
-| the top level | once, while the scripts library installs | `game.on`, `game.patch.*`, `game.value`, `game.switch` and its `onChange`, `game.dualsense.onSlope` / `onOff` (only here), `game.later`, `game.after` / `game.cancel`, `game.note`, `console.*` |
-| handlers (`game.on`, including `"frame"`; a switch's `onChange`), `game.later` functions and timers (`game.after`) | the game's main thread, between a frame's draw and calc (their JavaScript on the scripts' own thread while it waits) | everything but the registrations |
+| the top level | once, while the scripts library installs | `game.on`, `game.patch.*`, `game.value` and `game.switch`, their `onChange`, `game.dualsense.onSlope` / `onOff` (only here), `game.later`, `game.after` / `game.cancel`, `game.note`, `console.*` |
+| handlers (`game.on`, including `"frame"`; a switch's or a value's `onChange`), `game.later` functions and timers (`game.after`) | the game's main thread, between a frame's draw and calc (their JavaScript on the scripts' own thread while it waits) | everything but the registrations |
 | patch functions (`game.patch.*`) and DualSense handlers | whichever thread reaches the place (their JavaScript on the scripts' own thread while it waits) | the "(any thread)" natives (`game.mem` too), `game.enum`, `game.pouch.items`, `game.dualsense.slope`, `game.later`, `game.after`, `game.note`, `console.*` |
 
 **Register at the top level; call the game in handlers.** At the game's start, the SDK library and the scripts library
@@ -66,18 +66,15 @@ main thread with `game.later`. [Threads](../threads.md) has the why.
 ```ts
 // the top level: what the script registers
 const every = game.value("seconds", "Example: a note every (s)", 5, 600, 60);
-let last = 0;
 
-game.on("frame", () => {
-  // a handler: the game's main thread, every native
-  const now = Date.now() / 1000;
-  if (now - last >= every()) {
-    last = now;
-    const wings = game.pouch.count("Item_Enemy_18");
-    const bows = game.pouch.items(game.enum.PouchCategory.Bow).length;
-    game.note(`${wings} Keese Wings, ${bows} bows`);
-  }
-});
+function count(): void {
+  // a handler, then a timer: the game's main thread, every native
+  game.after(every() * 1000, count); // the next one
+  const wings = game.pouch.count("Item_Enemy_18");
+  const bows = game.pouch.items(game.enum.PouchCategory.Bow).length;
+  game.note(`${wings} Keese Wings, ${bows} bows`);
+}
+game.on("ready", count);
 
 game.patch.prefix("pouch_add", () => {
   // a patch: the "(any thread)" natives here, the others through game.later
@@ -390,6 +387,19 @@ game.on("pouch_changed", (e) => {
 });
 ```
 
+**Told of its changes.** `onChange(fn)` of that same function takes `fn(value)`, as a switch's does ([below](#switches)):
+for a script that shows something by the number, with no `"frame"` handler or timer that asks each time.
+
+```ts
+const size = game.value("size", "Example: how large", 10, 100, 20);
+size.onChange((v) => game.marks.set("dot", [{ at: [0, 0], size: v }]));
+```
+
+The first call is at the script's first frame, after its `"ready"` handlers and its switches' `onChange`, with the
+number as it is; then one for each change, at the next frame, whoever made it (the panel, `tools/zn value`), never twice
+the same. While Scripts is off nothing is told: once it is on, the number if it is another one. After `"stop"` nothing
+more is told. At a script's top level, as often as wanted.
+
 ## Switches
 
 `game.switch(title, key = "on")` gives the script a switch of its own and returns a function reading it. It works only
@@ -611,6 +621,10 @@ const ahead = add(at, scale(dir(yaw, 0), 10)); // 10 m ahead, level
 `game.after(ms, fn)` runs `fn` on the game's main thread once `ms` milliseconds have passed, to about a frame; it
 returns an id that `game.cancel(id)` takes back. `fn` runs where natives work, like a handler; a timer set at a
 script's top level starts counting at once. Timers stop with the scripts when they install again.
+
+While no timer is due nothing runs: the library compares the soonest one with the clock in C, once a frame, and calls
+JavaScript when its time has come. So a function that asks for its own next turn is the way to do something every so
+often. A `"frame"` handler that compares `Date.now()` runs its JavaScript each frame for the same.
 
 ```ts
 const id = game.after(5000, () => game.note("five seconds"));

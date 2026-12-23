@@ -54,8 +54,8 @@ const inc = (): string => {
   ].join('\n')
 }
 
-function examples(): void {
-  const out = path.join(root, 'build/scripts')
+/** the example scripts as plain JavaScript, into the folder out (made anew) */
+export function examples(out: string): number {
   rmSync(out, { recursive: true, force: true })
   const files = globSync('examples/scripts/{*,lib/*}.ts', { cwd: root })
   for (const file of files.filter(f => !f.endsWith('.d.ts'))) {
@@ -66,7 +66,7 @@ function examples(): void {
   for (const data of globSync('examples/scripts/lib/*-data.js', { cwd: root })) {
     cpSync(path.join(root, data), path.join(out, 'lib', path.basename(data)))
   }
-  console.log(`${files.length} example files -> build/scripts`)
+  return files.length
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -79,6 +79,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } else {
     writeFileSync(path.join(root, INC), current)
     console.log(INC)
-    examples()
+    console.log(`${examples(path.join(root, 'build/scripts'))} example files -> build/scripts`)
   }
 }
