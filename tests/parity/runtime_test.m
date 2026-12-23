@@ -1403,6 +1403,120 @@ static void spoilers(void) {
     check("off again: as before", [t isEqualToString:all]);
 }
 
+/* ---- 6: dragon_positions.ts: the game data's dragons, a look a second ---- */
+static struct {
+    _Atomic int minute, step; /* the in-game clock; how far they have flown */
+    _Atomic int gone;         /* 1: no such game data */
+    _Atomic int asked;
+} dragon;
+
+static int fake_vec3(const char *path, float *xyz) {
+    static const char *const PATHS[] = {"Dragon_Fire_Pos", "Dragon_Ice_Pos", "Dragon_Electric_Pos"};
+    atomic_fetch_add(&dragon.asked, 1);
+    for (int i = 0; i < 3 && !atomic_load(&dragon.gone); i++) {
+        if (strcmp(path, PATHS[i]) == 0) {
+            xyz[0] = (float)(1000 * (i + 1) + atomic_load(&dragon.step));
+            xyz[1] = i == 2 ? -400 : 300;
+            xyz[2] = -500;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static ZNNode *clock_begin(const char *name) {
+    return strstr(name, "GetCurrentTime") ? (ZNNode *)&dragon : NULL;
+}
+
+static int clock_params(const char *name, ZNNodeParam *out, int most) {
+    if (!strstr(name, "GetCurrentTime") || most < 2) {
+        return -1;
+    }
+    out[0] = (ZNNodeParam){.name = "Hour", .type = ZN_NODE_INT, .dir = ZN_NODE_OUT};
+    out[1] = (ZNNodeParam){.name = "Minute", .type = ZN_NODE_INT, .dir = ZN_NODE_OUT};
+    return 2;
+}
+
+static int clock_run(ZNNode *k, uint64_t owner) {
+    (void)k;
+    (void)owner;
+    return 1;
+}
+
+static int clock_int(const ZNNode *k, const char *param, int *v) {
+    (void)k;
+    const int now = atomic_load(&dragon.minute);
+    *v = strcmp(param, "Hour") == 0 ? now / 60 : now % 60;
+    return 1;
+}
+
+static void clock_end(ZNNode *k) {
+    (void)k;
+}
+
+/* a look later, minutes on and metres flown */
+static State dragons_after(int minutes, int metres) {
+    atomic_fetch_add(&dragon.minute, minutes);
+    atomic_fetch_add(&dragon.step, metres);
+    usleep(1050000);
+    frames(3);
+    return state_of("dragon_positions");
+}
+
+static void dragons_asked_for(void) {
+    *value_of("dragon_positions.show") = 1;
+    frames(2);
+    check("asked for: three markers", state_of("dragon_positions").markers == 3);
+    NSString *t = last_text("dragon_positions");
+    check("Naydra on the surface where the game data has it", count_in(t, @"\n2005.000\t300.000\t-500.000\t1\t") == 1);
+    check("Farosh in the Depths", count_in(t, @"\n3005.000\t-400.000\t-500.000\t2\t") == 1);
+    check("each by its name", count_in(t, @"Dinraal") == 1 && count_in(t, @"Naydra") == 1 && count_in(t, @"Farosh") == 1);
+    check("a second on: still three", dragons_after(1, 5).markers == 3);
+    check("and moved", count_in(last_text("dragon_positions"), @"\n2010.000\t") == 1);
+    check("old: gone", dragons_after(10, 0).markers == 0);
+    check("moving again: back", dragons_after(1, 5).markers == 3);
+    atomic_store(&dragon.gone, 1);
+    check("no such game data: gone, no error", dragons_after(1, 5).markers == 0 && !bad_notes);
+    atomic_store(&dragon.gone, 0);
+    check("there again: back", dragons_after(1, 5).markers == 3);
+}
+
+/* the ways to turn it off, each: nothing on the map, nothing asked */
+static void dragons_off(void) {
+    static const char *const WAYS[] = {"dragon_positions.on", "scripts"};
+    for (int i = 0; i < 3; i++) {
+        double *show = value_of("dragon_positions.show");
+        i < 2 ? store_turn(WAYS[i], 0) : (void)(*show = 0);
+        frames(3);
+        check("off: gone from the map", !state_of("dragon_positions").markers);
+        const int asked = atomic_load(&dragon.asked);
+        check("off: still gone, the game not asked", !dragons_after(1, 5).markers && atomic_load(&dragon.asked) == asked);
+        i < 2 ? store_turn(WAYS[i], 1) : (void)(*show = 1);
+        frames(3);
+        check("on: back", state_of("dragon_positions").markers == 3);
+    }
+}
+
+static void dragon_positions(Lib **scripts, const char *scripts_lib) {
+    static void *nodes[sizeof(ZNNodes) / sizeof(void *)];
+    ZNNodes clock = {.begin = clock_begin, .run = clock_run, .get_int = clock_int, .end = clock_end, .params = clock_params};
+    for (size_t i = 0; i < sizeof nodes / sizeof *nodes; i++) {
+        void *e = ((void **)&clock)[i];
+        nodes[i] = e ? e : (void *)(uintptr_t)nobody;
+    }
+    lib[1] = (Lib){.in = 1, .surface = "nodes", .table = nodes, .entries = sizeof nodes / sizeof *nodes};
+    ((void **)(uintptr_t)lib[0].table)[N_gd_get_vec3] = (void *)(uintptr_t)fake_vec3;
+    bad_notes = 0;
+    put_example(@"lib/dragons");
+    put_example(@"dragon_positions");
+    till_loaded_again(scripts, 5, scripts_lib);
+    check("installed, not asked for: nothing on the map, the game not asked",
+          !dragons_after(1, 5).markers && !atomic_load(&dragon.asked) && !calls_of("set", "dragon_positions"));
+    dragons_asked_for();
+    dragons_off();
+    check("nobody else's touched", state_of("other.camp").markers == 2 && real->count() == 2 && !bad_notes);
+}
+
 static void example(const char *scripts_lib, const char *bulk_lib, const char *world) {
     static void *table[NNATIVES];
     memcpy(table, STUBS, sizeof table);
@@ -1546,9 +1660,11 @@ static void example(const char *scripts_lib, const char *bulk_lib, const char *w
     armor_example(&scripts, scripts_lib, bulk);
     armor_again(&scripts, scripts_lib);
     spoilers();
+    dragon_positions(&scripts, scripts_lib);
 
     /* unloaded */
     unload(scripts);
+    check("the dragons' markers with them", !state_of("dragon_positions").markers);
     check("the scripts out: none of theirs left", !state_of("other.camp").markers && !state_of("missing_armor").markers);
     check("the armor stays", real->count() == 2 && says(bulk, "markers 1:"));
     unload(bulk);

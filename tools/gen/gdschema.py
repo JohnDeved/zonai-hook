@@ -33,6 +33,13 @@ ROOT = Path(__file__).resolve().parents[2]
 LIST = r"GameData/GameDataList\.Product\.\d+\.byml\.zs"
 SOURCES = re.compile(r"(AI|AISchedule|AS|Component|Event|Game|GameParameter|Logic|Sequence|System)/")
 CATALOGS = ("actors.txt", "locations.txt", "nodes.txt", "messages.txt")  # data/game's other lists (catalogs.py first)
+# names no file says, found for hashes the files do have (DragonMgrParam's GameDataHashPos and GameDataHashDir): taken
+# only where the list has their hash
+FOUND = (
+    *(f"Dragon_{d}_{v}" for d in ("Electric", "Fire", "Ice") for v in ("Dir", "Pos")),
+    "Dragon_Light_Dir",
+    "Dragon_Light_Pos_For_Map",
+)
 TOKEN = re.compile(rb"[A-Za-z_][A-Za-z0-9_]{1,63}")
 STRING = re.compile(rb"[A-Za-z][A-Za-z0-9_.\[\]]{4,95}")  # a name with its dots and indices, from its first letter
 DOTTED = re.compile(rb"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
@@ -84,7 +91,7 @@ def load(rom: romfs.Rom) -> dict[int, Entry]:
 
 def words(rom: romfs.Rom, main: Path | None) -> set[bytes]:
     """Every word and dotted string the game's files have (main's too): candidate names and name parts."""
-    out: set[bytes] = set()
+    out: set[bytes] = {name.encode() for name in FOUND}
     blobs = [rom.read(p) for p in sorted(rom.files) if SOURCES.match(p)]
     if main and main.is_file():
         blobs.append(main.read_bytes())

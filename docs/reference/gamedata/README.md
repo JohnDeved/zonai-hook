@@ -2,7 +2,7 @@
 
 # Game data
 
-The game data list's values named so far: 17154. A name is kept only when the game's own hashes
+The game data list's values named so far: 17162. A name is kept only when the game's own hashes
 confirm it (tools/gen/gdschema.py). How to read and write them: [game data by path](../../sdk/gamedata.md).
 
 | Page | Values |
@@ -20,4 +20,4 @@ confirm it (tools/gen/gdschema.py). How to read and write them: [game data by pa
 | [String64](String64.md) | 13 |
 | [String64Array](String64Array.md) | 1 |
 | [UInt](UInt.md) | 5 |
-| [Vector3](Vector3.md) | 7 |
+| [Vector3](Vector3.md) | 15 |

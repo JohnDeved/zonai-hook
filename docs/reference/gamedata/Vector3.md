@@ -2,8 +2,16 @@
 
 # Game data: Vector3
 
-7 values.
+15 values.
 
+- `Dragon_Electric_Dir`
+- `Dragon_Electric_Pos`
+- `Dragon_Fire_Dir`
+- `Dragon_Fire_Pos`
+- `Dragon_Ice_Dir`
+- `Dragon_Ice_Pos`
+- `Dragon_Light_Dir`
+- `Dragon_Light_Pos_For_Map`
 - `OpeningZeldaSpawnPos`
 - `OpeningZeldaSpawnRot`
 - `SafePos_ForPlayerWarp`
