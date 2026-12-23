@@ -34,12 +34,13 @@ PICK, CRAFT_REQUEST = -7321, -7322  # Repair Gear and Craft Arrows: asked again 
 # numbers (-7311, -7302): its SDK repaired the equipped weapon and traded without a word
 BUSY, DONE = -7323, -7324  # answered: its windows are up; over, back to the menu
 PAGE, ANSWER = -7400, -7500  # a page of pages.h asked for (PAGE - its number), and what was chosen in it (ANSWER - it)
+CHECKS = 5  # pages asked for in one go: seen in the game, 10 checks in a row work and the 11th ends the whole event
 WAIT, TRIES = 8, 3  # frames between two questions, and questions in a row without an answer before it gives up
 ASK_WAIT = 6  # frames the event waits for the switch's answer before its menu (none: the game's own talk)
 # ---- the mod's pages (pages.h): the game's talks with values it reads as it draws them ----
 # scratch of the game's shops and messages, never saved (SaveFileIndex -1; Shop_ScrapResultSub is, so it is not here)
 NUMBERS = (
-    *("SimpleIntForMessage2", "SimpleIntForMessage3", "Shop_ExpectSelectNum", "Shop_PlacedItemStockNum"),
+    *("SimpleIntForMessage2", "SimpleIntForMessage3", "WellCollectionReward", "Shop_PlacedItemStockNum"),
     *("Shop_SelectItemIndex", "Shop_SelectItemPrice", "Shop_SelectItemStockNum", "Shop_TradeItemNum"),
     *("Shop_TradeItemPaymentMaterialNum", "Shop_TradeItemPaymentMaterialTotalNum", "Shop_TradeItemPrice"),
 )
@@ -365,7 +366,7 @@ def page_text(text: str) -> bytes:
 def choice_texts(lang: str) -> dict[int, str]:
     """The mod's choices' texts."""
     w = WORDS[lang]
-    items = {c: f"{{s{i}}}  {{n{2 * i}}}/{{n{2 * i + 1}}}" for i, c in enumerate(ITEMS)}
+    items = {c: f"{{s{i}}} {{n{2 * i}}}/{{n{2 * i + 1}}}" for i, c in enumerate(ITEMS)}
     return {
         **items,
         C_MORE: w["MORE"].replace("\u2026", "...") if lang not in {"ja", "ko", "cn", "tw"} else w["MORE"],
@@ -542,8 +543,10 @@ class Menu:
         talks = {p: self.page(p, told) for p in shows}
         nxt = self.signal_set(0, self.say(off, back))
         for _ in range(TRIES):
-            for p in reversed(shows):
+            for i, p in reversed(list(enumerate(shows))):
                 nxt = self.signal_is(PAGE - p, nxt, talks[p])
+                if i and i % CHECKS == 0:  # the event ends when it has too many checks to make at once
+                    nxt = ev.add_action("GameSystemActor", "EventWait", {"IsWaitEnd": True, "Frames": 1}, nxt)
             nxt = self.pause(self.signal_is(BUSY, self.signal_is(DONE, nxt, done), top))
         ev.events[top].next = nxt
         return top
@@ -777,6 +780,14 @@ SCENARIOS: list[tuple[str, list[int], Mod, list[str]]] = [  # what, the picks, t
 ]
 
 
+def checks_in_a_row(ev: evfl.Evfl, at: int) -> int:
+    """The most game data checks the event makes from here before it waits or does anything else."""
+    e = ev.events[at]
+    if e.kind != evfl.SWITCH or not uses(ev, e, "EventQueryIsGameDataInt"):
+        return 0
+    return 1 + max(checks_in_a_row(ev, c) for _, c in e.cases)
+
+
 def c_pages(header: str) -> list[int]:
     """Every page pages.h can ask for, from its own enum."""
     at: dict[str, int] = {}
@@ -823,6 +834,7 @@ def check_flowchart(game: bytes) -> dict[str, bool]:
             in " ".join(h.split())
         )
     )
+    out["never more than 8 checks in one go"] = max(checks_in_a_row(ev, i) for i in range(len(ev.events))) <= 8
     n = len(ev.events)
     out["every next and case an event"] = all(
         (e.next == evfl.NONE or e.next < n) and all(c < n for _, c in e.cases) for e in ev.events

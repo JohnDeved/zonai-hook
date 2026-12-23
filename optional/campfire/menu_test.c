@@ -47,7 +47,7 @@ typedef struct {
     char name[NAMES][SDK_NAME];
 } Values;
 
-static const Values values_of_the_game = {{0, 0, -1, 0, -1, 0, 0, 0, 0, 0, 0}, {"", "", "", ""}};
+static const Values values_of_the_game = {{0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0}, {"", "", "", ""}};
 static Values values_now, values_late;
 
 /* the game's own values are where they were */

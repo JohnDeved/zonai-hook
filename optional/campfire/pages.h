@@ -44,7 +44,7 @@ enum {
 static const char *const number_paths[NUMBERS] = {
     "SimpleIntForMessage2",
     "SimpleIntForMessage3",
-    "Shop_ExpectSelectNum",
+    "WellCollectionReward",
     "Shop_PlacedItemStockNum",
     "Shop_SelectItemIndex",
     "Shop_SelectItemPrice",
