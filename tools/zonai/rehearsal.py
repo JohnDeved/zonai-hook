@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import plistlib
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -169,10 +170,33 @@ def settle_links(top: Path, moved: Mapping[Path, Path]) -> None:
             refuse(f"{link} goes to {aim}")
 
 
+def rehomed(value: Any, top: Path) -> Any:  # noqa: ANN401 (a plist's values)
+    """A plist's value with every path into the player's home one in the rehearsal's folder."""
+    if isinstance(value, dict):
+        return {k: rehomed(v, top) for k, v in value.items()}
+    if isinstance(value, list):
+        return [rehomed(v, top) for v in value]
+    if isinstance(value, str) and str(common.PLAYER) in value:
+        return value.replace(str(common.PLAYER), str(top / "elsewhere"))
+    return value
+
+
+def alone(top: Path) -> None:
+    """The end when a file of the clones is another's too, or their app or checkout names the player's home."""
+    for e in isolation.entries(top):
+        if e.is_file(follow_symlinks=False) and e.stat(follow_symlinks=False).st_nlink != 1:
+            refuse(f"{e.path} is another file too")
+    for path in (top / "Game.app/Contents/Info.plist", top / "upstream/.git/config"):
+        if path.is_file() and str(common.PLAYER).encode() in path.read_bytes():
+            refuse(f"{path} names {common.PLAYER}")
+    if (top / "upstream/.git/worktrees").exists():
+        refuse("upstream's clone has the real checkout's worktrees")
+
+
 def own_app(app: Path, top: Path) -> None:
     """The app's copy with an ID, a loader and build folders of its own, signed again."""
     path = app / "Contents/Info.plist"
-    d = plistlib.loads(path.read_bytes())
+    d = rehomed(plistlib.loads(path.read_bytes()), top)  # as where new shaders go
     d["CFBundleIdentifier"] = APP_ID
     d["CFBundleName"] = d["CFBundleDisplayName"] = "Zonai rehearsal"
     d["MNGSourceRepo"], d["MNGWorkFolder"] = str(top / "upstream"), str(top / "work")
@@ -200,6 +224,7 @@ def make(top: Path, sources: Sources) -> None:
         clone(sources.romfs_mods, top / "home" / isolation_data() / "mods/v143")
     clone(sources.save, top / "save")
     clone(sources.upstream, top / "upstream")
+    shutil.rmtree(top / "upstream/.git/worktrees", ignore_errors=True)  # its records of the real checkout's others
     clone(sources.work, top / "work")
     (top / "checkout").mkdir()
     for item in ROOT.iterdir():
@@ -207,6 +232,7 @@ def make(top: Path, sources: Sources) -> None:
             clone(item, top / "checkout" / item.name)
     settle_links(top, {sources.upstream: top / "upstream", sources.work: top / "work", ROOT: top / "checkout"})
     own_app(top / "Game.app", top)
+    alone(top)
 
 
 def environment(top: Path) -> dict[str, str]:

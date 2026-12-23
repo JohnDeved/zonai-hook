@@ -76,8 +76,7 @@ class Base(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    @staticmethod
-    def make_app(app: Path) -> Path:
+    def make_app(self, app: Path) -> Path:
         """An app that names the real loader, checkout and work folder."""
         write(app / "Contents/Info.plist")
         plist = {
@@ -85,6 +84,8 @@ class Base(unittest.TestCase):
             "CFBundleExecutable": "Game",
             "MNGWorkFolder": "/real/work",
             "MNGSourceRepo": "/real/repo",
+            "MNGContributionFolder": f"{self.player}/Documents/contribution",
+            "Deep": [{"a": f"file://{self.player}/x"}],
             "LSEnvironment": {"DYLD_INSERT_LIBRARIES": "/real/lib", "OTHER": "1"},
         }
         (app / "Contents/Info.plist").write_bytes(plistlib.dumps(plist))
@@ -190,6 +191,39 @@ class Clones(Base):
         self.assertEqual(d["LSEnvironment"]["OTHER"], "1")
         self.assertEqual(subprocess.run(["codesign", "--verify", "--strict", app], check=False).returncode, 0)
         self.assertEqual((self.sources.app / "Contents/Info.plist").read_bytes(), before)
+
+    def test_home(self) -> None:
+        """No path into the player's home is left in it, wherever it is."""
+        app = self.base / "own.app"
+        rehearsal.clone(self.sources.app, app)
+        rehearsal.own_app(app, self.top)
+        d = common.info(app)
+        self.assertNotIn(str(self.player), repr(d))
+        self.assertTrue(d["MNGContributionFolder"].startswith(f"{self.top}/"))
+        self.assertTrue(d["Deep"][0]["a"].startswith(f"file://{self.top}/"))
+
+    def test_alone(self) -> None:
+        """A clone that shares a file, names the home, or knows the real checkout's worktrees ends it."""
+        app = self.make_app(self.top / "Game.app")
+        rehearsal.own_app(app, self.top)
+        write(self.top / "upstream/.git/config", "[remote]\n")
+        rehearsal.alone(self.top)
+
+        def refused(said: str) -> None:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+                rehearsal.alone(self.top)
+            self.assertIn(said, out.getvalue())
+
+        shared = self.top / "shared"
+        os.link(self.sources.work / "totk/venv/python", shared)
+        refused("is another file too")
+        shared.unlink()
+        write(self.top / "upstream/.git/config", f"url = {self.player}/x")
+        refused("names")
+        write(self.top / "upstream/.git/config", "[remote]\n")
+        write(self.top / "upstream/.git/worktrees/other/gitdir")
+        refused("worktrees")
 
     def test_links(self) -> None:
         """A link into a source goes to its clone; one elsewhere in the home ends it; the tools' stay."""
