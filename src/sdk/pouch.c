@@ -444,6 +444,50 @@ static void move_tags(int c, const Seen *was, const Seen *now) {
     }
 }
 
+/* A repair raises a life, which otherwise tells another item of the same kind (pair_worth, follow). The one place and
+   life the campfire announces is taken as the same item once it reads so; the main thread's, forgotten after RAISE_NS.
+ */
+static const uint64_t RAISE_NS = ZN_S(5);
+
+static struct {
+    int on, category, index, life;
+    uint64_t at;
+} raised;
+
+void pouch_raised(int category, int index, int life) {
+    raised.on = has_life(category) && index >= 0 && index < LIVES;
+    raised.category = category;
+    raised.index = index;
+    raised.life = life;
+    raised.at = zn_now_ns();
+}
+
+/* the last read (and the place's tags) at the repaired life, when this read has it there */
+static void raise_known(int c, Seen *was, const Seen *now) {
+    const int i = raised.index;
+    if (!raised.on || raised.category != c) {
+        return;
+    }
+    if (now->read_ns - raised.at > RAISE_NS) {
+        raised.on = 0;
+        return;
+    }
+    if (!was->known || i >= was->n || i >= now->n || now->at[i].life != raised.life
+        || !same_kind(&was->at[i], &now->at[i])) {
+        return;
+    }
+    raised.on = 0;
+    was->at[i].life = raised.life;
+    os_unfair_lock_lock(&tags->lock);
+    for (int k = 0; k < TAGS; k++) {
+        Tag *t = &tags->t[k];
+        if (t->index == i && t->category == c && same_kind(&t->item, &now->at[i])) {
+            t->item.life = raised.life;
+        }
+    }
+    os_unfair_lock_unlock(&tags->lock);
+}
+
 /* ---- once a frame: the dirty and due categories read, compared, their tags moved ---- */
 static Seen fresh; /* the frame's read (the main thread's) */
 
@@ -463,6 +507,7 @@ static void look_at(int c, uint64_t now_ns) {
     if (was->known && has_life(c)) {
         changes(c, was, &fresh);
     }
+    raise_known(c, was, &fresh);
     if (tagged(c)) {
         move_tags(c, was, &fresh);
     }
@@ -699,7 +744,10 @@ int pouch_init(const ZNHost *h) {
 
 /* Unlike pouch.list, leave room for every line, even at the last slot of a full material pouch. */
 int sdk_pouch_material_page(int first, int *next, char *rows) {
-    enum { PAGE = SDK_TEXT / (SDK_NAME + 16) };
+    enum {
+        PAGE = SDK_TEXT / (SDK_NAME + 16)
+    };
+
     *next = -1;
     rows[0] = 0;
     if (sdk_loading() || first < 0 || first >= PLACES) {

@@ -98,9 +98,11 @@ void entities_frame(void);          /* once a frame, on the game's main thread: 
 /* ---- pouch.c: pouch_item, the tags (pouch_tag) ---- */
 int pouch_init(const ZNHost *h);
 void pouch_dirty(int category); /* the game's setters touched it: read it at the next frame */
-void pouch_frame(void);         /* once a frame: the touched and due categories read, compared, tags moved */
-void pouch_load_started(void);  /* the tags off while a save loads */
-void pouch_loaded(void);        /* the slot's tags from the store (at game_loaded) */
+/* the campfire repairs a place: its life is about to read as life, so its tags stay on it (the main thread) */
+void pouch_raised(int category, int index, int life);
+void pouch_frame(void);        /* once a frame: the touched and due categories read, compared, tags moved */
+void pouch_load_started(void); /* the tags off while a save loads */
+void pouch_loaded(void);       /* the slot's tags from the store (at game_loaded) */
 
 /* ---- nodes.c ---- */
 /* the schema (<data>/zonai/nodes.txt, tools/gen/nodes.py): the classes read, or -1 */

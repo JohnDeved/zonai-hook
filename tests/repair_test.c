@@ -6,8 +6,8 @@
 static int slot = 7, now = 7, maximum = 15, loading, writes, dirty, missing;
 static enum GearKind kind;
 static uint64_t actor = 33, player = 9;
-static RepairWeapon row = {7, 7, 0, 0, 100, 12, "Weapon_Sword_101", "Item_Ore_D", "None"};
-static RepairWeapon twin = {4, 15, 9, 0, 100, 9, "Weapon_Sword_101", "Item_Ore_B", "None"};
+static RepairWeapon row = {7, 7, 0, 0, 100, 12, "Weapon_Sword_101", "Item_Ore_D", "None", 1};
+static RepairWeapon twin = {4, 15, 9, 0, 100, 9, "Weapon_Sword_101", "Item_Ore_B", "None", 1};
 
 struct ZNNode {
     int x;
@@ -108,6 +108,49 @@ int sdk_gd_set_int(const char *p, int v) {
 void pouch_dirty(int c) {
     assert(c == gear_types[kind].category);
     dirty++;
+}
+
+void pouch_raised(int c, int i, int life) {
+    assert(c == gear_types[kind].category && i == 7 && life == 15);
+}
+
+/* an item that is not equipped: its own place only, its maximum the table's, never the equipped one instead */
+static void stowed(void) {
+    RepairPlan plan;
+    const RepairWeapon original = row, other = twin;
+    assert(repair_limits("/nonexistent") == -1 && !repair_limit("Weapon_Sword_101"));
+    slot = 4; /* the twin, whole, in hand */
+    actor = 33;
+    now = maximum = 15;
+    assert(!repair_choose(&plan, kind, 7)); /* no maximum known */
+    assert(repair_limits("data/game/durability.txt") > 200 && repair_limit("Weapon_Sword_101") == 15);
+    assert(!repair_target(&plan, kind, 7) && !repair_choose(&plan, kind, 4) && !repair_choose(&plan, kind, -1));
+    row.extra = kind == BOW_GEAR ? 0 : 2;
+    strcpy(row.effect, kind == BOW_GEAR ? "RapidFire" : "None");
+    assert(!repair_choose(&plan, kind, 7));
+    row = original;
+    assert(repair_choose(&plan, kind, 7) && plan.stowed && plan.maximum == 15 && plan.before.index == 7);
+    assert(!memcmp(&row, &original, sizeof row) && !writes);
+    slot = 7; /* taken in hand meanwhile */
+    assert(repair_store(&plan) == REPAIR_REFUSED && !writes);
+    slot = 4;
+    assert(repair_choose(&plan, kind, 7));
+    row.life = 6;
+    assert(repair_store(&plan) == REPAIR_REFUSED && !writes);
+    row.life = 7;
+    assert(repair_choose(&plan, kind, 7) && repair_store(&plan) == REPAIR_PENDING && writes == 1);
+    assert(repair_check(&plan, 0) == REPAIR_REFUSED); /* not to be read yet */
+    row.life = 15;
+    assert(repair_check(&plan, 0) == REPAIR_STORED);
+    assert(repair_store(&plan) == REPAIR_REFUSED && writes == 1); /* once */
+    assert(repair_revert(&plan) && writes == 2);
+    row.life = 7;
+    assert(repair_reverted(&plan));
+    assert(!memcmp(&twin, &other, sizeof twin) && slot == 4);
+    row = original;
+    slot = 7;
+    now = 7;
+    writes = 0;
 }
 
 int main(void) {
@@ -270,6 +313,11 @@ int main(void) {
         row.life = 7;
         assert(repair_reverted(&plan) && writes == 2 && dirty == 2);
         assert(!memcmp(&other, &twin, sizeof twin));
+    }
+    for (kind = MELEE; kind < GEAR_COUNT; ++kind) {
+        row = original;
+        writes = dirty = 0;
+        stowed();
     }
     puts("repair guards passed (offline)");
     return 0;

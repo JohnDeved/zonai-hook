@@ -1,21 +1,27 @@
 #!/usr/bin/env python3.14
-"""Build a private campfire event overlay for equipped gear and five-arrow bundles.
+"""Build a private campfire overlay: the event (Rest, Repair Gear, Craft Arrows), its talks, the texts the shop screen
+shows for it, and the campfires' own goods: an arrow bundle for a bundle of wood, as the game's shops keep theirs.
 Only run with explicit source and output directories."""
+
 from __future__ import annotations
 
 import argparse
+import re
 import struct
 import sys
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/re"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "re"))  # romfs.py, layout.py, msbt.py, evfl.py
+import byml
 import evfl
 import layout
 import msbt
 import romfs
 import romfs_mod
+from words import WORDS
 
 FLOWCHART = "Event/EventFlow/DmF_SY_Camp.101.bfevfl.zs"  # EventFlowFileEntry: DmF_SY_Camp's current version
 MESSAGES = "EventFlowMsg/DmF_SY_Camp.msbt"
@@ -24,30 +30,92 @@ PROMPT_LABEL = "0099"  # "Use Campfire": mods/campfire.c gives the prompt this l
 # game's own: the prompt keeps its label in a short game data string, and a longer one was cut there)
 OLD_PROMPT_LABELS = ("Zonai_UseCampfire",)  # an earlier install's prompt label, taken out with this one
 MESSAGE_ID = "EventFlowMsg/DmF_SY_Camp:"
-SIGNAL = "SimpleIntForMessage"  # game data the event and mods/campfire.c talk through
-REQUEST = -7311  # SimpleIntForMessage while the event waits for a repair (mods/campfire.c's REQUEST)
+SIGNAL = "Goron_MiniGame_PayedFee"  # game data the event and menu.c talk through: only the Gorons' mini games' events
+# use it, the game's code never does (re/event_signal.py). SimpleIntForMessage is written by every cell of the shop screen
+# (menu.c's enum has the same numbers)
 ASK, ON_ANSWER = -7310, -7309  # the event's question whether its menu is on, the mod's answer while switched on
-WAIT = 10  # frames the event waits for the mod's answer (it answers the next frame, the game applies it the one after)
+PICK, CRAFT_REQUEST = -7321, -7322  # Repair Gear and Craft Arrows: asked again every few frames. Not an earlier build's
+# numbers (-7311, -7302): its SDK repaired the equipped weapon and traded without a word
+BUSY, DONE = -7323, -7324  # answered: its windows are up; over, back to the menu
+PAGE, ANSWER = -7400, -7500  # a page of pages.h asked for (PAGE - its number), and what was chosen in it (ANSWER - it)
+CHECKS = 5  # pages asked for in one go: seen in the game, 10 checks in a row work and the 11th ends the whole event;
+# a wait of one frame does not part them, the WAIT between two questions does (a repair is asked about for minutes)
+WAIT, TRIES = 8, 3  # frames between two questions, and questions in a row without an answer before it gives up
 ASK_WAIT = 6  # frames the event waits for the switch's answer before its menu (none: the game's own talk)
-CRAFT_REQUEST, CRAFTED, NO_WOOD, NO_ROOM = -7302, -7303, -7304, -7305  # Craft Arrows: asked, and mods/campfire.c's
-# answers (a wood made into 5 arrows by the game's pouch, no wood, no room for 5 more arrows)
+# ---- the mod's pages (pages.h): the game's talks with values it reads as it draws them ----
+# scratch of the game's shops and messages, never saved (SaveFileIndex -1; Shop_ScrapResultSub is, so it is not here)
+NUMBERS = (
+    *("SimpleIntForMessage2", "SimpleIntForMessage3", "WellCollectionReward", "Shop_PlacedItemStockNum"),
+    *("Shop_SelectItemIndex", "Shop_SelectItemPrice", "Shop_SelectItemStockNum", "Shop_TradeItemNum"),
+    *("Shop_TradeItemPaymentMaterialNum", "Shop_TradeItemPaymentMaterialTotalNum", "Shop_TradeItemPrice"),
+)
+NAMES = (
+    "Shop_SelectItemName",
+    "Shop_ScrapResultMain",
+    "Shop_TradeItemPaymentMaterial",
+    "MyHomeBuilder_Shop_SelectItemName",
+)
+P_CONFIRM, P_BARRED, P_CHANGED, P_REPAIRED, P_NOTHING, P_UNDONE, P_CHECK_GEAR = 0, 4, 10, 11, 13, 14, 15
+P_TRADE, P_TRADE_CHANGED, P_NO_WOOD, P_NO_ROOM, P_STOCK_BUSY = 16, 17, 18, 19, 20
+P_CRAFTED, P_NOT_CRAFTED, P_CHECK_STOCK = 21, 22, 23
+C_BACK, C_REPAIR, C_CRAFT = 2211, 2212, 2213  # choices' labels
+# ---- what the shop screen shows (shop.h) ----
+SHOP_MESSAGES = "LayoutMsg/ShopMenu_00.msbt"
+SHOP_PARAM = "Component/ShopParam/Zonai_Campfire.game__component__ShopParam.bgyml"
+FIRES = ("FireWood", "FireWoodFromBundle", "FireWoodFromBundleBurnedByBoostedFire")
+FIRE_PACKS = tuple(f"Pack/Actor/{fire}.pack.zs" for fire in FIRES)
+GOODS, PAYMENT = "Obj_ArrowBundle_A_01", "Obj_FireWoodBundle"  # "Arrow x5" as Beedle sells it, a wood bundle
+YIELD, COST = 5, 1  # craft.h's
+ROOM = 4096  # more memory than a file's growth itself, for what the game makes of it
+
+
+def sentences(text: str) -> list[str]:
+    """A text's sentences: the game breaks its talks' lines itself, one to a line."""
+    return [t.strip() for t in re.findall(r"[^.\u3002]+[.\u3002]?", text) if t.strip()]
+
+
+def pages(lang: str) -> dict[int, tuple[str, tuple[tuple[int, int], ...]]]:
+    """Each page: its text ({nK}: number K, {sK}: item name K) and its choices (label, answer), Back last.
+
+    Only signs the game's own texts have: no arrow, no number sign.
+    """
+    w = WORDS[lang]
+    item, fused = "{s0} ({n0})", "{s0} + {s1} ({n0})"
+    worn, whole = f"{w['DURABILITY']}: {{n1}} ... {{n2}}", w["FREE"]
+    stock = f"{w['WOOD']}: {{n0}} ... {{n1}} (-{{n4}})\n{w['ARROWS']}: {{n2}} ... {{n3}} (+{{n5}})"
+    still = f"{w['WOOD']}: {{n0}}\n{w['ARROWS']}: {{n2}}"
+    how_many = w["HOW_MANY"]
+    short = f"{w['WOOD']}: {{n0}}   {w['ARROWS']}: {{n2}}"  # one line: a talk has three
+    repair, craft = ((C_REPAIR, 1), (C_BACK, 0)), ((C_CRAFT, 1), (C_BACK, 0))
+    out: dict[int, tuple[str, tuple[tuple[int, int], ...]]] = {
+        P_CHANGED: (w["ITEMS_CHANGED"], ()),
+        P_NOTHING: (f"{w['NOT_REPAIRED']}: {item}\n{w['NOTHING']}", ()),
+        P_UNDONE: (f"{w['NOT_REPAIRED']}: {item}\n{w['UNDONE']}", ()),
+        P_CHECK_GEAR: (f"{item}\n{w['CHECK_GEAR']}", ()),
+        P_TRADE: (f"{how_many}\n{still}", craft),
+        P_TRADE_CHANGED: (f"{sentences(w['STOCK_CHANGED'])[0]}\n{how_many}\n{short}", craft),
+        P_NO_WOOD: (f"{w['NO_WOOD']}\n{still}", ()),
+        P_NO_ROOM: (f"{w['NO_ROOM']}\n{still}", ()),
+        P_STOCK_BUSY: (f"{w['NOT_CRAFTED']}\n{w['CHECK_STOCK']}", ()),
+        P_CRAFTED: (f"{w['CRAFTED']}\n{stock}", ()),
+        P_NOT_CRAFTED: (f"{w['NOT_CRAFTED']}: {w['NOTHING']}\n{still}", ()),
+        P_CHECK_STOCK: (w["CHECK_STOCK"], ()),
+    }
+    for f, name in enumerate((item, fused)):
+        out[P_CONFIRM + f] = (f"{name}\n{worn}\n{whole}", repair)
+        out[P_CONFIRM + f + 2] = (f"{name[:-1]}, {w['EQUIPPED']})\n{worn}\n{whole}", repair)
+        out[P_REPAIRED + f] = (f"{w['REPAIRED']}: {name}\n{worn}\n{whole}", ())
+    for k, why in enumerate(("FULL", "MASTER", "EXTRA", "DURABILITY_BONUS", "BONUS", "UNKNOWN")):
+        out[P_BARRED + k] = (f"{item}\n{w[why]}", ())
+    return out
+
+
+def page_label(page: int) -> str:
+    """A page's message label."""
+    return f"Zonai_Campfire_P{page:02d}"
+
+
 NEVER_MIND = 1003  # the event's own "Never mind." (EventFlowMsg/DmF_SY_Camp 1003)
-GEAR_CHOICES = (2003, 2004, 2005)
-GEAR_REQUESTS = (REQUEST, -7313, -7314)
-GEAR_LABELS = {
-    "en": ("Melee weapon", "Bow", "Shield"),
-    "de": ("Nahkampfwaffe", "Bogen", "Schild"),
-    "fr": ("Arme de mêlée", "Arc", "Bouclier"),
-    "es": ("Arma cuerpo a cuerpo", "Arco", "Escudo"),
-    "it": ("Arma da mischia", "Arco", "Scudo"),
-    "nl": ("Slagwapen", "Boog", "Schild"),
-    "pt": ("Arma corpo a corpo", "Arco", "Escudo"),
-    "ru": ("Оружие ближнего боя", "Лук", "Щит"),
-    "ja": ("近接武器", "弓", "盾"),
-    "ko": ("근접 무기", "활", "방패"),
-    "cn": ("近战武器", "弓", "盾"),
-    "tw": ("近戰武器", "弓", "盾"),
-}
 CHOICES = (2000, 2001, 2002)  # Rest, Repair Gear, Craft Arrows
 REST, REPAIR, CRAFT, LEAVE = range(4)  # the menu's choices, by EventQueryTalkChoice4's answer
 
@@ -269,10 +337,51 @@ def number_tag(name: str) -> bytes:
     return struct.pack("<5H", 0x0E, 2, 14, 2 + len(raw) + 4, len(raw)) + raw + b"\xff\xff\x00\xcd"
 
 
+def screen_texts(lang: str) -> dict[str, bytes]:
+    """The shop screen's texts of ours by label: a repair's durability and cost (shop.h's shop_details)."""
+    w = WORDS[lang]
+    hits = [number_tag(NUMBERS[i])[:-2] + b"\x01\xcd" for i in (0, 1)]  # as the screen's own numbers end
+    none = re.split(r"\s*[:\uff1a]\s*", w["FREE"])[-1]
+    return {
+        "Zonai_Campfire_Durability": raw_text(w["DURABILITY"]),
+        "Zonai_Campfire_Hits": hits[0] + "/".encode("utf-16-le") + hits[1] + b"\0\0",
+        "Zonai_Campfire_HitsLeft": hits[0] + b"\0\0",
+        "Zonai_Campfire_Cost": raw_text(w["COST"]),
+        "Zonai_Campfire_CostNone": raw_text(none[:1].upper() + none[1:]),
+    }
+
+
+def name_tag(name: str) -> bytes:
+    """The game's tag for an item's name by the actor name in a game data string in a talk ({2.11})."""
+    raw = name.encode("utf-16-le")
+    return struct.pack("<5H", 0x0E, 2, 11, 2 + len(raw) + 2, len(raw)) + raw + b"\xff\xff"
+
+
+def page_text(text: str) -> bytes:
+    """A page's or a choice's text as a message's raw text."""
+    out = b""
+    for part in re.split(r"(\{[ns]\d+\})", text):
+        if m := re.fullmatch(r"\{([ns])(\d+)\}", part):
+            out += number_tag(NUMBERS[int(m[2])]) if m[1] == "n" else name_tag(NAMES[int(m[2])])
+        else:
+            out += part.encode("utf-16-le")
+    return out + b"\0\0"
+
+
+def choice_texts(lang: str) -> dict[int, str]:
+    """The mod's choices' texts."""
+    w = WORDS[lang]
+    return {
+        C_BACK: w["BACK"],
+        C_REPAIR: w["DO_REPAIR"],
+        C_CRAFT: w["DO_CRAFT"],
+    }
+
+
 def raw_text(text: str) -> bytes:
     """A text as a message's raw text, {n} as the repaired count's tag."""
     head, _, tail = text.partition("{n}")
-    body = head.encode("utf-16-le") + (number_tag(SIGNAL) + tail.encode("utf-16-le") if _ else b"")
+    body = head.encode("utf-16-le") + (number_tag("SimpleIntForMessage") + tail.encode("utf-16-le") if _ else b"")
     return body + b"\0\0"
 
 
@@ -285,7 +394,10 @@ def texts(pack: str) -> dict[str, str]:
 
 def labels() -> list[str]:
     """Every label this mod adds to EventFlowMsg/DmF_SY_Camp (DoCommand_00's PROMPT_LABEL besides)."""
-    return [f"{c:04d}" for c in (*CHOICES, *GEAR_CHOICES)] + list(LABELS.values())
+    return [f"{c:04d}" for c in (*CHOICES, *choice_texts("en"))] + [
+        *LABELS.values(),
+        *(page_label(p) for p in pages("en")),
+    ]
 
 
 def with_messages(pack: str, data: bytes, aligns: dict[str, int]) -> bytes:
@@ -295,13 +407,22 @@ def with_messages(pack: str, data: bytes, aligns: dict[str, int]) -> bytes:
     m = msbt.read(files[MESSAGES])
     for choice, key in zip(CHOICES, ("rest", "repair", "craft")):
         m.add(f"{choice:04d}", raw_text(t[key]))
-    for choice, text in zip(GEAR_CHOICES, GEAR_LABELS[LANGUAGES.get(Path(pack).name[:4], "en")]):
-        if str(choice) in m.labels():
-            raise ValueError("Gear choice collision")
-        m.add(str(choice), raw_text(text))
     for key, label in LABELS.items():
         m.add(label, raw_text(t[key]))
+    lang = LANGUAGES.get(Path(pack).name[:4], "en")
+    added = {f"{c}": text for c, text in choice_texts(lang).items()}
+    added |= {page_label(p): text for p, (text, _) in pages(lang).items()}
+    for label, text in added.items():
+        if label in m.labels():
+            raise ValueError("label collision " + label)
+        m.add(label, page_text(text))
     files[MESSAGES] = msbt.write(m)
+    screen = msbt.read(files[SHOP_MESSAGES])
+    for label, raw in screen_texts(lang).items():
+        if label in screen.labels():
+            raise ValueError("label collision " + label)
+        screen.add(label, raw)
+    files[SHOP_MESSAGES] = msbt.write(screen)
     prompts = msbt.read(files[PROMPTS])
     prompts.add(PROMPT_LABEL, raw_text(t["prompt"]))
     files[PROMPTS] = msbt.write(prompts)
@@ -315,12 +436,54 @@ def without_messages(base: bytes, data: bytes, aligns: dict[str, int]) -> bytes:
     for label in labels():
         m.remove(label)
     files[MESSAGES] = msbt.write(m)
+    screen = msbt.read(files[SHOP_MESSAGES])
+    for label in screen_texts("en"):
+        screen.remove(label)
+    files[SHOP_MESSAGES] = msbt.write(screen)
     prompts = msbt.read(files[PROMPTS])
     for label in (PROMPT_LABEL, *OLD_PROMPT_LABELS):
         prompts.remove(label)
     prompts.add(PROMPT, msbt.read(layout.sarc_read(base)[0][PROMPTS]).text(PROMPT))  # an older install's "Sit" back
     files[PROMPTS] = msbt.write(prompts)
     return layout.sarc_write(files, aligns, start)
+
+
+# ---- the campfires' goods ----
+def actor_file(name: str) -> byml.Node:
+    """An actor as the game's shops name one."""
+    return byml.text(f"Work/Actor/{name}.engine__actor__ActorParam.gyml")
+
+
+def goods() -> byml.Node:
+    """The campfires' goods: one row, paid in material (the game shows those as what is needed and what is owned).
+
+    No price, stock or currency display, so nothing speaks of Rupees.
+    """
+    pay = byml.table(Actor=actor_file(PAYMENT), Num=byml.number(COST))
+    row = byml.table(
+        Actor=actor_file(GOODS), PaymentList=byml.array(pay), PriceOffset=byml.number(0), StockNum=byml.number(99)
+    )
+    off = dict.fromkeys(("IsNeedNumDisplay", "IsNeedPrice", "IsNeedStockNum"), byml.flag(v=False))
+    return byml.table(GoodsList=byml.array(row), ListTitle=byml.text("TradeList"), **off)
+
+
+def with_goods(data: bytes, aligns: dict[str, int]) -> bytes:
+    """A campfire's pack with the goods, its actor (and the one it is made from) owning them.
+
+    Raises:
+        ValueError: it already has a shop: not the campfire this mod knows.
+
+    """
+    files, _, start = layout.sarc_read(data)
+    if any("/ShopParam/" in f for f in files):
+        msg = "a campfire with a shop of its own"
+        raise ValueError(msg)
+    for name in [f for f in files if f.startswith("Actor/")]:
+        actor = byml.read(files[name])
+        actor.fields["Components"].fields["ShopRef"] = byml.text("?" + SHOP_PARAM)
+        files[name] = byml.write(actor)
+    files[SHOP_PARAM] = byml.write(goods())
+    return layout.sarc_write(files, {**aligns, SHOP_PARAM: 8}, start)
 
 
 # ---- the flowchart ----
@@ -359,6 +522,10 @@ def talk(
     for k in range(4):
         p[f"ChoiceLabel{k + 1}"] = choices[k] if k < len(choices) else 0
     return p
+
+
+TRADE_PAGES = [*range(P_TRADE, P_CHECK_STOCK + 1)]
+GEAR_PAGES = [*range(P_CONFIRM, P_CHECK_GEAR + 1)]
 
 
 class Menu:
@@ -407,44 +574,52 @@ class Menu:
         wait = self.ev.add_action("GameSystemActor", "EventWait", {"IsWaitEnd": True, "Frames": ASK_WAIT}, answered)
         return self.signal_set(ASK, wait)
 
-    def equipment(self) -> int:
-        pick = self.ev.add_switch("GameSystemActor", "EventQueryTalkChoice4", {}, {})
-        self.ev.events[pick].cases = [(i, self.repair(v)) for i, v in enumerate(GEAR_REQUESTS)]
-        self.ev.events[pick].cases.append((LEAVE, self.menus[REPAIR]))
-        params = talk(self.choice_talk, LABELS["menu"], (*GEAR_CHOICES, NEVER_MIND), 0)
-        return self.ev.add_action("SystemTextNPC", "EventTalk", params, pick)
+    def ask(self, request: int, off: str, back: int, shows: list[int]) -> int:
+        """The mod's pages for a request, as long as it answers: the first event.
 
-    def repair(self, request: int) -> int:
-        """Only an explicit 1 means success. Allow the native weapon actor to settle."""
-        off = self.signal_set(0, self.say("off", REPAIR))
-        done = self.signal_is(1, off, self.say("repaired", REPAIR))
-        wait = off
-        for _ in range(48):
-            check = self.signal_is(request, done, wait)
-            wait = self.ev.add_action("GameSystemActor", "EventWait", {"IsWaitEnd": True, "Frames": 8}, check)
-        return self.signal_set(request, wait)
-
-    def craft(self) -> int:
-        """Craft Arrows: its first event.
-
-        CRAFT_REQUEST written, WAIT frames, then mods/campfire.c's answer said: CRAFTED (a wood made into 5 arrows by
-        the game's pouch), NO_WOOD, NO_ROOM; none: the request taken back, it cannot be done now.
+        The request written, WAIT frames, then the answer: BUSY (the shop screen is up, or a repair or trade under
+        way), asked again; a page, shown as a talk, its choice written, asked again; DONE, the menu again, ON_ANSWER
+        written so that the next request is a new one. No answer TRIES times in a row (the library out, off, or
+        refusing): the request taken back, off said. So the event can always end: every talk has its Back last.
         """
-        unanswered = self.signal_set(0, self.say("craft_off", CRAFT))
-        room = self.signal_is(NO_ROOM, unanswered, self.say("full", CRAFT))
-        wood = self.signal_is(NO_WOOD, room, self.say("no_wood", CRAFT))
-        made = self.signal_is(CRAFTED, wood, self.say("crafted", CRAFT))
-        wait = self.ev.add_action("GameSystemActor", "EventWait", {"IsWaitEnd": True, "Frames": WAIT}, made)
-        return self.signal_set(CRAFT_REQUEST, wait)
+        ev = self.ev
+        top = self.signal_set(request, evfl.NONE)
+        done = self.signal_set(ON_ANSWER, self.menus[back])
+        told = {k: self.signal_set(ANSWER - k, self.pause(top)) for k in (0, 1)}
+        talks = {p: self.page(p, told) for p in shows}
+        nxt = self.signal_set(0, self.say(off, back))
+        for _ in range(TRIES):
+            for i, p in reversed(list(enumerate(shows))):
+                nxt = self.signal_is(PAGE - p, nxt, talks[p])
+                if i % CHECKS == 0:  # the event ends when it has too many checks to make at once
+                    nxt = self.pause(nxt) if i else nxt
+            nxt = self.pause(self.signal_is(BUSY, self.signal_is(DONE, nxt, done), top))
+        ev.events[top].next = nxt
+        return top
+
+    def pause(self, nxt: int) -> int:
+        """WAIT frames, then nxt."""
+        return self.ev.add_action("GameSystemActor", "EventWait", {"IsWaitEnd": True, "Frames": WAIT}, nxt)
+
+    def page(self, page: int, told: dict[int, int]) -> int:
+        """A page's talk, its choice to the event that tells it: the first event. A choice it does not know is Back."""
+        ev, choices = self.ev, pages("en")[page][1]
+        if not choices:
+            return ev.add_action("SystemTextNPC", "EventTalk", talk(self.text_talk, page_label(page)), told[0])
+        pick = ev.add_switch("GameSystemActor", "EventQueryTalkChoice4", {}, {})
+        answers = [a for _, a in choices] + [0] * (4 - len(choices))
+        ev.events[pick].cases = [(i, told[a]) for i, a in enumerate(answers)]
+        labels = tuple(c for c, _ in choices)
+        return ev.add_action("SystemTextNPC", "EventTalk", talk(self.choice_talk, page_label(page), labels), pick)
 
     def join(self) -> None:
         """The menu's choices to their events, and the clock to the menu."""
         ev = self.ev
         ev.events[self.pick].cases = [
-            (REST, self.rest),
-            (REPAIR, self.equipment()),
-            (CRAFT, self.craft()),
-            (LEAVE, self.leave),
+            (REST, self.signal_set(0, self.rest)),
+            (REPAIR, self.ask(PICK, "off", REPAIR, GEAR_PAGES)),
+            (CRAFT, self.ask(CRAFT_REQUEST, "craft_off", CRAFT, TRADE_PAGES)),
+            (LEAVE, self.signal_set(0, self.leave)),
         ]
         ev.events[self.clock].next = self.gate()
 
@@ -457,10 +632,43 @@ def flowchart(data: bytes) -> bytes:
 
 
 # ---- check: the files judged without the game ----
-Answer = Callable[[str, "dict[str, evfl.Value]"], int]  # a query's answer from its name and parameters
+class Mod:
+    """The game data and menu.c as the event sees them: what a query answers after what was written."""
+
+    def __init__(
+        self, busy: tuple[tuple[int, ...], ...] = (), first: int = 0, *, on: bool = True, dies: bool = False
+    ) -> None:
+        """Busy: each request's answers in turn before DONE: a page's number, or -1 for BUSY (dies: then never again)."""
+        self.signal, self.busy, self.first, self.on, self.dies = 0, list(busy), first, on, dies
+        self.left: list[int] | None = None
+        self.told: list[int] = []
+
+    def write(self, value: int) -> None:
+        """The event writes SimpleIntForMessage; menu.c answers within the wait."""
+        self.signal = value
+        if value == ASK and self.on:
+            self.signal = ON_ANSWER
+        elif value == ON_ANSWER:
+            self.left = None
+        elif ANSWER - 1 <= value <= ANSWER:
+            self.told.append(ANSWER - value)
+        elif value in {PICK, CRAFT_REQUEST}:
+            if self.left is None:
+                self.left = list(self.busy.pop(0)) if self.busy else None
+            if self.left:
+                page = self.left.pop(0)
+                self.signal = BUSY if page < 0 else PAGE - page
+            elif self.left is not None and not self.dies:
+                self.signal = DONE
+
+    def answer(self, query: str, p: dict[str, evfl.Value]) -> int:
+        """A query's answer."""
+        if query == "EventQueryIsGameDataInt":
+            return int(self.signal == p.get("Value"))
+        return self.first if query == "EventQueryIsGameDataBool" else 0
 
 
-def walk(ev: evfl.Evfl, picks: list[int], answer: Answer, stops: dict[int, str]) -> list[str]:
+def walk(ev: evfl.Evfl, picks: list[int], mod: Mod, stops: dict[int, str]) -> list[str]:
     """The event's path from its entry, as the event would take it.
 
     Each talk (its label; a choice's cursor and pick), each pouch and game data action, till a stop (the game's own
@@ -472,13 +680,13 @@ def walk(ev: evfl.Evfl, picks: list[int], answer: Answer, stops: dict[int, str])
     """
     trace: list[str] = []
     i, chosen, left = ev.entries[0].main, -1, list(picks)
-    for _ in range(len(ev.events) * 4):
+    for _ in range(len(ev.events) * 200):
         if i in stops or i == evfl.NONE:
             return [*trace, stops.get(i, "end")]
         e = ev.events[i]
         if e.kind == evfl.SWITCH:
             query = ev.actors[e.actor].queries[e.item]
-            value = chosen if query.startswith("EventQueryTalkChoice") else answer(query, ev.params(e.params))
+            value = chosen if query.startswith("EventQueryTalkChoice") else mod.answer(query, ev.params(e.params))
             i = dict(e.cases)[value]
             continue
         if e.kind == evfl.FORK:
@@ -491,112 +699,132 @@ def walk(ev: evfl.Evfl, picks: list[int], answer: Answer, stops: dict[int, str])
                 chosen = left.pop(0) if p["ChoiceNumber"] else -1
                 trace.append(f"{label} {p['ChoiceDefaultNo']}>{chosen}" if p["ChoiceNumber"] else label)
             elif a.name == "GameDataActor":
-                trace.append(f"{p.get('Actor', p.get('GameDataName'))} {p.get('Num', p.get('Value'))}")
+                value = p.get("Num", p.get("Value"))
+                trace.append(f"{p.get('Actor', p.get('GameDataName'))} {value}")
+                if p.get("GameDataName") == SIGNAL and isinstance(value, int):
+                    mod.write(value)
         i = e.next
     msg = "a path that does not end"
     raise evfl.EvflError(msg)
 
 
-def answers(signal: int = 0, craft: int = CRAFTED, first: int = 0, *, on: bool = True) -> Answer:
-    """A scenario's answers to the event's queries.
-
-    SimpleIntForMessage after a repair's wait (signal) and after a craft's (craft: mods/campfire.c's answer), the
-    hint, the switch (on: the mod answers the event's ASK).
-    """
-
-    def answer(query: str, p: dict[str, evfl.Value]) -> int:
-        value = p.get("Value")
-        if query == "EventQueryIsGameDataInt" and value == ON_ANSWER:
-            return int(on)
-        if query == "EventQueryIsGameDataInt" and value in {CRAFTED, NO_WOOD, NO_ROOM}:
-            return int(craft == value)
-        return {"EventQueryIsGameDataInt": int(signal == value), "EventQueryIsGameDataBool": first}.get(query, 0)
-
-    return answer
-
-
 MENU = LABELS["menu"]
-REQUESTED, ASKED, TAKEN_BACK = f"{SIGNAL} {REQUEST}", f"{SIGNAL} {ASK}", f"{SIGNAL} 0"
-CRAFTING = f"{SIGNAL} {CRAFT_REQUEST}"
-SCENARIOS: list[tuple[str, list[int], Answer, list[str]]] = [  # what, the picks, the answers, the whole path
-    ("Cancel category", [REPAIR, LEAVE, LEAVE], answers(),
-     [ASKED, f"{MENU} 0>1", f"{MENU} 0>3", f"{MENU} 1>3", "the game's end"]),
-    *((f"Gear {i}", [REPAIR, i, LEAVE], answers(signal=1),
-       [ASKED, f"{MENU} 0>1", f"{MENU} 0>{i}", f"{SIGNAL} {v}", LABELS["repaired"], f"{MENU} 1>3", "the game's end"])
-      for i, v in enumerate(GEAR_REQUESTS[1:], 1)),
-    ("on, Rest: the game's own", [REST], answers(), [ASKED, f"{MENU} 0>0", "the game's rest"]),
-    ("on, Never mind: the game's end", [LEAVE], answers(), [ASKED, f"{MENU} 0>3", "the game's end"]),
+ASKED, TAKEN_BACK, AGAIN = f"{SIGNAL} {ASK}", f"{SIGNAL} 0", f"{SIGNAL} {ON_ANSWER}"
+PICKING, CRAFTING = f"{SIGNAL} {PICK}", f"{SIGNAL} {CRAFT_REQUEST}"
+REST_PATH, END = "the game's rest", "the game's end"
+PL = page_label
+
+
+def told(k: int) -> str:
+    """The trace of an answer written."""
+    return f"{SIGNAL} {ANSWER - k}"
+
+
+SCENARIOS: list[tuple[str, list[int], Mod, list[str]]] = [  # what, the picks, the mod, the whole path
+    ("on, Rest: the game's own", [REST], Mod(), [ASKED, f"{MENU} 0>0", TAKEN_BACK, REST_PATH]),
+    ("on, Never mind: the game's end", [LEAVE], Mod(), [ASKED, f"{MENU} 0>3", TAKEN_BACK, END]),
+    ("off: no menu, the game's own talk", [], Mod(on=False), [ASKED, TAKEN_BACK, REST_PATH]),
     (
-        "off: no menu, the game's own talk",
-        [],
-        answers(on=False),
-        [ASKED, TAKEN_BACK, "the game's rest"],
-    ),
-    (
-        "Repair Gear, one repaired",
+        "Repair Gear: the grid, an item, confirmed, under way, the result, the grid, Back",
         [REPAIR, 0, LEAVE],
-        answers(signal=1),
-        [ASKED, f"{MENU} 0>1", f"{MENU} 0>0", REQUESTED, LABELS["repaired"], f"{MENU} 1>3", "the game's end"],
-    ),
-    (
-        "Repair Gear, rejected",
-        [REPAIR, 0, LEAVE],
-        answers(signal=0),
-        [ASKED, f"{MENU} 0>1", f"{MENU} 0>0", REQUESTED, TAKEN_BACK, LABELS["off"], f"{MENU} 1>3", "the game's end"],
-    ),
-    (
-        "Repair Gear unanswered (the library out): the request taken back",
-        [REPAIR, 0, LEAVE],
-        answers(signal=REQUEST),
-        [ASKED, f"{MENU} 0>1", f"{MENU} 0>0", REQUESTED, TAKEN_BACK, LABELS["off"], f"{MENU} 1>3", "the game's end"],
-    ),
-    (
-        "Craft Arrows, twice",
-        [CRAFT, CRAFT, LEAVE],
-        answers(),
+        Mod(((-1, -1, P_CONFIRM, -1, -1, -1, P_REPAIRED, -1),)),
         [
-            ASKED,
-            f"{MENU} 0>2",
-            CRAFTING,
-            LABELS["crafted"],
-            f"{MENU} 2>2",
-            CRAFTING,
-            LABELS["crafted"],
-            f"{MENU} 2>3",
-            "the game's end",
+            *[ASKED, f"{MENU} 0>1", *[PICKING] * 3, f"{PL(P_CONFIRM)} 0>0", told(1)],
+            *[*[PICKING] * 4, PL(P_REPAIRED), told(0), PICKING, PICKING, AGAIN, f"{MENU} 1>3", TAKEN_BACK, END],
         ],
     ),
     (
-        "Craft Arrows, no wood",
-        [CRAFT, REST],
-        answers(craft=NO_WOOD),
-        [ASKED, f"{MENU} 0>2", CRAFTING, LABELS["no_wood"], f"{MENU} 2>0", "the game's rest"],
+        "Craft Arrows: the list, how many, crafted, the receipt, the list, how many, Back, the list, Back",
+        [CRAFT, 0, 1, REST],
+        Mod(((-1, P_TRADE, -1, P_CRAFTED, -1, P_TRADE, -1),)),
+        [
+            *[ASKED, f"{MENU} 0>2", CRAFTING, CRAFTING, f"{PL(P_TRADE)} 0>0", told(1)],
+            *[CRAFTING, CRAFTING, PL(P_CRAFTED), told(0), CRAFTING, CRAFTING, f"{PL(P_TRADE)} 0>1", told(0)],
+            *[CRAFTING, CRAFTING, AGAIN, f"{MENU} 2>0", TAKEN_BACK, REST_PATH],
+        ],
     ),
     (
-        "Craft Arrows, no room",
-        [CRAFT, LEAVE],
-        answers(craft=NO_ROOM),
-        [ASKED, f"{MENU} 0>2", CRAFTING, LABELS["full"], f"{MENU} 2>3", "the game's end"],
+        "Repair Gear unanswered (the library out, or refusing): the request taken back",
+        [REPAIR, LEAVE],
+        Mod(),
+        [ASKED, f"{MENU} 0>1", PICKING, TAKEN_BACK, LABELS["off"], f"{MENU} 1>3", TAKEN_BACK, END],
     ),
     (
-        "Craft Arrows unanswered (the library out): the request taken back",
+        "Repair Gear, the library gone with a talk up: the event goes on",
+        [REPAIR, 1, LEAVE],
+        Mod(((-1, P_CONFIRM),), dies=True),
+        [
+            *[ASKED, f"{MENU} 0>1", PICKING, PICKING, f"{PL(P_CONFIRM)} 0>1", told(0)],
+            *[PICKING, TAKEN_BACK, LABELS["off"], f"{MENU} 1>3", TAKEN_BACK, END],
+        ],
+    ),
+    (
+        "Craft Arrows unanswered: the request taken back",
         [CRAFT, LEAVE],
-        answers(craft=CRAFT_REQUEST),
-        [ASKED, f"{MENU} 0>2", CRAFTING, TAKEN_BACK, LABELS["craft_off"], f"{MENU} 2>3", "the game's end"],
+        Mod(),
+        [ASKED, f"{MENU} 0>2", CRAFTING, TAKEN_BACK, LABELS["craft_off"], f"{MENU} 2>3", TAKEN_BACK, END],
+    ),
+    (
+        "the grid up for minutes",
+        [REPAIR, LEAVE],
+        Mod(((-1,) * 900,)),
+        [ASKED, f"{MENU} 0>1", *[PICKING] * 901, AGAIN, f"{MENU} 1>3", TAKEN_BACK, END],
+    ),
+    *(
+        (
+            f"page {p}: choice {i} tells {a}",
+            [REPAIR if p in GEAR_PAGES else CRAFT, *([i] if pages("en")[p][1] else []), LEAVE],
+            Mod(((p,),)),
+            [
+                *[ASKED, f"{MENU} 0>{1 if p in GEAR_PAGES else 2}", PICKING if p in GEAR_PAGES else CRAFTING],
+                *[f"{PL(p)} 0>{i}" if pages("en")[p][1] else PL(p), told(a)],
+                *[
+                    PICKING if p in GEAR_PAGES else CRAFTING,
+                    AGAIN,
+                    f"{MENU} {1 if p in GEAR_PAGES else 2}>3",
+                    TAKEN_BACK,
+                    END,
+                ],
+            ],
+        )
+        for p in sorted(pages("en"))
+        for i, a in enumerate(
+            [a for _, a in pages("en")[p][1]] + ([0] * (4 - len(pages("en")[p][1])) if pages("en")[p][1] else [0])
+        )
     ),
     (
         "the first time: the game's hint, then the menu",
         [LEAVE],
-        answers(first=1),
-        ["Comment_00", "FireWood_First True", ASKED, f"{MENU} 0>3", "the game's end"],
+        Mod(first=1),
+        ["Comment_00", "FireWood_First True", ASKED, f"{MENU} 0>3", TAKEN_BACK, END],
     ),
     (
         "the first time, off: the game's hint, then its own talk",
         [],
-        answers(first=1, on=False),
-        ["Comment_00", "FireWood_First True", ASKED, TAKEN_BACK, "the game's rest"],
+        Mod(first=1, on=False),
+        ["Comment_00", "FireWood_First True", ASKED, TAKEN_BACK, REST_PATH],
     ),
 ]
+
+
+def checks_in_a_row(ev: evfl.Evfl, at: int) -> int:
+    """The most game data checks the event makes from here before it waits or does anything else."""
+    e = ev.events[at]
+    if e.kind != evfl.SWITCH or not uses(ev, e, "EventQueryIsGameDataInt"):
+        return 0
+    return 1 + max(checks_in_a_row(ev, c) for _, c in e.cases)
+
+
+def c_pages(header: str) -> list[int]:
+    """Every page pages.h can ask for, from its own enum."""
+    at: dict[str, int] = {}
+    n = -1
+    body = re.sub(r"/\*.*?\*/", "", header[header.index("enum Page {") + 11 : header.index("P_COUNT")], flags=re.S)
+    for name, value in re.findall(r"(P_\w+)(?:\s*=\s*(\d+))?", body):
+        n = int(value) if value else n + 1
+        at[name] = n
+    more = {"P_CONFIRM": 4, "P_BARRED": 6, "P_REPAIRED": 2}
+    return sorted(at[k] + i for k in at for i in range(more.get(k, 1)))
 
 
 def check_flowchart(game: bytes) -> dict[str, bool]:
@@ -605,11 +833,11 @@ def check_flowchart(game: bytes) -> dict[str, bool]:
     menu = Menu(evfl.Evfl(game))
     stops = {menu.rest: "the game's rest", menu.leave: "the game's end"}
     out = {}
-    for what, picks, answer, path in SCENARIOS:
-        trace = walk(ev, picks, answer, stops)
+    for what, picks, mod, path in SCENARIOS:
+        trace = walk(ev, picks, mod, stops)
         out[what] = trace == path
         if not out[what]:
-            print(f"  {what}: {trace}")
+            print(f"  {what}: {trace[:40]}")
     rows, was = evfl.event_rows(ev)[: len(old.events)], evfl.event_rows(old)
     ask = ev.events[menu.clock].next
     was[menu.clock] = (*was[menu.clock][:2], ask, *was[menu.clock][3:])
@@ -619,6 +847,25 @@ def check_flowchart(game: bytes) -> dict[str, bool]:
         a.actions[: len(b.actions)] == b.actions and a.queries[: len(b.queries)] == b.queries
         for a, b in zip(ev.actors, old.actors)
     )
+    c = " ".join((Path(__file__).resolve().parents[1] / "menu.c").read_text().split())  # however it is laid out
+    out["menu.c has the same numbers"] = (
+        f"ASK = {ASK}, MENU = {ON_ANSWER}, PICK = {PICK}, CRAFT = {CRAFT_REQUEST}, BUSY = {BUSY}, DONE = {DONE}" in c
+    )
+    h = (Path(__file__).resolve().parents[1] / "pages.h").read_text()
+    out["pages.h has the same pages, values and answers"] = (
+        c_pages(h) == sorted(pages("en"))
+        and all(f'"{x}"' in h for x in (*NUMBERS, *NAMES))
+        and re.findall(r'"(\w+)"', h[h.index("number_paths") : h.index("static struct")]) == [*NUMBERS, *NAMES]
+        and (f"PAGE_CODE = {PAGE}, ANSWER_CODE = {ANSWER}, ANSWERS = 2" in " ".join(h.split()))
+    )
+    shop, craft = ((Path(__file__).resolve().parents[1] / f).read_text() for f in ("shop.h", "craft.h"))
+    out["shop.h shows the screen's texts, and craft.h trades what the campfire's goods say"] = (
+        all(f'"{x}"' in shop for x in screen_texts("en"))
+        and f"YIELD_ARROWS = {YIELD}, COST_WOOD = {COST}," in " ".join(craft.split())
+        and f'"{PAYMENT}"' in craft
+        and all(f'"{x}"' in shop for x in FIRES)
+    )
+    out["never more than 8 checks in one go"] = max(checks_in_a_row(ev, i) for i in range(len(ev.events))) <= 8
     n = len(ev.events)
     out["every next and case an event"] = all(
         (e.next == evfl.NONE or e.next < n) and all(c < n for _, c in e.cases) for e in ev.events
@@ -634,7 +881,7 @@ def talk_labels(ev: evfl.Evfl) -> set[str]:
             p = ev.params(e.params)
             out.add(str(p["MessageId"]).rsplit(":", 1)[-1])
             count = p["ChoiceNumber"]
-            labels = [p[f"ChoiceLabel{k + 1}"] for k in range(count if isinstance(count, int) else 0)]
+            labels = [p.get(f"ChoiceLabel{k + 1}") for k in range(count if isinstance(count, int) else 0)]
             out |= {f"{c:04d}" for c in labels if isinstance(c, int)}
     return out
 
@@ -642,9 +889,10 @@ def talk_labels(ev: evfl.Evfl) -> set[str]:
 def check_messages(rom: romfs.Rom, shown: set[str]) -> dict[str, bool]:
     """Each language's pack, judged.
 
-    Every message the flowchart shows there, the prompt, the mod taken out the game's own again, and beside
-    bow_fuse_ui.py's message either one taken out leaving the other.
+    Every message the flowchart shows there, the prompt, the mod taken out the game's own again, also from a pack
+    that has bow_fuse_ui.py's message.
     """
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/gen"))
     import bow_fuse_ui  # noqa: PLC0415 (the other RomFS mod sharing the packs: only the check builds its part)
 
     out = {}
@@ -657,15 +905,23 @@ def check_messages(rom: romfs.Rom, shown: set[str]) -> dict[str, bool]:
         prompts, game_prompts = msbt.read(files[PROMPTS]), msbt.read(layout.sarc_read(game)[0][PROMPTS])
         prompt = prompts.text(PROMPT_LABEL) == raw_text(texts(pack)["prompt"])
         prompt = prompt and prompts.text(PROMPT) == game_prompts.text(PROMPT)  # "Sit" the game's own
-        repaired = number_tag(SIGNAL) in msbt.read(files[MESSAGES]).text(LABELS["repaired"])
+        repaired = number_tag("SimpleIntForMessage") in msbt.read(files[MESSAGES]).text(LABELS["repaired"])
         out[f"{lang}: every message the menu shows, its prompt (the game's Sit kept), the count's tag"] = (
             shown <= set(have) and prompt and repaired
         )
+        screen = msbt.read(files[SHOP_MESSAGES])
+        old = msbt.read(layout.sarc_read(game)[0][SHOP_MESSAGES])
+        out[f"{lang}: the shop screen's own texts as they were, ours beside them"] = all(
+            screen.text(x) == old.text(x) for x in old.labels()
+        ) and set(screen.labels()) == {*old.labels(), *screen_texts("en")}
         out[f"{lang}: taken out, the game's pack again"] = without_messages(game, built, aligns) == game
-        fused = bow_fuse_ui.pack(pack, game, aligns)
-        both = with_messages(pack, fused, aligns)
-        out[f"{lang}: beside the bow fuse's, either taken out leaves the other"] = (
-            without_messages(game, both, aligns) == fused and bow_fuse_ui.strip(both, aligns) == built
+        fused = bow_fuse_ui.pack(pack, game)
+        both = layout.sarc_read(with_messages(pack, fused, aligns))[0]
+        theirs = layout.sarc_read(fused)[0]
+        out[f"{lang}: beside the bow fuse's: its files as it made them, ours taken out leaves it"] = all(
+            both[f] == theirs[f] for f in theirs if f not in {MESSAGES, PROMPTS, SHOP_MESSAGES}
+        ) and without_messages(game, with_messages(pack, fused, aligns), aligns) == layout.sarc_write(
+            theirs, aligns, layout.sarc_read(fused)[2]
         )
     return out
 
@@ -691,6 +947,45 @@ def check_fires(rom: romfs.Rom) -> dict[str, bool]:
         out[f"{actor}: its AI starts DmF_SY_Camp, its prompt KillTime's"] = starts and b"KillTime" in member(
             rom, pack, killtime
         )
+        game = rom.read(pack)
+        files, aligns, _ = layout.sarc_read(game)
+        built, laid, _ = layout.sarc_read(with_goods(game, aligns))
+        own = [f for f in files if f.startswith("Actor/")]
+        same = all(built[f] == files[f] for f in files if f not in own) and set(built) == {*files, SHOP_PARAM}
+        for f in own:
+            now, was = byml.read(built[f]), byml.read(files[f])
+            ref = now.fields["Components"].fields.pop("ShopRef").text
+            same = same and ref == "?" + SHOP_PARAM and byml.key_of(now) == byml.key_of(was)
+        out[f"{actor}: owns the goods, nothing else of it changed"] = same and all(
+            laid[f] % aligns[f] == 0 for f in files
+        )
+    table = rom.read(romfs_mod.TABLE)
+    grown = room_for_goods(table, rom, table)
+    count, now = struct.unpack_from("<I", table, 14)[0], struct.unpack_from("<I", grown, 14)[0]
+    was_, is_ = (dict(struct.iter_unpack("<II", t[22 : 22 + 8 * n])) for t, n in ((table, count), (grown, now)))
+    changed = {c for c in is_ if is_[c] != was_.get(c)}
+    inner = {f for p in FIRE_PACKS for f in layout.sarc_read(rom.read(p))[0] if f.startswith("Actor/")}
+    out["memory: only the fires' own files get more, the goods theirs"] = (
+        changed == {zlib.crc32(f.encode()) for f in (*inner, SHOP_PARAM)}
+        and all(is_[c] > was_.get(c, 0) + ROOM - 1 for c in changed)
+        and grown[22 + 8 * now :] == table[22 + 8 * count :]
+        and list(is_) == sorted(is_)
+        and now == count + 1
+    )
+    out["the goods: read as the game's own shops are"] = romfs.Byml8(byml.write(goods())).document() == {
+        "GoodsList": [
+            {
+                "Actor": f"Work/Actor/{GOODS}.engine__actor__ActorParam.gyml",
+                "PaymentList": [{"Actor": f"Work/Actor/{PAYMENT}.engine__actor__ActorParam.gyml", "Num": COST}],
+                "PriceOffset": 0,
+                "StockNum": 99,
+            }
+        ],
+        "IsNeedNumDisplay": False,
+        "IsNeedPrice": False,
+        "IsNeedStockNum": False,
+        "ListTitle": "TradeList",
+    } and all(f"Pack/Actor/{x}.pack.zs" in rom.files for x in (GOODS, PAYMENT))
     cook = member(rom, "Pack/AI.Global.Product.140.pack.zs", "AI/CookingRequestEvent.module.ainb")
     out["a cooking pot over a fire: CookingRequestEvent starts DmF_SY_Camp"] = b"DmF_SY_Camp" in cook
     return out
@@ -717,6 +1012,38 @@ def packs(rom: romfs.Rom) -> list[str]:
     return sorted(p for p in rom.files if p.startswith("Mals/") and p.endswith(".sarc.zs"))
 
 
+def room_for_goods(table: bytes, rom: romfs.Rom, table_game: bytes) -> bytes:
+    """The resource size table with room for what the fires' packs hold more.
+
+    The game gives a file inside a pack the memory its own entry says, too: without it the actor's grown file is read
+    past its end of memory (seen in the game: a crash as the first fire loads). Entries only ever grow.
+
+    Raises:
+        ValueError: an actor's file without an entry, or the table not as the game reads it.
+
+    """
+    for pack in FIRE_PACKS:
+        game = rom.read(pack)
+        files, aligns, _ = layout.sarc_read(game)
+        built = layout.sarc_read(with_goods(game, aligns))[0]
+        for name in [f for f in files if f.startswith("Actor/")]:
+            entry = layout.restbl_get(table_game, name)
+            if entry is None:
+                msg = f"no size for {name}"
+                raise ValueError(msg)
+            need = entry + 4 * (len(built[name]) - len(files[name])) + ROOM
+            table = layout.restbl_set(table, name, max(need, layout.restbl_get(table, name) or 0))
+    crc, size = zlib.crc32(SHOP_PARAM.encode()), len(byml.write(goods())) + 4 * ROOM
+    count = struct.unpack_from("<I", table, 14)[0]
+    rows = dict(struct.iter_unpack("<II", table[22 : 22 + 8 * count]))
+    if list(rows) != sorted(rows) or len(rows) != count:
+        msg = "the resource size table is not sorted"
+        raise ValueError(msg)
+    rows[crc] = max(size, rows.get(crc, 0))
+    body = b"".join(struct.pack("<II", *row) for row in sorted(rows.items()))
+    return table[:14] + struct.pack("<I", len(rows)) + table[18:22] + body + table[22 + 8 * count :]
+
+
 class Files:
     """The mod's files built from the game's (rom) and what the mods folder has."""
 
@@ -737,11 +1064,15 @@ class Files:
 
     def strip(self, path: str, data: bytes) -> bytes | None:
         """A message pack without the mod's messages (the flowchart is not shared: None)."""
-        return None if path == FLOWCHART else without_messages(self.base_of(path), data, self.aligns(path))
+        return (
+            None if path in {FLOWCHART, *FIRE_PACKS} else without_messages(self.base_of(path), data, self.aligns(path))
+        )
 
     @staticmethod
     def is_ours(path: str, data: bytes) -> bool:
         """Whether a file already has the mod's change."""
+        if path in FIRE_PACKS:
+            return SHOP_PARAM in layout.sarc_read(data)[0]
         if path == FLOWCHART:
             return (MESSAGE_ID + LABELS["menu"]).encode() in data
         files = layout.sarc_read(data)[0]
@@ -749,6 +1080,8 @@ class Files:
 
     def build(self, path: str, data: bytes) -> bytes:
         """A file with the mod's change."""
+        if path in FIRE_PACKS:
+            return with_goods(data, self.aligns(path))
         return flowchart(data) if path == FLOWCHART else with_messages(path, data, self.aligns(path))
 
 
@@ -765,7 +1098,7 @@ def main() -> None:
     args.out.mkdir()
     mod = romfs_mod.RomfsMod(rom, args.out, Files.is_ours, None, args.out.parent / "originals")
     files = Files(rom, mod.base)
-    paths = [FLOWCHART, *packs(rom)]
+    paths = [FLOWCHART, *FIRE_PACKS, *packs(rom)]
     sizes = {}
     for path in paths:
         data, dictionary = mod.source(path)
@@ -773,7 +1106,9 @@ def main() -> None:
         mod.put(path, built, dictionary)
         sizes[path] = len(built)
     mod.sizes(sizes)
-    print(len(paths), "event and message files")
+    table, dictionary = mod.source(romfs_mod.TABLE)
+    mod.put(romfs_mod.TABLE, room_for_goods(table, rom, rom.read(romfs_mod.TABLE)), dictionary)
+    print(len(paths), "event, campfire and message files")
 
 
 if __name__ == "__main__":

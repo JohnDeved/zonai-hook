@@ -9,30 +9,52 @@ python3.14 -B optional/campfire/gen/campfire_ui.py "$DISPOSABLE_ROMFS" "$NEW_OVE
 
 Use a new empty scratch parent for the new overlay directory. Its event and messages are generated locally from the owner's game. Keep the generated files private. Use the matched 1.4.3 names table with the entries from names.txt and g_pouch_mgr. Never load the old standalone campfire library alongside this SDK. Use a fresh disposable profile, the exclusive game slot and separate overlay, loader, SDK, proof, cache, settings, input and socket. No installer or hot swap is included.
 
+`durability.txt` must be in the data folder: without it only equipped items can be repaired. No hook beyond the prompt's is needed.
+
+## The game's own shop screen
+
+Rest, Repair Gear and Craft Arrows are the event's own menu; nothing else is a choice in a talk but Yes and Back. Both features use the screen of the game's shops, ShopMenu_00 (shop.h):
+
+* **Craft Arrows**: the buy list (Beedle's). One row, Arrow x5. On the right the game shows its picture, what it needs (Wood Bundle, owned/needed) and the arrows owned.
+* **Repair Gear**: the grid of owned items (Mubs's), with the tabs Bows, Shields and Weapons. On the right the game shows the item; its price box holds the durability left and most, the box beside it the cost (none, as before). What cannot be repaired is grey, but not while the cursor is on it: then its details show, and A says why.
+
+None of the game's shop events run, so it never buys, sells or takes a currency. SDK nodes load, open and close the screen; a choice is confirmed in one talk over it, and craft.h and repair.c do the work as before. No Rupee counter is opened, and the box with a Rupee price is hidden or used for the durability.
+
+The campfires own their goods as the game's shops do: gen/campfire_ui.py adds a ShopParam to the three fires' packs (an arrow bundle, paid with one wood bundle, no price, stock or currency display). A fire without exactly these goods opens no list, and the event says it cannot be done now.
+
+Nothing is hooked. While the screen is ours, the object uses a copy of its function table with four entries replaced: its setup (all three gear tabs, every item), its frame, its cursor (the details) and its A. The game opens a link to an actor only in that actor's turn while actors are worked on, and its shop does not check the answer. So the fire is only linked from our frame, and everything that reads its goods runs in the screen's own calls, each after a check. When the goods cannot be read, the links are taken out and the screen closes. The original table is back before the screen closes, on a load and before the library goes. Its buttons are off before a talk comes up, so one press never answers both.
+
+The event shows a page (pages.h) as a talk and writes what was chosen; BUSY keeps it waiting while the screen is up, DONE leads back to the menu. What changes in a talk is read by the game with its own tags from values its shops use as scratch and never save; they are put back afterwards. The game ends an event that makes more than ten checks in a row, so there are never more than eight, with 8 frames between.
+
 ## Repair Gear
 
-At a lit fire choose **Use Campfire → Repair Gear**, then **Melee weapon**, **Bow** or **Shield**. The target is the item equipped in that category when the fire offered the menu. Choosing Never mind returns to the main choices. Leave the inventory cursor anywhere. A fresh prompt and event response are required. Before disarming, the module checks the player, pouch manager, location, equipped index, actor, life, fusion and effect against the offer.
+A takes the place under the cursor, never another one. The game has no serial for an item: it is its place while the whole category reads the same. It is read again at A and after the confirmation; any difference is told and nothing is repaired. The confirmation has the item's name, fusion, number in the pouch, whether it is equipped, its durability and that it is free.
 
-The supported cases are damaged equipment without a bonus (effect None and value 0), including fused melee weapons and fused shields, plus unfused melee weapons with a positive AttackUpPlus. Bows use their own inventory fields. The Master Sword, nonzero ExtraLife, durability bonuses, combined fusion and bonus, and unrecognized effect values are excluded. An item displaying no bonus can still be refused if its raw value is nonzero.
+* An item that is not equipped: only its Life is written, to its maximum in durability.txt. What is equipped is not touched.
+* The equipped item: put away with EventPlayerSwitchEquipment, its Life written, the same place equipped again.
 
-EventPlayerSwitchEquipment releases only the chosen category. After observing the index clear and active actor disappear, the module verifies the original row and changes only its Life. It checks the stored maximum before asking the native selection function to equip that category and index. It never moves the cursor or looks up an item by name. The game can reuse the old actor address. Confirmation requires 60 consecutive observations of the correct equipped index, matching stored item and full active durability. Only then does the module request a six-second Repaired HUD notice. Rest opens the original time dialog.
+The result is told only when the whole category reads as before except for that one life. Costs, supported and excluded items are as before. A bow keeps its Bow Fuse (pouch_raised).
 
-## Craft 5 Arrows
+## Craft Arrows
 
-At a lit fire choose **Use Campfire → Craft 5 Arrows**. Each confirmation exchanges one bundle of wood for five normal arrows. At 995 or more arrows, or without wood, the dialog refuses the whole exchange. At 994 the exchange fills the stack to 999.
-
-The module checks both inventory count views before submitting the pair of pouch operations. It waits for two matching observations of both deltas before reporting success. A stable partial change triggers one compensating operation per affected stack and a check against the starting counts. A player change or an unresolved result after 90 ticks blocks further exchanges for the session. Avoid other inventory writers during the exchange. The game exposes separate operations, so a process exit, a late independent write or a failed reversal can interrupt recovery.
-
-## Acceptance
-
-Check the bow and melee weapon at the same numeric index, a shield with an attached cart, a plain sword, a fused rod and an attack bonus separately. Compare every row and the equipped actors after each action. Try a different weapon with the same base name and another fusion under the cursor, then the same numeric slot in Materials. Confirm the cursor stays put and only the equipped weapon gains durability. Compare all equipment before, during detachment, after the update and after re-equipping. Verify refusal with no equipped weapon, Rest and cancel, and unchanged equipment after crafting. Confirm two consecutive trades, refusal at 995, success at 994, spending the last bundle and refusal at zero. In a disposable diagnostic build separately suppress each operation, check both counts return to baseline, then confirm a fresh trade succeeds exactly once. Restore the disposable profile and overlay.
+A on the row asks how many wood bundles, with the game's own number dial, up to what the wood and the room for arrows allow. The trade is made once for that number, only against the stock the talk showed. A number outside the dial's range does nothing. The receipt has the counts read after it, then the list again. A partial trade is reversed; one that stays unclear blocks further trades for the session.
 
 ## Interruptions
 
-Cancel before accepting to keep the original equipment. An interruption after disarm can leave the selected item in the pouch. Check your equipment and re-equip it manually if desired. A new selection takes priority. The module never automatically resumes an interrupted request.
+When the event ends, the mod is switched off or a save loads, a repair of an item still in the pouch is taken back while its place still is what was written, and the HUD's yellow **Stopped** row says how it went. Nothing is written while a save loads. An equipped item may be left put away. An interrupted repair is never resumed and needs a new prompt.
 
-Before native re-equip, a confirmed Life change can be undone only on the original inactive row while the player, inventory, item, fusion, effect and expected Life still match. A switch to a different slot leaves that selection alone. The yellow **Stopped** notice remains until the next campfire menu. **Undone** requires a successful readback. If the HUD asks you to check life and equipment, the result is uncertain. Check the pouch before another attempt. There is no recovery guarantee across process termination, save loads, changed inventory identity, an unavailable HUD or after native re-equip has been dispatched.
+## Tests
 
-Acceptance used the English menu in an isolated 1.4.3 session. Cancel at the choice, switch the module off after disarm and again after the Life update, leave the fire during the update, and select a differently fused weapon with the same base name during the update. For each case compare all equipment rows and the active selection, require no success notice and verify that re-enabling does not resume the old request. The location test covers leaving interaction range. It does not detect an extinguished fire independently of the native event. The dialog integer only coordinates the event. The feature uses no test commands, simulated input, fixed location or fixture slot.
+`campfire-test`: menu.c, shop.h, craft.h and repair.c against a pouch, an event and a shop screen of its own, every success checked as it is told, each step, screen and talk interrupted, and rounds at random; then shop.h's calls against objects laid out as 1.4.3's. The generator walks every page, reads the fires' packs back and compares every language's own texts.
 
-The generator is for a fresh private overlay. Do not replace an existing shared manifest, language pack or resource table wholesale. Preserve unrelated overrides and back up the existing preview library, SDK, names, event, manifest and size table before upgrading. Only one campfire provider may be loaded.
+`re/shop_table.py <main.patched.bin>` judges shop.h's places against the game's own code: it finds the screen's function table and entries by the layout parts the class names, the address its constructor stores and what the game's nodes call, not by shop.h's numbers.
+
+`re/shop_turns.py <main.patched.bin>` follows every game function shop.h uses and fails when one that opens an actor link is called from our frame.
+
+`re/shop_layout.py <main> <romfs>` checks that each screen shows what it chooses from: OneShotSetShopType's words are the shopkeeper's, so a list to buy from is "Sell". `re/event_signal.py <main> <romfs>` checks that nothing of the game's can write the event's signal; SimpleIntForMessage, which it used before, is written by every cell of the shop screen.
+
+The list is the player's only once its first row is laid out with exactly the arrow bundle for one wood bundle, and the cursor is put on it. The cursor on a button that sells nothing never reaches the game's code, which would read what is not there. A talk's numbers are read back before it is shown.
+
+Open, only the game can show them: whether a fire takes a shop, how the screen and its two boxes look, the number dial, tabs with the bows, and putting away and equipping behind the open screen.
+
+The generator is for a fresh private overlay or a private copy. Do not replace an existing shared manifest, language pack or resource table wholesale. Only one campfire provider may be loaded.
