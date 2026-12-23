@@ -66,18 +66,38 @@ def bow_icons() -> None:
     write_icons(ICONS)
 
 
+def own_names(dest: Path, ours: set[str]) -> list[str]:
+    """The lines of an installed names.txt that name places data/names.txt does not: put there for an optional library.
+
+    As they are, their words too: the loader refuses one whose word is not this game's.
+    """
+    if not dest.is_file():
+        return []
+    lines = dest.read_text(encoding="utf-8").splitlines()
+    return [line for line in lines if (m := re.match(r"main\+0x[0-9a-f]+ (\S+)", line)) and m.group(1) not in ours]
+
+
 def write_names(app: Path, dest: Path) -> None:
-    """data/names.txt for the loader's sym: each code entry with its word in this game's main (checked at load)."""
+    """data/names.txt for the loader's sym: each code entry with its word in this game's main (checked at load).
+
+    What an optional library's names.txt added to the installed one stays, at the end.
+    """
     code = main_binary(app).read_bytes()
     lines = ["# data/names.txt as zn.py wrote it: main+0x<offset> <name> [<the word there in this game's main>]"]
+    ours: set[str] = set()
     for line in (ROOT / "data/names.txt").read_text().splitlines():
         m = re.match(r"main\+0x([0-9a-f]+) (\S+)", line)
         if m:
             off = int(m.group(1), 16)
             word = f" {int.from_bytes(code[off : off + 4], 'little'):#010x}" if off < TEXT_END else ""
             lines.append(f"main+{off:#x} {m.group(2)}{word}")
+            ours.add(m.group(2))
+    if own := own_names(dest, ours):
+        lines += ["# not in data/names.txt: kept from before", *own]
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    new = dest.with_suffix(".new")
+    new.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    new.replace(dest)
 
 
 def write_nodes(app: Path, dest: Path) -> None:
