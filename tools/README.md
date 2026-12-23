@@ -24,12 +24,15 @@ how they are used together: [the RE workflow](../docs/re/workflow.md).
 | `zonai/install.py` | `install`: the build, the loader and libraries as start versions, the data the SDK reads (`names.txt`, `nodes.txt`, `gamedata.txt`, `enums.txt`), `bow_fuse`'s icons, the scripts' typings, the app's `Info.plist`; an old `homebrew` folder moved once |
 | `zonai/world.py` | the map data (`rails.txt`, `places.txt`, `finds.txt`, `world.json`: what they were made from) for `install`, the sessions and `make reload` (`zn.py world`): made where it is missing, damaged or out of date, whole or not at all |
 | `zonai/game.py` | a game on a copy of the save: its folder, environment, input and socket; `session` |
+| `zonai/isolation.py` | a check's or session's game kept off the installation: only disposable copies taken, its folders and environment, its proof from the log and the installation's files |
+| `zonai/light.py` | the light game of `check` and `session` (640x360, 30 fps, silent): its environment and frame lock, what it refuses, and its proof from the game's log and frames |
 | `zonai/update.py` | `update`: upstream's latest into the app, backed up, installed and checked (and benchmarked), the backup put back on a failure |
 | `zonai/bench.py` | `bench`: A B B A on a fixed camera route; B fails when it is slower than the noise |
 | `zonai/new.py` | `new`: a mod (`mods/<name>.c`) or a script (`<data>/zonai/scripts/<name>.ts`) from a template |
 | `zonai/check/__init__.py` | `check`'s package: the scripted session's phases and their checks, one module each |
 | `zonai/check/run.py` | `check`: the session prepared (the scripts of `tests/scripts` copied in, the test libraries built), its phases driven in order (all, or `--only`'s), each timed, then judged into `result.json` |
 | `zonai/check/play.py` | the running check: commands, input and socket requests, each followed by a wait on what it caused, never on time: a line in the loader's log (or a mark once the loader ran every command before it), an event after a sequence number (the socket's `await`: the SDK's, the pad's `pad_done`), the game's frames |
+| `zonai/check/fixture.py` | the test save made ready: each slot read (`progress.sav`), the newest that has what the phases need played, or the check ended with what is missing |
 | `zonai/check/basic.py` | every mod in, the old data folder moved, upstream's prompts through the loader's hook; the save's load (`game_loaded`); the free camera flying and letting go, and the script one (`examples/scripts/freecam.ts`, the scriptcam phase: kept flying across an install, its minimap and world patches) |
 | `zonai/check/bow.py` | the bow fuse: fused from the menu, its cost once, its arrows, its icon; reloaded, unloaded and back with its fuse kept |
 | `zonai/check/reload.py` | the reload tests (reloads while flying, refusals, keep, start, latest, unloads) and the developer socket (read, dis, window, trace, watch) |

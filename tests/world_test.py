@@ -215,6 +215,9 @@ class WorldTest(unittest.TestCase):
             seen.append(world.current(self.home, world.made_from(self.romfs)))
             return {"passed": True, "checks": {}}
 
+        save = self.top / "save"
+        (save / "slot_00").mkdir(parents=True)
+        (save / "slot_00/progress.sav").write_text("a save")
         there = mock.patch.multiple(
             update,
             UPSTREAM=upstream,
@@ -226,9 +229,10 @@ class WorldTest(unittest.TestCase):
             info=lambda _app: {},
             update_runtime=new_runtime,
             check=check,
+            choose=lambda *_: "slot_00",
         )
         with there, contextlib.redirect_stdout(io.StringIO()):
-            update.update(self.app, self.top / "backups", bench_too=False, force=False, no_install=False)
+            update.update(self.app, self.top / "backups", save, bench_too=False, force=False, no_install=False)
         self.assertEqual(seen, [True])
         self.whole("two")
 

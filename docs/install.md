@@ -143,7 +143,7 @@ python3 tools/zn.py install
 `zn.py update` brings upstream's latest runtime into the app, with a way back:
 
 ```sh
-python3 tools/zn.py update
+python3 tools/zn.py update --save <a test save's folder>
 ```
 
 It (`tools/zonai/update.py`):
@@ -154,7 +154,8 @@ It (`tools/zonai/update.py`):
    the last three backups are kept);
 4. runs upstream's `update_runtime.py` on the app (its output in
    `~/Developer/TOTK-sync-runs/update-<time>/update-app.log`);
-5. installs Zonai Hook again (`zn.py install`) and runs the check on the updated app;
+5. installs Zonai Hook again (`zn.py install`) and runs [the check](#the-test-copy) on a clone of
+   the updated app;
 6. with `--bench`, runs the benchmark: the old app and the new one on a fixed camera route, in the order A B B A; it
    fails when the new one's average frame rate is below 92 % of the old one's, or its 1 % low below 80 %.
 
@@ -187,28 +188,51 @@ loses the bow fuses and anything else the mods kept with your saves.
 ## The test copy
 
 `zn.py check` plays a scripted session with the libraries and judges it from the log. It runs the game from the app
-named by `--app`, usually a second copy of the app (a test copy), so the copy you play stays apart and another build
-of the port can be checked before it replaces yours. `zn.py update` runs the same check on the updated app itself.
+named by `--app`, a second copy of the app (a test copy), so the copy you play stays apart and another build
+of the port can be checked before it replaces yours. `zn.py update` runs the same check on a clone of the updated app.
 
 ```sh
-python3 tools/zn.py check --app <copy of the app> --out <dir>
+cp -Rc "/Applications/Tears of the Kingdom.app" ~/totk-test/Test.app   # a clone: takes no space
+python3 tools/zn.py check --app ~/totk-test/Test.app --save ~/totk-test/save --out <dir>
 ```
 
-The game in a check never uses your own data folder. The check makes its own folder in `--out` (its `<data>` is
-`<out>/settings`) with:
+Keep the test copy: at a new copy's first start macOS scans the app and builds its shaders anew (about ten minutes of
+a busy Mac); later starts take a minute.
 
-- a copy of your profile (your saves), from `<data>/profile`;
+`--save` is a test save's folder, the one that holds `slot_00` and so on: a copy you made once, not the folder the
+game you play saves to. It is copied for each check and never written. The check plays its newest slot that has what
+the phases need (a start on the surface for `survival` and `recipes`, bows to tell apart for `sdk`, ...); with none it
+ends before anything is made and says what each slot lacks (`tools/zonai/check/fixture.py`).
+
+The game in a check never uses your installation (`tools/zonai/isolation.py`). A copy that is, holds or lies in your data
+folder or the installed app, by whatever link or spelling, is refused, and so is one that shares a file with them. The
+check makes its own folder in `--out` (its `<data>` is `<out>/settings`; a folder with other files in it is refused) with:
+
+- a new, empty profile and a copy of the test save; the port's cloud sync is off;
+- the RomFS mods of `--romfs-mods <copy>`, or none;
+- the icons and map data of that app (kept in `build/check-data` for the next check);
 - the libraries of `build/mods` (or `--build <dir>`) as its start versions, and its own copy of the loader;
 - its own `names.txt`, `nodes.txt` and `enums.txt` for that app, and a copy of the app's shader cache;
-- its own command file, input file and log; it ignores your keyboard and controllers.
+- its own command file, input file, socket and log; it ignores your keyboard and controllers.
+
+The check fails when the game's log shows a folder outside `--out`, or when a file of the installation is not as it was
+before (`not isolated: ...`). Only the port's game slot is the real one: it lets one game run at a time on the Mac.
 
 It loads the newest save, flies the free camera, fuses a bow (the save needs a bow and some materials), closes the
 game, prints `ok` or `FAIL` for each check and the seconds each phase took, and writes `<out>/result.json`. It refuses
 to start while a game is running.
 
-The check's game is light: 640x360, the game's own 30 fps frame controller, the frame rate capped and no GPU
-keep-alive (about half the CPU of 1080p uncapped, and much less of the GPU). Nothing a check looks at needs more;
-`--full` plays it at 1080p, uncapped. Nothing in it waits for a fixed time: each step waits for what it caused, a line
+The check's game is light: 640x360, the game's own frame controller, locked at 30 fps, no sound and no GPU keep-alive
+(about half the CPU of 1080p uncapped, and much less of the GPU). Nothing a check looks at needs more. The silence is
+the check's own game's (`TOTK_AUDIO_OFF`): the Mac's volume and your settings stay as they are. All of it is enforced
+(`tools/zonai/light.py`): `check`, `session` and `update` refuse to start with a variable set that would undo it
+(`TOTK_RENDER_RES=1280x720`, `TOTK_UNCAPPED_HZ`, `DM_PRESENT_HZ`, ...), and a check fails unless the game's log shows
+the size, the lock, the pacing, no audio device opened and no GPU keep-alive, and its frames, counted for three
+seconds, come at 30 a second at most (`fps` in `result.json`). The lines `not light: ...` say what was otherwise or missing; `result.json` has them too. For
+work on graphics or speed, `--full` plays it at 1080p, uncapped, refuses no variable and leaves these checks out;
+`bench` measures uncapped play.
+
+Nothing in it waits for a fixed time: each step waits for what it caused, a line
 in the log (or the loader having run the commands before it), an event the SDK or a mod emitted (the developer
 socket's `await`: `game_loaded` to start, `menu_open`, `pouch_changed`, the pad's `pad_done`), or the game's own
 frames (`frames`). Every phase takes about a minute and a half in all, the game's load included (it was over five);
@@ -218,10 +242,12 @@ frames (`frames`). Every phase takes about a minute and a half in all, the game'
 | --- | --- |
 | `--reload-test` | every phase: the reload tests too (refusals, keep / start / latest, unloads), the bow fuse reloaded and unloaded, the developer socket, the SDK, the scripts, the low-level script and the DualSense, the panel |
 | `--only bow,scripts` | only these phases (and what they need), in their order: `freecam`, `bow`, `reload`, `bowreload`, `socket`, `sdk`, `scripts`, `patches`, `lowlevel`, `input`, `panel`, `scriptcam`, `recipes`; quicker while you work on one part |
-| `--full` | the game at 1080p and uncapped, as you play it (`zn.py session` takes it too) |
+| `--full` | for work on graphics or speed: the game at 1080p and uncapped, not held to the light game (`zn.py session` takes it too) |
+| `--save <dir>` | the test save (required; `session` and `update` too) |
+| `--romfs-mods <dir>` | a copy of RomFS mods to play with, as in `<data>/mods/v143` (default: none, so no button icon mod) |
 | `--build <dir>` | the libraries and loader from another build folder |
 | `--prompts playstation` | the session's button prompts setting |
 | `--controls "south = a\neast = b"` | the session's `controls.txt` |
 
-`zn.py session --app <copy> --out <dir>` starts a game for research the same way and keeps it up (three hours at
+`zn.py session --app <copy> --save <test save> --out <dir>` starts a game for research the same way and keeps it up (three hours at
 most); see [the reverse-engineering workflow](re/workflow.md).

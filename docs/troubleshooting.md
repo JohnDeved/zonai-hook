@@ -121,7 +121,7 @@ loader leaves the mod out rather than patch code that may have moved.
 Installing again records the new words and lets the mods back in, so first make sure the places still mean the same
 code:
 
-- `python3 tools/zn.py check --app <app or a test copy> --out <dir>` plays the mods through and says which checks fail;
+- `python3 tools/zn.py check --app <a test copy> --save <a test save> --out <dir>` plays the mods through and says which checks fail;
 - the install checks `include/zonai/game_enums.h` and `game.h` against the game and says "include/zonai/game_enums.h
   or game.h is not this game's (above): the mods may read the wrong places" when they do not match;
 - `tools/zn dis --static <name>` shows the code at a place, to compare with what `data/names.txt` says it is.

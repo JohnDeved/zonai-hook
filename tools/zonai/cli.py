@@ -12,6 +12,7 @@ from zonai.check.run import check
 from zonai.common import APP, BACKUPS, ROOT, RUNS, Result, game_running, say
 from zonai.game import session
 from zonai.install import install
+from zonai.isolation import Copies
 from zonai.new import new
 from zonai.update import update
 from zonai.world import live_world
@@ -29,7 +30,13 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument("--app", type=Path, required=True)
         p.add_argument("--out", type=Path, required=True)
         p.add_argument("--build", type=Path, default=ROOT / "build")
-        p.add_argument("--full", action="store_true", help="1080p and uncapped, as the player runs it (default: light)")
+        p.add_argument("--save", type=Path, required=True, help="a test save's folder (slot_*): copied, never written")
+        p.add_argument("--romfs-mods", type=Path, help="a copy of RomFS mods to play with (default: none)")
+        p.add_argument(
+            "--full",
+            action="store_true",
+            help="1080p and uncapped, for work on graphics or speed (default: light, 640x360 at 30 fps, enforced)",
+        )
         if name == "session":
             p.add_argument("--mods", help='only these libraries, comma-separated ("": none)')
         if name == "check":
@@ -39,6 +46,7 @@ def parser() -> argparse.ArgumentParser:
             p.add_argument("--only", help="these phases, comma-separated (map, freecam, bow, reload, bowreload, ...)")
     p = sub.add_parser("update")
     p.add_argument("--app", type=Path, default=APP)
+    p.add_argument("--save", type=Path, required=True, help="a test save's folder for the check (slot_*)")
     p.add_argument("--bench", action="store_true")
     p.add_argument("--force", action="store_true")
     p.add_argument("--no-install", action="store_true")
@@ -66,6 +74,10 @@ def report(r: Result) -> None:
     print("seconds:", ", ".join(f"{k} {v}" for k, v in seconds.items()))
     for pattern in waits_ran_out:
         print(f"waited in vain for: {pattern}")
+    for why in r.get("not_light", []):
+        print(f"not light: {why}")
+    for why in r.get("not_isolated", []):
+        print(f"not isolated: {why}")
     say("passed" if r["passed"] else "FAILED", 0 if r["passed"] else 1)
 
 
@@ -89,18 +101,17 @@ def main() -> None:
     elif a.cmd == "check":
         report(
             check(
-                a.app,
+                Copies(a.app, a.save, a.build, a.romfs_mods),
                 a.out,
-                a.build,
-                a.prompts,
-                a.controls,
+                prompts=a.prompts,
+                controls=a.controls,
                 only=a.only or ("all" if a.reload_test else None),
                 full=a.full,
             )
         )
     elif a.cmd == "session":
-        session(a.app, a.out, a.build, a.mods, full=a.full)
+        session(Copies(a.app, a.save, a.build, a.romfs_mods), a.out, mods=a.mods, full=a.full)
     elif a.cmd == "update":
-        update(a.app, a.backups, bench_too=a.bench, force=a.force, no_install=a.no_install)
+        update(a.app, a.backups, a.save, bench_too=a.bench, force=a.force, no_install=a.no_install)
     else:
         sys.exit(0 if bench(a.a, a.b, a.out, a.a_env, a.b_env) else 1)

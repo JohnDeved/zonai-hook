@@ -8,9 +8,11 @@
    address and undefined-behaviour sanitizers. */
 #include "sdk/sdk_int.h"
 
+#include <dirent.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 const ZNHost *zn_host;
@@ -313,6 +315,66 @@ static void no_heap_yet(void) {
     check("a while later: loaded in full, bound, drawn", sdk_icon_texture("BombFruit") == texture_of("BombFruit"));
 }
 
+/* icon.compose on a profile the game keeps no icon folder in yet: the folder made, the picture in it; drop takes it out
+ */
+static void composed_first(void) {
+    static const uint8_t png[] = {
+        /* one grey pixel */
+        0x89, 'P',  'N',  'G',  0x0d, 0x0a, 0x1a, 0x0a, 0,    0,    0,    0x0d, 'I',  'H',  'D',  'R',  0,
+        0,    0,    1,    0,    0,    0,    1,    8,    0,    0,    0,    0,    0x3a, 0x7e, 0x9b, 0x55, 0,
+        0,    0,    0x0a, 'I',  'D',  'A',  'T',  0x78, 0x9c, 0x63, 0x68, 0,    0,    0,    0x82, 0,    0x81,
+        0x77, 0xcd, 0x72, 0xb6, 0,    0,    0,    0,    'I',  'E',  'N',  'D',  0xae, 0x42, 0x60, 0x82,
+    };
+    static const int ROOTS[] = {ZN_DIR_ZONAI, ZN_DIR_PROFILE};
+    char dir[1024];
+    char file[1100];
+    for (int i = 0; i < 2; i++) {
+        (void)path(ROOTS[i], "", dir, sizeof dir);
+        (void)mkdir(dir, 0755);
+    }
+    (void)path(ZN_DIR_ZONAI, "icons", dir, sizeof dir);
+    (void)mkdir(dir, 0755);
+    (void)snprintf(file, sizeof file, "%s/Zn_A.png", dir);
+    FILE *f = fopen(file, "wb");
+    check("a source icon", f && fwrite(png, 1, sizeof png, f) == sizeof png);
+    if (f) {
+        (void)fclose(f);
+    }
+    (void)path(ZN_DIR_ZONAI, "enums.txt", file, sizeof file);
+    f = fopen(file, "w");
+    if (f) {
+        (void)fprintf(f, "E PouchCategory Weapon=0 Bow=1\n");
+        (void)fclose(f);
+    }
+    check("the categories", enums_load(file) == 1);
+    (void)path(ZN_DIR_PROFILE, "cache", dir, sizeof dir);
+    (void)mkdir(dir, 0755);
+    (void)path(ZN_DIR_PROFILE, "cache/0", dir, sizeof dir);
+    (void)mkdir(dir, 0755);
+    (void)path(ZN_DIR_PROFILE, "cache/0/icon", dir, sizeof dir);
+    check("no icon folder yet", access(dir, F_OK) != 0);
+    const int number = sdk_icon_compose("Zn_A", "Zn_A", 1, -1);
+    check("compose: a number", number >= 0);
+    int made = 0;
+    for (int i = 0; i < 200 && !made; i++) { /* on the SDK's queue */
+        usleep(10000);
+        DIR *d = opendir(dir);
+        for (const struct dirent *e = d ? readdir(d) : NULL; e; e = readdir(d)) {
+            made |= strstr(e->d_name, ".png") != NULL && e->d_name[0] != '.';
+        }
+        if (d) {
+            (void)closedir(d);
+        }
+    }
+    check("compose: its picture, the folder made for it", made);
+    (void)path(ZN_DIR_PROFILE, "cache/0/icon/Bow_000.png", file, sizeof file);
+    check("drop", number == 0 && access(file, F_OK) == 0 && sdk_icon_drop(1, number));
+    for (int i = 0; i < 200 && access(file, F_OK) == 0; i++) {
+        usleep(10000);
+    }
+    check("drop: the picture gone", access(file, F_OK) != 0);
+}
+
 int main(void) {
     static ZNHost h;
     ui_heap = 0x5000;
@@ -336,6 +398,7 @@ int main(void) {
     never_shown();
     loaded_already();
     no_heap_yet();
+    composed_first();
     check("no call into the game off the frame", off_frame == 0);
     (void)printf("icons_test: %s\n", fails ? "FAILED" : "ok");
     return fails ? 1 : 0;

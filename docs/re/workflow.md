@@ -28,11 +28,11 @@ Live research can use the normal game (the socket is `<data>/zonai/dev.sock`), b
 player's game and save out of it:
 
 ```sh
-tools/zn.py session --app <test copy> --out /tmp/research
-tools/zn.py session --app <test copy> --out /tmp/research --mods sdk,scripts
+tools/zn.py session --app <test copy> --save <test save> --out /tmp/research
+tools/zn.py session --app <test copy> --save <test save> --out /tmp/research --mods sdk,scripts
 ```
 
-It runs the app on a copy of the newest save, in its own folder (`--out`): settings, the libraries, the log
+It runs the app on a copy of the test save, in its own folder (`--out`): settings, the libraries, the log
 (`<out>/zonai.log`). It stays up three hours at most, and closes after 30 minutes without a line in its input file
 (the socket's commands do not count). When it is up it prints:
 
