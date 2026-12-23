@@ -484,5 +484,45 @@ class Sessions(unittest.TestCase):
                 close.assert_called_once()  # after the player's own close too: a game gone is left alone
 
 
+class Waiting(unittest.TestCase):
+    """How long a check waits for the save, on a log that grows as the port writes it."""
+
+    def wait(self, steps: list[str], *, ends: bool = False) -> bool:
+        """The log gets a step each time it is looked at; a wait of 0.05 s without progress, 1 s at most."""
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "game.log"
+            log.write_text("")
+            left = list(steps)
+
+            class Game:
+                """The game: writes on while it is asked for."""
+
+                @staticmethod
+                def poll() -> int | None:
+                    """Its exit, once all is said."""
+                    if left:
+                        with log.open("a") as f:
+                            f.write(left.pop(0) + "\n")
+                        return None
+                    return 0 if ends else None
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                return game.wait_for_load(Game(), log, 0.05, 1)
+
+    def test_warm(self) -> None:
+        """Shaders that go on give it time, however long; the save then loads."""
+        line = "[dm] 预热进度：已处理 {} / 33549 项，着色器 1 / 18837"
+        steps = [line.format(n * 1024) for n in range(1, 9)]
+        self.assertTrue(self.wait([*steps, "[autoload] load started"]))
+        self.assertFalse(self.wait([*[""] * 8, "[autoload] load started"]))  # the same time without a word
+        self.assertFalse(self.wait([*[steps[0]] * 8, "[autoload] load started"]))  # or standing still
+
+    def test_ends(self) -> None:
+        """A game that is gone, and one that goes on for ever."""
+        self.assertFalse(self.wait(["x"], ends=True))
+        line = "预热进度：已处理 {} / 9 项"
+        self.assertFalse(self.wait([line.format(n) for n in range(999)]))
+
+
 if __name__ == "__main__":
     unittest.main()

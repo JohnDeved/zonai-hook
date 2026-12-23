@@ -117,16 +117,32 @@ def send(path: Path, line: str, wait: float = 0.0) -> None:
     time.sleep(wait)
 
 
-def wait_for_load(proc: subprocess.Popen[bytes], log: Path, limit: float = 900) -> bool:
-    """The save loading (within limit seconds)."""
-    end = time.time() + limit
-    while (
-        time.time() < end
-        and proc.poll() is None
-        and "[autoload] load started" not in log.read_text(encoding="utf-8", errors="replace")
-    ):
-        time.sleep(1)
-    return "[autoload] load started" in log.read_text(encoding="utf-8", errors="replace")
+# upstream holds the title back until every startup shader is ready, and says how far it is ("warm-up: done n / all",
+# in Chinese). An app at a new place starts without Metal's cache, which goes by the place, as the copy an update checks
+# does: longer than any fixed wait
+WARMED = re.compile(r"\u9884\u70ed\u8fdb\u5ea6\uff1a\u5df2\u5904\u7406 (\d+) / (\d+)")
+LOAD_LIMIT_S, WARM_LIMIT_S = 900, 5400  # without any progress; with it, at most
+
+
+def wait_for_load(
+    proc: subprocess.Popen[bytes], log: Path, limit: float = LOAD_LIMIT_S, most: float = WARM_LIMIT_S
+) -> bool:
+    """The save loading: within limit seconds, counted again whenever the startup shaders go on; most at the longest."""
+    start = seen = time.time()
+    warmed = -1
+    while True:
+        text = log.read_text(encoding="utf-8", errors="replace")
+        if "[autoload] load started" in text:
+            return True
+        now = time.time()
+        done = max((int(m[1]) for m in WARMED.finditer(text)), default=-1)
+        if done > warmed:
+            if warmed < 0 and done >= 0:
+                say("the game prepares its shaders first (an app's first start at this place: up to half an hour)")
+            warmed, seen = done, now
+        if proc.poll() is not None or now - seen > limit or now - start > most:
+            return False
+        time.sleep(min(1, limit))
 
 
 def close(proc: subprocess.Popen[bytes], out: Path) -> None:
