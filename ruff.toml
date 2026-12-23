@@ -23,6 +23,7 @@ max-args = 7  # as lizard's limit for C
 [lint.per-file-ignores]
 "tools/gen/game_build.py" = ["INP001"]  # a module beside the generators that import it (and zn.py), not a package
 "tools/gen/gamedocs.py" = ["INP001"]  # the same: reference.py's and docs.py's
+"tools/zonai/light.py" = ["RUF001"]  # upstream's own log lines, in Chinese, with its full-width signs
 "tools/gen/murmur.py" = ["INP001"]  # the same: the generators' hash
 "tools/gen/gdts.py" = ["INP001"]  # the same: docs.py's game.data typings
 "tools/gen/romfs_mod.py" = ["INP001"]  # the same: the RomFS-mod generators' install

@@ -12,6 +12,7 @@ from typing import IO, TYPE_CHECKING
 
 from zonai.common import DATA, run, say
 from zonai.install import OLD_HOME, bow_icons, migrate, write_enums, write_gamedata, write_names, write_nodes
+from zonai.light import FRAMES_LIMIT_S, LIGHT, hold, measure, rate_unproven, refuse, started_unproven
 from zonai.world import write_world
 
 if TYPE_CHECKING:
@@ -49,19 +50,13 @@ def prepare(app: Path, out: Path, build: Path, prompts: str | None, controls: st
         (out / name).write_text("")
 
 
-# a light game (checks, research): 640x360, the shipping 30 fps frame controller and the frame rate capped, no GPU
-# keep-alive: about half the CPU and much less of the GPU than 1080p uncapped, and nothing the checks look at changes
-LIGHT = {
-    "TOTK_RENDER_RES": "640x360",
-    "TOTK_OUTPUT_RES": "640x360",
-    "TOTK_FPS60": "0",
-    "TOTK_UNCAPPED": "0",
-    "TOTK_GPU_KEEPALIVE": "0",
-}
-
-
 def session_env(out: Path, *, light: bool = True) -> dict[str, str]:
-    """The scripted session's environment: its own folders, a fixed resolution (light: small), scripted input only."""
+    """The scripted session's environment: its own folders, a fixed resolution (light: small), scripted input only.
+
+    light: refused (exit 1) when the caller's own environment would undo it (zonai.light).
+    """
+    if light:
+        refuse(os.environ)
     env: dict[str, object] = {
         **os.environ,
         "TOTK_PROFILE_DIR": out / "profile",
@@ -148,7 +143,13 @@ def start_game(
     *,
     light: bool = True,
 ) -> subprocess.Popen[bytes]:
-    """The app's game on the session's folder, its output into game_log (extra: more environment; light: LIGHT)."""
+    """The app's game on the session's folder, its output into game_log.
+
+    extra: more environment. light: LIGHT and the frame lock, which neither the caller's environment nor extra may undo.
+    """
+    if light:
+        refuse(extra or {})
+        hold(out / "settings")
     root = app / "Contents/Resources/totk"
     version = next(p.name for p in sorted((root / "rewritten").iterdir()) if p.is_dir())
     return subprocess.Popen(
@@ -170,7 +171,10 @@ def session(app: Path, out: Path, build: Path, mods: str | None = None, *, full:
     """A game for research that stays up until it closes: tools/zn on its socket, buttons with tools/zn pad.
 
     mods: only these libraries (comma-separated, e.g. "bow_fuse"; "" none), so their hooks leave trace stubs free.
+    full: as the player runs it; else light, and closed again when its log does not show so.
     """
+    if not full:
+        refuse(os.environ)  # before the folder is made anew
     out = out.resolve()
     prepare(app, out, build, None, None)
     limits = dict(RESEARCH_LIMITS)
@@ -186,7 +190,14 @@ def session(app: Path, out: Path, build: Path, mods: str | None = None, *, full:
         if not wait_for_load(proc, log):
             close(proc, out)
             say("the save did not load", 1)
-        say(f"up: export ZONAI_SOCK={out / 'settings/zonai/dev.sock'}; tools/zn pad zr+up 2 (buttons)")
+        sock = out / "settings/zonai/dev.sock"
+        wrong = [] if full else started_unproven(log.read_text(encoding="utf-8", errors="replace"))
+        if not full and not wrong:
+            wrong = rate_unproven("", measure(lambda line: ask_socket(sock, line, FRAMES_LIMIT_S + 5)))
+        if wrong:
+            close(proc, out)
+            say(f"not the light game asked for: {'; '.join(wrong)}", 1)
+        say(f"up: export ZONAI_SOCK={sock}; tools/zn pad zr+up 2 (buttons)")
         layout = re.search(r"guest layout: (.*)", log.read_text(encoding="utf-8", errors="replace"))
         say(f"the game's memory: {layout.group(1) if layout else 'not logged'} (tools/zn find ... in <from> <size>)")
         say(f'quit: printf "close\\n" >> {out / "input.txt"}')

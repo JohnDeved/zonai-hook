@@ -122,7 +122,8 @@ own. `--reload-test` adds reloads while the camera flies, refused and unchanged 
 latest, the panel, the developer socket, the test libraries in `tests/mods` and scripts in `tests/scripts`, and the
 SDK's natives and nodes. It prints `ok` or `FAIL` per check and the seconds per phase, and writes
 `<dir>/result.json`. `--only scripts,lowlevel` runs just those phases (a few minutes less while you work on one
-part); run every phase before a commit. The game is small and at 30 fps unless `--full`.
+part); run every phase before a commit. The game is 640x360 at 30 fps, silent, and
+the check fails when it was not, unless `--full` ([install](install.md#the-test-copy)).
 
 `tools/zn.py` refuses to run a check while any game is running; never run one while you are playing. How to set up
 the test copy: [install](install.md#the-test-copy).

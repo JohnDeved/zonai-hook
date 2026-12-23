@@ -206,9 +206,17 @@ It loads the newest save, flies the free camera, fuses a bow (the save needs a b
 game, prints `ok` or `FAIL` for each check and the seconds each phase took, and writes `<out>/result.json`. It refuses
 to start while a game is running.
 
-The check's game is light: 640x360, the game's own 30 fps frame controller, the frame rate capped and no GPU
-keep-alive (about half the CPU of 1080p uncapped, and much less of the GPU). Nothing a check looks at needs more;
-`--full` plays it at 1080p, uncapped. Nothing in it waits for a fixed time: each step waits for what it caused, a line
+The check's game is light: 640x360, the game's own frame controller, locked at 30 fps, no sound and no GPU keep-alive
+(about half the CPU of 1080p uncapped, and much less of the GPU). Nothing a check looks at needs more. The silence is
+the check's own game's (`TOTK_AUDIO_OFF`): the Mac's volume and your settings stay as they are. All of it is enforced
+(`tools/zonai/light.py`): `check`, `session` and `update` refuse to start with a variable set that would undo it
+(`TOTK_RENDER_RES=1280x720`, `TOTK_UNCAPPED_HZ`, `DM_PRESENT_HZ`, ...), and a check fails unless the game's log shows
+the size, the lock, the pacing, no audio device opened and no GPU keep-alive, and its frames, counted for three
+seconds, come at 30 a second at most (`fps` in `result.json`). The lines `not light: ...` say what was otherwise or missing; `result.json` has them too. For
+work on graphics or speed, `--full` plays it at 1080p, uncapped, refuses no variable and leaves these checks out;
+`bench` measures uncapped play.
+
+Nothing in it waits for a fixed time: each step waits for what it caused, a line
 in the log (or the loader having run the commands before it), an event the SDK or a mod emitted (the developer
 socket's `await`: `game_loaded` to start, `menu_open`, `pouch_changed`, the pad's `pad_done`), or the game's own
 frames (`frames`). Every phase takes about a minute and a half in all, the game's load included (it was over five);
@@ -218,7 +226,7 @@ frames (`frames`). Every phase takes about a minute and a half in all, the game'
 | --- | --- |
 | `--reload-test` | every phase: the reload tests too (refusals, keep / start / latest, unloads), the bow fuse reloaded and unloaded, the developer socket, the SDK, the scripts, the low-level script and the DualSense, the panel |
 | `--only bow,scripts` | only these phases (and what they need), in their order: `freecam`, `bow`, `reload`, `bowreload`, `socket`, `sdk`, `scripts`, `patches`, `lowlevel`, `input`, `panel`, `scriptcam`, `recipes`; quicker while you work on one part |
-| `--full` | the game at 1080p and uncapped, as you play it (`zn.py session` takes it too) |
+| `--full` | for work on graphics or speed: the game at 1080p and uncapped, not held to the light game (`zn.py session` takes it too) |
 | `--build <dir>` | the libraries and loader from another build folder |
 | `--prompts playstation` | the session's button prompts setting |
 | `--controls "south = a\neast = b"` | the session's `controls.txt` |

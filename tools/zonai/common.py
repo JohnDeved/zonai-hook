@@ -70,6 +70,8 @@ class Result(Outcome, total=False):
     phases: list[str]  # the phases that ran
     seconds: dict[str, float]  # each phase's, the load's and the whole run's
     waits_ran_out: list[str]  # the log lines waited for in vain
+    fps: float | None  # the frames a second measured in the world (light)
+    not_light: list[str]  # what the log lacks or has otherwise of the light game (zonai.light)
 
 
 def run(

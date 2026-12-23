@@ -29,7 +29,11 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument("--app", type=Path, required=True)
         p.add_argument("--out", type=Path, required=True)
         p.add_argument("--build", type=Path, default=ROOT / "build")
-        p.add_argument("--full", action="store_true", help="1080p and uncapped, as the player runs it (default: light)")
+        p.add_argument(
+            "--full",
+            action="store_true",
+            help="1080p and uncapped, for work on graphics or speed (default: light, 640x360 at 30 fps, enforced)",
+        )
         if name == "session":
             p.add_argument("--mods", help='only these libraries, comma-separated ("": none)')
         if name == "check":
@@ -66,6 +70,8 @@ def report(r: Result) -> None:
     print("seconds:", ", ".join(f"{k} {v}" for k, v in seconds.items()))
     for pattern in waits_ran_out:
         print(f"waited in vain for: {pattern}")
+    for why in r.get("not_light", []):
+        print(f"not light: {why}")
     say("passed" if r["passed"] else "FAILED", 0 if r["passed"] else 1)
 
 
