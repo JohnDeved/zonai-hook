@@ -494,6 +494,7 @@ static void trade_confirmed(void) {
         page_new(P_STOCK_BUSY);
         card(SHOP);
     } else if (context() && trade_start(shown_wood, shown_arrows, times)) {
+        ZN_LOG("campfire number %d of %d", times, shown_most);
         phase = TRADE;
     } else {
         open_preview(1);

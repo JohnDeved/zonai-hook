@@ -195,6 +195,14 @@ static uint64_t shop_fire(void) {
     for (size_t i = 0; i < sizeof fires / sizeof fires[0]; i++) {
         const uint64_t fire = sdk_actor_find(fires[i]);
         const uint64_t shop = fire ? game_u64(game_u64(fire + ACTOR_COMPONENTS) + COMPONENTS_SHOP) : 0;
+        if (fire) {
+            ZN_LOG(
+                "campfire fire %s shop=%d goods=%d",
+                fires[i],
+                shop != 0,
+                shop ? (int)game_u32(shop + GOODS_COUNT) : 0
+            );
+        }
         if (shop && game_u32(shop + GOODS_COUNT) == 1) {
             return fire;
         }
@@ -263,6 +271,15 @@ static void shop_details(uint64_t screen) {
     }
     const int left = shop_view()->row[k][index].left;
     const int most = shop_view()->row[k][index].most;
+    ZN_LOG(
+        "campfire shows %s slot=%d item=%s hits=%d/%d able=%d",
+        gear_types[k].group,
+        index,
+        shop_view()->row[k][index].name,
+        left,
+        most,
+        shop_view()->row[k][index].able
+    );
     part_show(game_u64(price + PRICE_ICON), 0);
     part_show(price, 1);
     (void)sdk_gd_set_int("SimpleIntForMessage2", left);
@@ -605,6 +622,7 @@ static ShopNews shop_input(void) {
     if (!atomic_load(&shop_listening)) {
         atomic_store(&shop_pressed, 0);
         atomic_store(&shop_listening, 1);
+        ZN_LOG("campfire shop up kind=%d", (int)shop.kind);
         return SHOP_NOTHING;
     }
     if (atomic_exchange(&shop_pressed, 0)) {
@@ -645,6 +663,7 @@ static ShopNews shop_frame(void) {
         case SHOP_UNLOAD:
             if (shop_ops->gone()) {
                 shop_to(SHOP_SHUT);
+                ZN_LOG("campfire shop gone failed=%d", shop.failed);
                 return shop.failed ? SHOP_FAILED : SHOP_NOTHING;
             }
             if (++shop.waited > 2 * SHOP_PATIENCE) { /* never keep the event waiting for it: no shop again */
