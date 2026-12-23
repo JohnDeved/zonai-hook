@@ -1,7 +1,9 @@
 /* The game's own shop screen (ShopMenu_00) for the campfire: its buy list for arrows, its grid of owned gear for
    repairs. Opened, read and closed with the game's own nodes; none of its shop events run, so nothing is ever bought,
    sold or paid by the game. What a choice does is menu.c's. Nothing is hooked: while it is ours the screen object uses
-   a copy of its own function table with three entries replaced. */
+   a copy of its own function table with four entries replaced.
+   The game opens a link to an actor only in that actor's turn while actors are worked on, and its shop does not check
+   (re/shop_turns.py): what reads the fire's goods runs in the screen's own turn, never from our frame. */
 #pragma once
 #include "sdk/repair.h"
 
@@ -42,7 +44,7 @@ typedef struct {
     int (*input_done)(void);                  /* that took effect */
     int (*back)(void);                        /* B, this frame */
     int (*cursor)(int *category, int *index); /* the grid's cursor: a place in the pouch */
-    void (*paint)(void);                      /* the grid's cells greyed, the details' numbers again */
+    int (*fine)(void);                        /* 0: the game may not read the goods, the screen must go */
     int (*dial)(int most);                    /* the next talk asks for a number, 1 to most */
     int (*dialled)(int *n);                   /* the number the last talk was left with */
     void (*refresh)(void);                    /* the list or grid read again */
@@ -62,7 +64,8 @@ typedef struct {
 
 static ShopView shop_views[2];
 static _Atomic int shop_view_at;
-static _Atomic int shop_pressed, shop_listening, shop_stale; /* stale: the details show older numbers */
+static _Atomic int shop_pressed, shop_listening, shop_refused, shop_due,
+    shop_stale; /* stale: the details show older numbers */
 
 /* the view to fill; then published whole */
 static ShopView *shop_view_next(void) {
@@ -91,6 +94,7 @@ enum {
     SLOT_PAD = 0x38 / 8,
     SLOT_CURSOR = 0x170 / 8,
     SLOT_DECIDE = 0x188 / 8,
+    SLOT_FRAME = 0x2b0 / 8,
     SLOT_SETUP = 0x2c0 / 8,
     SHOP_LINKS = 0xb0, /* requests for its buttons */
     SHOP_SUBSTATE = 0x16d,
@@ -98,6 +102,9 @@ enum {
     SHOP_GRID = 0x1c8,
     SHOP_LIST = 0x1d0,
     SHOP_PANEL = 0x1d8,
+    SHOP_OWNER = 0x1e8, /* the link to who sells; the list's own at +0x50 */
+    LIST_OWNER = 0x50,
+    SHOP_CURRENCY = 0x204,
     SHOP_TYPE = 0x200, /* 0 Buy, 3 Scrap */
     SHOP_MOVED = 0x300,
     SHOP_ONCE = 0x318,
@@ -112,6 +119,12 @@ enum {
 };
 
 #define SHOP_HASH 0x373b7112U
+
+/* a link opened, as the game answers it: its actor, 0 when it may not be now */
+typedef struct {
+    uint64_t object, actor;
+    uint8_t locked;
+} ShopOpened;
 
 /* each function used, with its first word in 1.4.3 */
 #define SHOP_FUNCTIONS(F)                                                                 \
@@ -128,6 +141,10 @@ enum {
     F(tabs, 0x21188f0, 0xfc1e0fe8, void, (uint64_t, int, int))                            \
     F(tab_index, 0x20c0580, 0x529f9868, void, (uint64_t, int, int))                       \
     F(tab_set, 0x20c0464, 0x529f9868, void, (uint64_t, int))                              \
+    F(link_set, 0x155ec, 0x39405008, int, (uint64_t, uint64_t, int))                      \
+    F(link_open, 0x45efd4, 0xd10203ff, ShopOpened, (uint64_t, uint64_t, int))             \
+    F(unlock, 0x2bb7a70, 0x90006eb0, void, (uint64_t))                                    \
+    F(refresh, 0x21807cc, 0xa9bb7bfd, void, (uint64_t))                                   \
     F(flag_set, 0x66de24, 0xd10103ff, void, (uint64_t, int, uint32_t))                    \
     F(cursor, 0x20c0750, 0xa9bc7bfd, void, (uint64_t, int *, int *))
 #define SHOP_FIELD(name, at, word, ret, args) ret(*name) args;
@@ -158,6 +175,7 @@ static struct {
     int bound, node, dressed, typed, unloading;
     uint64_t table[2 + SHOP_SLOTS];
     void (*was_setup)(uint64_t);
+    void (*was_frame)(uint64_t);
     void (*was_cursor)(uint64_t, uint64_t);
     void (*was_decide)(uint64_t, uint64_t);
     uint64_t (*pad)(uint64_t);
@@ -176,6 +194,7 @@ static int shop_bind(void) {
     }
     shop_own.bound = game_u64(AT(zn_host, SHOP_VTABLE) + (8ULL * SLOT_CURSOR)) == AT(zn_host, 0x217da44)
                   && game_u64(AT(zn_host, SHOP_VTABLE) + (8ULL * SLOT_DECIDE)) == AT(zn_host, 0x217f9dc)
+                  && game_u64(AT(zn_host, SHOP_VTABLE) + (8ULL * SLOT_FRAME)) == AT(zn_host, 0x217c7b0)
                   && game_u64(AT(zn_host, SHOP_VTABLE) + (8ULL * SLOT_SETUP)) == AT(zn_host, 0x217c028);
     return shop_own.bound;
 }
@@ -319,9 +338,37 @@ static uint64_t shop_cells(uint64_t screen) {
     return button;
 }
 
+/* In the screen's turn: 1 while the game may read the fire's goods. Else the links are taken out, so that its shop
+   finds no owner instead of nothing behind one, and the driver closes the screen. */
+static int shop_owned(uint64_t screen) {
+    if (game_u32(screen + SHOP_TYPE) != 0) {
+        return 1; /* the grid has no owner */
+    }
+    const uint64_t list = game_u64(screen + SHOP_LIST);
+    const uint64_t links[] = {screen + SHOP_OWNER, list ? list + LIST_OWNER : 0};
+    int ok = list != 0;
+    for (int i = 0; i < 2 && ok; i++) {
+        const ShopOpened o = sg.link_open(links[i], 0, 1);
+        ok = o.actor != 0;
+        if (o.locked && o.object) {
+            sg.unlock(o.object + 0x20);
+        }
+    }
+    if (!ok) {
+        for (int i = 0; i < 2; i++) {
+            if (links[i]) {
+                (void)sg.link_set(links[i], 0, 0);
+            }
+        }
+        atomic_store(&shop_refused, 1);
+    }
+    return ok;
+}
+
 /* the screen's own entries, ours around them */
 static void shop_setup(uint64_t screen) {
     if (game_u32(screen + SHOP_TYPE) == 0) {
+        (void)shop_owned(screen);
         shop_own.was_setup(screen);
         return;
     }
@@ -355,7 +402,28 @@ static void shop_setup(uint64_t screen) {
     sg.panel_mode(game_u64(screen + SHOP_PANEL), 2);
 }
 
+/* its frame: what our own frame asked for, now that the goods may be read */
+static void shop_turn(uint64_t screen) {
+    if (!shop_owned(screen)) {
+        return;
+    }
+    shop_own.was_frame(screen);
+    if (atomic_exchange(&shop_due, 0)) {
+        sg.refresh(screen);
+        atomic_store(&shop_stale, 1);
+    }
+    if (game_u32(screen + SHOP_TYPE) != 0 && game_u8(screen + SHOP_STATE) == 2) {
+        (void)shop_cells(screen);
+        if (atomic_exchange(&shop_stale, 0)) {
+            shop_details(screen);
+        }
+    }
+}
+
 static void shop_moved(uint64_t screen, uint64_t button) {
+    if (!shop_owned(screen)) {
+        return;
+    }
     shop_own.was_cursor(screen, button);
     shop_details(screen);
     if (game_u32(screen + SHOP_TYPE) != 0) {
@@ -365,6 +433,9 @@ static void shop_moved(uint64_t screen, uint64_t button) {
 
 static void shop_decided(uint64_t screen, uint64_t button) {
     const int buy = game_u32(screen + SHOP_TYPE) == 0;
+    if (!shop_owned(screen)) {
+        return;
+    }
     shop_own.was_decide(screen, button);
     const uint64_t on = buy ? sg.goods_of(game_u64(screen + SHOP_LIST), button) : shop_cells(screen);
     if (atomic_load(&shop_listening) && (buy ? on != 0 : on == button && button)) {
@@ -395,16 +466,23 @@ static int own_dress(enum ShopKind kind) {
     }
     uint64_t *slot = &shop_own.table[2];
     shop_own.was_setup = (void (*)(uint64_t))(uintptr_t)slot[SLOT_SETUP];
+    shop_own.was_frame = (void (*)(uint64_t))(uintptr_t)slot[SLOT_FRAME];
     shop_own.was_cursor = (void (*)(uint64_t, uint64_t))(uintptr_t)slot[SLOT_CURSOR];
     shop_own.was_decide = (void (*)(uint64_t, uint64_t))(uintptr_t)slot[SLOT_DECIDE];
     shop_own.pad = (uint64_t (*)(uint64_t))(uintptr_t)slot[SLOT_PAD];
-    if (kind == SHOP_BUY && !shop_node("OneShotSetShopMaster", "", shop_fire())) {
-        return -1;
+    if (kind == SHOP_BUY) { /* as OneShotSetShopMaster links them, without opening the link to read a currency */
+        const uint64_t list = game_u64(screen + SHOP_LIST);
+        const uint64_t fire = shop_fire();
+        if (!list || !fire || !sg.link_set(screen + SHOP_OWNER, fire, 0) || !sg.link_set(list + LIST_OWNER, fire, 0)
+            || !game_set_u32(screen + SHOP_CURRENCY, 0)) {
+            return -1;
+        }
     }
     if (!shop_node("OneShotSetShopType", kind == SHOP_BUY ? "ShopType=Buy" : "ShopType=Scrap", 0)) {
         return -1;
     }
     slot[SLOT_SETUP] = (uint64_t)(uintptr_t)shop_setup;
+    slot[SLOT_FRAME] = (uint64_t)(uintptr_t)shop_turn;
     slot[SLOT_CURSOR] = (uint64_t)(uintptr_t)shop_moved;
     slot[SLOT_DECIDE] = (uint64_t)(uintptr_t)shop_decided;
     atomic_thread_fence(memory_order_release);
@@ -459,14 +537,8 @@ static int own_cursor(int *category, int *index) {
     return pouch != 0;
 }
 
-static void own_paint(void) {
-    const uint64_t screen = shop_screen();
-    if (screen && game_u32(screen + SHOP_TYPE) != 0) {
-        (void)shop_cells(screen);
-        if (atomic_exchange(&shop_stale, 0)) {
-            shop_details(screen);
-        }
-    }
+static int own_fine(void) {
+    return !atomic_load(&shop_refused);
 }
 
 static int own_dial(int most) {
@@ -485,7 +557,7 @@ static int own_dialled(int *n) {
 }
 
 static void own_refresh(void) {
-    (void)shop_node("OneShotRefreshShopMenu", "", 0);
+    atomic_store(&shop_due, 1); /* in the screen's turn */
 }
 
 static int own_close(void) {
@@ -527,7 +599,7 @@ static const ShopOps shop_native = {
     own_input_done,
     own_back,
     own_cursor,
-    own_paint,
+    own_fine,
     own_dial,
     own_dialled,
     own_refresh,
@@ -564,6 +636,8 @@ static int shop_open(enum ShopKind kind) {
     shop.failed = 0;
     atomic_store(&shop_pressed, 0);
     atomic_store(&shop_listening, 0);
+    atomic_store(&shop_refused, 0);
+    atomic_store(&shop_due, 0);
     shop_to(SHOP_LOAD);
     return 1;
 }
@@ -614,7 +688,6 @@ static ShopNews shop_input(void) {
         shop_fail();
         return SHOP_NOTHING;
     }
-    shop_ops->paint();
     if (!shop_ops->input_done()) {
         shop_wait();
         return SHOP_NOTHING;
@@ -634,6 +707,10 @@ static ShopNews shop_input(void) {
 /* once a frame. SHOP_FAILED: told once the screen is gone */
 static ShopNews shop_frame(void) {
     int done = 0;
+    if (shop.step > SHOP_LOAD && shop.step < SHOP_CLOSE && !shop_ops->fine()) {
+        ZN_LOG("campfire shop: the fire's goods cannot be read now");
+        shop_fail();
+    }
     switch (shop.step) {
         case SHOP_LOAD:
             done = shop_ops->dress(shop.kind);

@@ -22,7 +22,7 @@ None of the game's shop events run, so it never buys, sells or takes a currency.
 
 The campfires own their goods as the game's shops do: gen/campfire_ui.py adds a ShopParam to the three fires' packs (an arrow bundle, paid with one wood bundle, no price, stock or currency display). A fire without exactly these goods opens no list, and the event says it cannot be done now.
 
-Nothing is hooked. While the screen is ours, the object uses a copy of its function table with three entries replaced: its setup (all three gear tabs, every item), its cursor (the details) and its A. The original table is back before the screen closes, on a load and before the library goes. Its buttons are off before a talk comes up, so one press never answers both.
+Nothing is hooked. While the screen is ours, the object uses a copy of its function table with four entries replaced: its setup (all three gear tabs, every item), its frame, its cursor (the details) and its A. The game opens a link to an actor only in that actor's turn while actors are worked on, and its shop does not check the answer. So the fire is only linked from our frame, and everything that reads its goods runs in the screen's own calls, each after a check. When the goods cannot be read, the links are taken out and the screen closes. The original table is back before the screen closes, on a load and before the library goes. Its buttons are off before a talk comes up, so one press never answers both.
 
 The event shows a page (pages.h) as a talk and writes what was chosen; BUSY keeps it waiting while the screen is up, DONE leads back to the menu. What changes in a talk is read by the game with its own tags from values its shops use as scratch and never save; they are put back afterwards. The game ends an event that makes more than ten checks in a row, so there are never more than eight, with 8 frames between.
 
@@ -48,6 +48,8 @@ When the event ends, the mod is switched off or a save loads, a repair of an ite
 `campfire-test`: menu.c, shop.h, craft.h and repair.c against a pouch, an event and a shop screen of its own, every success checked as it is told, each step, screen and talk interrupted, and rounds at random; then shop.h's calls against objects laid out as 1.4.3's. The generator walks every page, reads the fires' packs back and compares every language's own texts.
 
 `re/shop_table.py <main.patched.bin>` judges shop.h's places against the game's own code: it finds the screen's function table and entries by the layout parts the class names, the address its constructor stores and what the game's nodes call, not by shop.h's numbers.
+
+`re/shop_turns.py <main.patched.bin>` follows every game function shop.h uses and fails when one that opens an actor link is called from our frame.
 
 Open, only the game can show them: whether a fire takes a shop, how the screen and its two boxes look, the number dial, tabs with the bows, and putting away and equipping behind the open screen.
 

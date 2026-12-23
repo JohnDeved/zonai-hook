@@ -369,7 +369,7 @@ const ZNHost *zn_host = &host;
 static struct {
     int loaded, moving, open, input, input_late, kind, opens, closes, dressed, camera, dial, dialled, typed;
     int category, index, back, refreshes, slow;
-    int no_fire, no_load, never_up, never_gone, bad_dress, lost;
+    int no_fire, no_load, never_up, never_gone, bad_dress, lost, refused;
 } fs;
 
 static int fs_ready(enum ShopKind kind) {
@@ -426,8 +426,9 @@ static int fs_cursor(int *c, int *i) {
     return 1;
 }
 
-static void fs_paint(void) {
-    assert(fs.dressed && fs.open);
+static int fs_fine(void) {
+    assert(fs.open);
+    return !fs.refused;
 }
 
 static int fs_dial(int most) {
@@ -479,7 +480,7 @@ static const ShopOps fake_shop = {
     fs_input_done,
     fs_back,
     fs_cursor,
-    fs_paint,
+    fs_fine,
     fs_dial,
     fs_dialled,
     fs_refresh,
@@ -1573,8 +1574,9 @@ typedef struct {
 } Object;
 
 static Object o_ui, o_screen, o_panel, o_price, o_have, o_icon, o_layout[3], o_pane[3], o_grid, o_grid2, o_rows,
-    o_row[2], o_cell[10], o_pouch, o_fire, o_parts, o_goods, o_pad;
+    o_row[2], o_cell[10], o_list, o_pouch, o_fire, o_parts, o_goods, o_pad;
 static uint64_t o_row_list[2], o_cell_list[2][5], pointer_ui, pointer_pouch, pointer_data;
+static int in_turn; /* the screen's own calls run */
 static int native_loaded, native_tab, native_index, greys[10], setups, moves, decides, shows_, flag_sets, put_n;
 static char put_label[8][40];
 static const char *got_label;
@@ -1655,6 +1657,39 @@ static void n_tab(uint64_t p, int tab) {
     assert(p == (uint64_t)(uintptr_t)&o_pouch && tab == native_tab);
 }
 
+static int links_made, links_cut, opened, closed_to_us, unlocks, refreshes_, turns;
+
+static int n_link_set(uint64_t link, uint64_t whom, int how) {
+    assert(!how && (link == (uint64_t)(uintptr_t)&o_screen + 0x1e8 || link == (uint64_t)(uintptr_t)&o_list + 0x50));
+    assert(!whom || whom == fire_actor);
+    links_made += whom != 0;
+    links_cut += whom == 0;
+    return whom != 0;
+}
+
+/* the game's rule: only in the screen's turn */
+static ShopOpened n_link_open(uint64_t link, uint64_t whom, int one) {
+    assert(link && !whom && one == 1 && in_turn);
+    opened++;
+    return closed_to_us ? (ShopOpened){0} : (ShopOpened){.object = 0x7000, .actor = fire_actor, .locked = 1};
+}
+
+static void n_unlock(uint64_t lock) {
+    assert(lock == 0x7020);
+    unlocks++;
+}
+
+static void n_refresh(uint64_t s) {
+    assert(s == (uint64_t)(uintptr_t)&o_screen && in_turn);
+    refreshes_++;
+}
+
+static void n_turn(uint64_t s) {
+    (void)s;
+    assert(in_turn);
+    turns++;
+}
+
 static void n_flag(uint64_t data, int v, uint32_t hash) {
     assert(data == 0x5000 && v == 1 && hash == 0xe4f12c84U);
     flag_sets++;
@@ -1703,7 +1738,9 @@ static void slot2(int slot, uint64_t button) {
     uint64_t fn = 0;
     memcpy(&table, o_screen.b, 8);
     memcpy(&fn, (const void *)(uintptr_t)(table + (8ULL * (unsigned)slot)), 8);
+    in_turn = 1;
     ((void (*)(uint64_t, uint64_t))(uintptr_t)fn)((uint64_t)(uintptr_t)&o_screen, button);
+    in_turn = 0;
 }
 
 static void native_world(void) {
@@ -1714,6 +1751,7 @@ static void native_world(void) {
     image_word(SHOP_VTABLE + (8 * SLOT_CURSOR), at + 0x217da44, 8);
     image_word(SHOP_VTABLE + (8 * SLOT_DECIDE), at + 0x217f9dc, 8);
     image_word(SHOP_VTABLE + (8 * SLOT_SETUP), at + 0x217c028, 8);
+    image_word(SHOP_VTABLE + (8 * SLOT_FRAME), at + 0x217c7b0, 8);
     pointer_ui = (uint64_t)(uintptr_t)&o_ui;
     pointer_pouch = (uint64_t)(uintptr_t)&o_pouch;
     pointer_data = 0x5000;
@@ -1724,6 +1762,7 @@ static void native_world(void) {
     link_to(&o_screen, 0, image + SHOP_VTABLE);
     link_to(&o_screen, SHOP_PANEL, &o_panel);
     link_to(&o_screen, SHOP_GRID, &o_grid);
+    link_to(&o_screen, SHOP_LIST, &o_list);
     link_to(&o_panel, PANEL_PRICE, &o_price);
     link_to(&o_panel, PANEL_HAVE, &o_have);
     link_to(&o_price, PRICE_ICON, &o_icon);
@@ -1778,11 +1817,16 @@ static void natively(void) {
         .tab_index = n_index,
         .tab_set = n_tab,
         .flag_set = n_flag,
+        .link_set = n_link_set,
+        .link_open = n_link_open,
+        .unlock = n_unlock,
+        .refresh = n_refresh,
         .cursor = n_cursor,
     };
     image_word(SHOP_VTABLE + (8 * SLOT_CURSOR), (uint64_t)(uintptr_t)n_moved, 8);
     image_word(SHOP_VTABLE + (8 * SLOT_DECIDE), (uint64_t)(uintptr_t)n_decided, 8);
     image_word(SHOP_VTABLE + (8 * SLOT_SETUP), (uint64_t)(uintptr_t)n_setup, 8);
+    image_word(SHOP_VTABLE + (8 * SLOT_FRAME), (uint64_t)(uintptr_t)n_turn, 8);
     image_word(SHOP_VTABLE + (8 * SLOT_PAD), (uint64_t)(uintptr_t)n_pad, 8);
 
     fire_actor =
@@ -1796,6 +1840,7 @@ static void natively(void) {
     for (int kind = SHOP_BUY; kind <= SHOP_GEAR; kind++) {
         nodes_run[0] = 0;
         started = put_n = setups = moves = decides = flag_sets = 0;
+        links_made = links_cut = opened = unlocks = refreshes_ = turns = 0;
         word(&o_screen, SHOP_TYPE, kind == SHOP_BUY ? 0 : 3, 4);
         word(&o_screen, SHOP_STATE, 0, 1);
         for (int i = 0; i < 3; i++) {
@@ -1807,7 +1852,8 @@ static void natively(void) {
         native_loaded = 1;
         (void)shop_frame();
         assert(shop.step == SHOP_OPEN && shop_own.dressed && started == 1);
-        assert(!!strstr(nodes_run, "OneShotSetShopMaster") == (kind == SHOP_BUY));
+        assert(!strstr(nodes_run, "SetShopMaster") && !strstr(nodes_run, "RefreshShopMenu"));
+        assert(links_made == (kind == SHOP_BUY ? 2 : 0) && !opened);
         slot2(SLOT_SETUP, 0);
         assert(setups == (kind == SHOP_BUY) && flag_sets == (kind == SHOP_GEAR));
         if (kind == SHOP_GEAR) { /* it opens on the first weapon that can be repaired */
@@ -1852,6 +1898,11 @@ static void natively(void) {
         assert(shop.step == SHOP_HELD && !shop_held() && shop_own.link.on == 0);
         shop_own.link.at = 0;
         assert(shop_held() && shop_ops->dial(7) && strstr(nodes_run, "MaxNum=7 MaxSelectBtnIndex=1"));
+        shop_resume(); /* a talk read: asked for in our frame, done in the screen's */
+        assert(!refreshes_ && shop.step == SHOP_READY);
+        slot2(SLOT_FRAME, 0);
+        slot2(SLOT_FRAME, 0);
+        assert(refreshes_ == 1 && turns == 2 && unlocks == opened && !links_cut);
         shop_close();
         (void)shop_frame();
         uint64_t table = 0;
@@ -1867,6 +1918,24 @@ static void natively(void) {
         native_loaded = 0;
         (void)shop_frame();
         assert(shop.step == SHOP_SHUT && !strcmp(menu_type, "Sell") && strstr(nodes_run, "IsPause=false"));
+    }
+    /* the goods cannot be read, as it opens or later: no owner, none of the game's shop code runs on them, closed */
+    for (int n = 0; n < 4; n++) {
+        static const int late_slot[] = {SLOT_SETUP, SLOT_FRAME, SLOT_CURSOR, SLOT_DECIDE};
+        word(&o_screen, SHOP_TYPE, 0, 4);
+        word(&o_screen, SHOP_STATE, 0, 1);
+        links_cut = turns = moves = decides = setups = 0;
+        assert(shop_open(SHOP_BUY));
+        native_loaded = 1;
+        (void)shop_frame();
+        closed_to_us = 1;
+        slot2(late_slot[n], 5);
+        assert(links_cut == 2 && !turns && !moves && !decides && setups == (n == 0) && !shop_pressed);
+        (void)shop_frame();
+        assert(shop.failed && !shop_own.dressed);
+        closed_to_us = 0;
+        native_loaded = 0;
+        assert(shop_frame() == SHOP_FAILED && shop.step == SHOP_SHUT);
     }
     word(&o_screen, 0, 0x4242, 8); /* another object where the screen should be: left alone, taken off again */
     assert(shop_open(SHOP_GEAR));
