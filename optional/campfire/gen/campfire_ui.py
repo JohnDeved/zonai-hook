@@ -9,6 +9,7 @@ import argparse
 import re
 import struct
 import sys
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -64,6 +65,7 @@ FIRES = ("FireWood", "FireWoodFromBundle", "FireWoodFromBundleBurnedByBoostedFir
 FIRE_PACKS = tuple(f"Pack/Actor/{fire}.pack.zs" for fire in FIRES)
 GOODS, PAYMENT = "Obj_ArrowBundle_A_01", "Obj_FireWoodBundle"  # "Arrow x5" as Beedle sells it, a wood bundle
 YIELD, COST = 5, 1  # craft.h's
+ROOM = 4096  # more memory than a file's growth itself, for what the game makes of it
 
 
 def sentences(text: str) -> list[str]:
@@ -949,6 +951,19 @@ def check_fires(rom: romfs.Rom) -> dict[str, bool]:
         out[f"{actor}: owns the goods, nothing else of it changed"] = same and all(
             laid[f] % aligns[f] == 0 for f in files
         )
+    table = rom.read(romfs_mod.TABLE)
+    grown = room_for_goods(table, rom, table)
+    count, now = struct.unpack_from("<I", table, 14)[0], struct.unpack_from("<I", grown, 14)[0]
+    was_, is_ = (dict(struct.iter_unpack("<II", t[22 : 22 + 8 * n])) for t, n in ((table, count), (grown, now)))
+    changed = {c for c in is_ if is_[c] != was_.get(c)}
+    inner = {f for p in FIRE_PACKS for f in layout.sarc_read(rom.read(p))[0] if f.startswith("Actor/")}
+    out["memory: only the fires' own files get more, the goods theirs"] = (
+        changed == {zlib.crc32(f.encode()) for f in (*inner, SHOP_PARAM)}
+        and all(is_[c] > was_.get(c, 0) + ROOM - 1 for c in changed)
+        and grown[22 + 8 * now :] == table[22 + 8 * count :]
+        and list(is_) == sorted(is_)
+        and now == count + 1
+    )
     out["the goods: read as the game's own shops are"] = romfs.Byml8(byml.write(goods())).document() == {
         "GoodsList": [
             {
@@ -987,6 +1002,38 @@ def check(rom: romfs.Rom) -> int:
 def packs(rom: romfs.Rom) -> list[str]:
     """The game's message packs, one a language."""
     return sorted(p for p in rom.files if p.startswith("Mals/") and p.endswith(".sarc.zs"))
+
+
+def room_for_goods(table: bytes, rom: romfs.Rom, table_game: bytes) -> bytes:
+    """The resource size table with room for what the fires' packs hold more.
+
+    The game gives a file inside a pack the memory its own entry says, too: without it the actor's grown file is read
+    past its end of memory (seen in the game: a crash as the first fire loads). Entries only ever grow.
+
+    Raises:
+        ValueError: an actor's file without an entry, or the table not as the game reads it.
+
+    """
+    for pack in FIRE_PACKS:
+        game = rom.read(pack)
+        files, aligns, _ = layout.sarc_read(game)
+        built = layout.sarc_read(with_goods(game, aligns))[0]
+        for name in [f for f in files if f.startswith("Actor/")]:
+            entry = layout.restbl_get(table_game, name)
+            if entry is None:
+                msg = f"no size for {name}"
+                raise ValueError(msg)
+            need = entry + 4 * (len(built[name]) - len(files[name])) + ROOM
+            table = layout.restbl_set(table, name, max(need, layout.restbl_get(table, name) or 0))
+    crc, size = zlib.crc32(SHOP_PARAM.encode()), len(byml.write(goods())) + 4 * ROOM
+    count = struct.unpack_from("<I", table, 14)[0]
+    rows = dict(struct.iter_unpack("<II", table[22 : 22 + 8 * count]))
+    if list(rows) != sorted(rows) or len(rows) != count:
+        msg = "the resource size table is not sorted"
+        raise ValueError(msg)
+    rows[crc] = max(size, rows.get(crc, 0))
+    body = b"".join(struct.pack("<II", *row) for row in sorted(rows.items()))
+    return table[:14] + struct.pack("<I", len(rows)) + table[18:22] + body + table[22 + 8 * count :]
 
 
 class Files:
@@ -1051,6 +1098,8 @@ def main() -> None:
         mod.put(path, built, dictionary)
         sizes[path] = len(built)
     mod.sizes(sizes)
+    table, dictionary = mod.source(romfs_mod.TABLE)
+    mod.put(romfs_mod.TABLE, room_for_goods(table, rom, rom.read(romfs_mod.TABLE)), dictionary)
     print(len(paths), "event, campfire and message files")
 
 
