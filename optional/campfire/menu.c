@@ -1,14 +1,12 @@
 /* Linked only in the optional campfire build. The game's KillTime prompt and event own the menu; Rest is the event's
-   own. For Repair Gear and Craft 5 Arrows the event asks (PICK, CRAFT) and asks again every few frames; as long as it
-   is answered BUSY the windows here are up (the picker, the purchase preview, the result) and the controller is ours.
-   DONE leads it back to its menu. When the asking stops the windows go and the controller is the game's again; when
-   nobody answers, the event says it cannot be done now. */
+   own. For Repair Gear and Craft 5 Arrows the event asks (PICK, CRAFT) what to show. It is answered with a page
+   (pages.h), which it shows as the game's own talk, and tells what was chosen; BUSY while a repair or a trade is under
+   way; DONE leads it back to its menu. When nobody answers, the event says it cannot be done now. The controller is
+   never taken: the talks are the game's. */
 #include "craft.h"
-#include "picker.h"
+#include "pages.h"
 #include "sdk/repair.h"
 #include "selection.h"
-#include "ui.h"
-#include "words.h"
 
 #include <math.h>
 #include <stdatomic.h>
@@ -27,11 +25,12 @@ enum {
 };
 
 enum {
-    LOST = 120,        /* frames without the event asking again: it is gone */
+    LOST = 120,        /* frames BUSY without the event asking again: it is gone */
     REPAIR_MOST = 330, /* frames a repair may take */
     CLEAR = 45,        /* frames an unequipped or a stored item must read the same */
     WORN = 60,         /* frames the item must be back in hand */
-    UNDO_MOST = 60     /* frames to see a rollback */
+    UNDO_MOST = 60,    /* frames to see a rollback */
+    LINGER = 30
 };
 
 static const char signal_path[] = "SimpleIntForMessage";
@@ -45,8 +44,10 @@ static int bound, previous;
 
 typedef enum {
     IDLE,
-    OFFER,    /* the event's menu is up */
-    PICKER,   /* the windows from here to CARD */
+    OFFER, /* the event's menu is up */
+    KIND,  /* a talk is asked for from here to CARD, but where something is under way */
+    LIST,
+    CONFIRM,
     DISARM,   /* an equipped item: put away */
     STORE,    /* its place written, seen the same */
     EQUIP,    /* the same place equipped again */
@@ -64,18 +65,12 @@ static int request, quiet, locked, action, elapsed,
     stable; /* locked: after an interrupted repair, a new prompt first */
 static RepairShelf shelf[GEAR_COUNT], reread;
 static RepairPlan plan;
-static Picker picker;
 static int picked, picked_kind;
-static Pad pad;
-static int taken, showing;
-static UiModel model;
-static int shown_wood, shown_arrows, unsettled;
-static const Language *language = &languages[0];
-
-/* A word as the look has it (look.h). The log says the built-in one. */
-static const char *word(enum Word w) {
-    return look_word((int)(language - languages), w);
-}
+static int gear_kind, list_page, list_order[SHELF], list_able,
+    list_n;                   /* the category's items: the repairable first, able of them */
+static int left_for;          /* frames since nothing of ours was open */
+static int values_in, posted; /* the page's values are written; its code was answered: its talk may be up */
+static int shown_wood, shown_arrows;
 
 static void at_label(ZNContext *c) {
     if (*enabled && atomic_load(&label)) {
@@ -128,67 +123,28 @@ static int context(void) {
     return 1;
 }
 
-/* ---- the windows ---- */
-static int window_phase(void) {
-    return phase >= PICKER && phase <= CARD;
+/* ---- the talks ---- */
+static int talk_phase(void) {
+    return phase == KIND || phase == LIST || phase == CONFIRM || phase == PREVIEW || phase == CARD;
 }
 
-static void show(void) {
-    model.look = *look_ui();
-    ui_show(&model);
-    showing = 1;
+static int open_phase(void) {
+    return phase >= KIND && phase <= CARD;
 }
 
-/* the buttons menu.c reads, with what each does here (W_COUNT: not here) */
-static void buttons(enum Word a, enum Word b, enum Word tabs) {
-    const enum Word words[] = {a, b, tabs};
+/* a page to be shown, its values still to be set */
+static void page_new(int page) {
+    memset(&shown, 0, sizeof shown);
+    shown.page = (enum Page)page;
+    values_in = posted = 0;
+}
 
-    static const char *const keys[] = {"A", "B", "L/R"};
-    model.buttons = 0;
-    for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) {
-        if (words[i] != W_COUNT) {
-            UiButton *u = &model.button[model.buttons++];
-            snprintf(u->key, sizeof u->key, "%s", keys[i]);
-            snprintf(u->word, sizeof u->word, "%s", word(words[i]));
-        }
+/* what an item is fused with: its own, or the Bow Fuse mod's on a bow ("<material> <icon>" in an older one) */
+static void fusion_of(int k, int i, char *out) {
+    snprintf(out, SDK_NAME, "%s", shelf[k].row[i].fusion);
+    if (k == BOW_GEAR && sdk_pouch_tag_get(POUCH_CATEGORY_BOW, i, "bow_fuse", out)) {
+        out[strcspn(out, " ")] = 0;
     }
-}
-
-static void item_name(const char *actor, char *out, size_t n) {
-    char key[SDK_NAME + 8];
-    char name[SDK_TEXT];
-    snprintf(key, sizeof key, "%s_Name", actor);
-    snprintf(out, n, "%s", sdk_msg_text("ActorMsg/PouchContent", key, name) && name[0] ? name : actor);
-}
-
-static void find_language(void) {
-    char here[SDK_TEXT];
-    char menu[SDK_TEXT];
-    if (!sdk_msg_text("LayoutMsg/DoCommand_00", "0099", here)) {
-        return;
-    }
-    const int asked = sdk_msg_text("EventFlowMsg/DmF_SY_Camp", "Zonai_Campfire_Menu", menu);
-    const Language *found = NULL;
-    for (size_t i = 0; i < sizeof languages / sizeof languages[0]; i++) {
-        if (!strcmp(languages[i].prompt, here) && (!found || (asked && !strcmp(languages[i].menu, menu)))) {
-            found = &languages[i]; /* both kinds of Chinese have one prompt: the menu's text tells them apart */
-        }
-    }
-    language = found ? found : &languages[0];
-}
-
-static enum Word reason(enum RepairBar b) {
-    static const enum Word words[BAR_COUNT] = {
-        [BAR_NONE] = W_DURABILITY,
-        [BAR_FULL] = W_FULL,
-        [BAR_MASTER] = W_MASTER,
-        [BAR_EXTRA] = W_EXTRA,
-        [BAR_DURABILITY] = W_DURABILITY_BONUS,
-        [BAR_BONUS] = W_BONUS,
-        [BAR_UNKNOWN] = W_UNKNOWN,
-    };
-
-    return words[b];
 }
 
 /* hits left and most as the inventory's durability shows them: a fused item's and a durability bonus's counted in */
@@ -200,203 +156,191 @@ static void hits(const RepairShelf *s, int i, int *left, int *most) {
     const RepairWeapon *r = &s->row[i];
     const int bonus = !strncmp(r->effect, "DurabilityUp", 12) && r->value > 0 ? r->value : 0;
     *left = r->life + (r->extra > 0 ? r->extra : 0);
-    *most = s->maximum[i] > 0 ? s->maximum[i] + bonus + (r->extra > 0 ? FUSE_EXTRA : 0) : 0;
-    *most = *most && *left > *most ? *left : *most;
+    *most = s->maximum[i] > 0 ? s->maximum[i] + bonus + (r->extra > 0 ? FUSE_EXTRA : 0) : *left;
+    *most = *left > *most ? *left : *most;
 }
 
-/* a place as a row: what it is, which one of several alike (its number in the pouch), equipped or not */
-static void gear_row(UiRow *out, int kind, int i) {
-    const RepairShelf *s = &shelf[kind];
-    const RepairWeapon *r = &s->row[i];
-    char material[SDK_NAME] = "";
-    int left = 0;
-    int most = 0;
-    *out = (UiRow){.dim = s->bar[i] != BAR_NONE, .equipped = i == s->equip};
-    snprintf(material, sizeof material, "%s", r->fusion);
-    if (kind == BOW_GEAR && sdk_pouch_tag_get(POUCH_CATEGORY_BOW, i, "bow_fuse", material)) {
-        material[strcspn(material, " ")] = 0; /* the Bow Fuse mod's, "<material> <icon>" in an older one */
-    }
-    item_name(r->name, out->name, sizeof out->name);
-    if (material[0]) {
-        item_name(material, out->fusion, sizeof out->fusion);
-    }
-    snprintf(out->icon, sizeof out->icon, "%s", r->name);
-    snprintf(out->badge, sizeof out->badge, "%s", material);
-    snprintf(
-        out->note,
-        sizeof out->note,
-        "#%d%s%s%s%s",
-        i + 1,
-        out->equipped ? " · " : "",
-        out->equipped ? word(W_EQUIPPED) : "",
-        s->bar[i] == BAR_NONE ? "" : " · ",
-        s->bar[i] == BAR_NONE ? "" : word(reason(s->bar[i]))
+/* one item: which it is (its name, its fusion, its number in the pouch) and two numbers */
+static void page_item(int page, int from, int to) {
+    page_new(page);
+    snprintf(shown.name[0], SDK_NAME, "%s", shelf[picked_kind].row[picked].name);
+    fusion_of(picked_kind, picked, shown.name[1]);
+    shown.number[0] = picked + 1;
+    shown.number[1] = from;
+    shown.number[2] = to;
+}
+
+static int picked_fused(void) {
+    char fusion[SDK_NAME];
+    fusion_of(picked_kind, picked, fusion);
+    return fusion[0] != 0;
+}
+
+/* the result, then on to `then` */
+static void card(Phase then) {
+    next = then;
+    phase = CARD;
+    ZN_LOG(
+        "campfire card page=%d %d %d %d %d",
+        shown.page,
+        shown.number[0],
+        shown.number[1],
+        shown.number[2],
+        shown.number[3]
     );
-    hits(s, i, &left, &most);
-    if (most) {
-        snprintf(out->value, sizeof out->value, "%d / %d", left, most);
-    } else {
-        snprintf(out->value, sizeof out->value, "%d", left);
-    }
-}
-
-static void show_picker(const char *hint, UiTone tone) {
-    const int k = picker.tab;
-    const int first = picker_top(&picker, UI_ROWS);
-    model = (UiModel){.kind = UI_PICKER, .tabs = GEAR_COUNT, .on = k, .first = first, .total = picker.n[k]};
-    snprintf(model.title, sizeof model.title, "%s", word(W_REPAIR));
-    for (int t = 0; t < GEAR_COUNT; t++) {
-        snprintf(model.tab[t], sizeof model.tab[t], "%s (%d)", word((enum Word)(W_MELEE + t)), picker.able[t]);
-    }
-    for (int i = first; i < picker.n[k] && model.rows < UI_ROWS; i++) {
-        gear_row(&model.row[model.rows], k, picker.slot[k][i]);
-        model.row[model.rows++].chosen = i == picker.at[k];
-    }
-    const int slot = picker_slot(&picker);
-    const enum RepairBar bar = slot >= 0 ? shelf[k].bar[slot] : BAR_NONE;
-    const int able = slot >= 0 && bar == BAR_NONE;
-    model.tone = !hint && !able ? TONE_DIM : tone;
-    snprintf(
-        model.hint,
-        sizeof model.hint,
-        "%s",
-        hint        ? hint
-        : able      ? word(W_FREE)
-        : slot >= 0 ? word(reason(bar))
-                    : word(W_EMPTY)
-    );
-    buttons(able ? W_DO_REPAIR : W_COUNT, W_BACK, W_CATEGORY); /* A on another only says why not */
-    show();
-    if (slot >= 0) {
-        const RepairWeapon *r = &shelf[k].row[slot];
-        ZN_LOG(
-            "campfire picker %s row=%d/%d slot=%d item=%s fusion=%s life=%d/%d equipped=%d bar=%d",
-            gear_types[k].group,
-            picker.at[k],
-            picker.n[k],
-            slot,
-            r->name,
-            r->fusion[0] ? r->fusion : "-",
-            r->life,
-            shelf[k].maximum[slot],
-            slot == shelf[k].equip,
-            shelf[k].bar[slot]
-        );
-    } else {
-        ZN_LOG("campfire picker %s empty", gear_types[k].group);
-    }
-}
-
-/* the result, then on to `then` (IDLE: no buttons, it is under way): one row for a repair, two for a trade */
-static void card(enum Word title, enum Word hint, UiTone tone, Phase then) {
-    model.kind = UI_RESULT;
-    model.tone = tone;
-    snprintf(model.title, sizeof model.title, "%s", word(title));
-    model.hint[0] = 0;
-    if (hint != W_COUNT) {
-        snprintf(model.hint, sizeof model.hint, "%s", word(hint));
-    }
-    model.buttons = 0;
-    if (then != IDLE) {
-        buttons(W_CLOSE, W_COUNT, W_COUNT);
-        next = then;
-        phase = CARD;
-        pad.armed = 0;
-        ZN_LOG("campfire card %s | %s | %s", language->word[title], model.hint, model.rows ? model.row[0].value : "-");
-    }
-    show();
-}
-
-static void gear_card(const char *value) {
-    UiRow r = {0};
-    gear_row(&r, picked_kind, picked);
-    model = (UiModel){.rows = 1};
-    model.row[0] = r;
-    model.row[0].dim = 0;
-    snprintf(
-        model.row[0].note,
-        sizeof r.note,
-        "#%d%s%s",
-        picked + 1,
-        r.equipped ? " · " : "",
-        r.equipped ? word(W_EQUIPPED) : ""
-    );
-    snprintf(model.row[0].delta, sizeof r.delta, "%s", word(W_DURABILITY));
-    if (value) {
-        snprintf(model.row[0].value, sizeof r.value, "%s", value);
-        model.row[0].tone = TONE_GOOD;
-    }
-}
-
-/* what the item is now is not known: only which one it was */
-static void gear_unknown(void) {
-    UiRow *r = &model.row[0];
-    r->value[0] = r->delta[0] = 0;
-    r->equipped = 0;
-    snprintf(r->note, sizeof r->note, "#%d", picked + 1);
 }
 
 static void finish(void) {
     phase = FINISHED;
 }
 
-/* ---- the picker ---- */
-static int read_shelves(void) {
-    int any = 0;
-    for (int k = 0; k < GEAR_COUNT; k++) {
-        any |= repair_shelf(&shelf[k], (enum GearKind)k);
-    }
-    return any;
+/* ---- the choice ---- */
+static void open_kind(void) {
+    page_new(P_KIND);
+    phase = KIND;
+    ZN_LOG("campfire kinds");
 }
 
-static void open_picker(int again) {
-    if (!context() || !read_shelves()) {
+/* The category's items: what can be repaired, the equipped one first (the talk's cursor is on the first), then the
+   rest. The equipped one is a default the player sees, never a stand-in. */
+static int read_kind(void) {
+    RepairShelf *s = &shelf[gear_kind];
+    list_n = list_able = 0;
+    if (!repair_shelf(s, (enum GearKind)gear_kind)) {
+        return 0;
+    }
+    for (int pass = 0; pass < 3; pass++) {
+        for (int i = 0; i < s->size; i++) {
+            const int turn = s->bar[i] != BAR_NONE ? 2 : i == s->equip ? 0 : 1;
+            if (s->row[i].name[0] && turn == pass) {
+                list_order[list_n++] = i;
+                list_able += pass < 2;
+            }
+        }
+    }
+    return 1;
+}
+
+static int pages_of(int n) {
+    return (n + LIST_ITEMS - 1) / LIST_ITEMS;
+}
+
+static void show_list(void) {
+    const RepairShelf *s = &shelf[gear_kind];
+    const int good = pages_of(list_able);
+    const int all = good + pages_of(list_n - list_able);
+    if (!all) {
+        page_new(P_EMPTY);
+        card(KIND);
+        return;
+    }
+    list_page = list_page < all ? list_page : 0;
+    const int bad = list_page >= good;
+    const int first = bad ? list_able + ((list_page - good) * LIST_ITEMS) : list_page * LIST_ITEMS;
+    const int end = bad ? list_n : list_able;
+    const int n = end - first < LIST_ITEMS ? end - first : LIST_ITEMS;
+    page_new(P_LIST + (bad * 8) + ((n - 1) * 2) + (all > 1));
+    for (int i = 0; i < n; i++) {
+        const int slot = list_order[first + i];
+        snprintf(shown.name[i], SDK_NAME, "%s", s->row[slot].name);
+        hits(s, slot, &shown.number[2 * i], &shown.number[(2 * i) + 1]);
+        ZN_LOG(
+            "campfire item %s choice=%d slot=%d item=%s life=%d/%d equipped=%d bar=%d",
+            gear_types[gear_kind].group,
+            i + 1,
+            slot,
+            s->row[slot].name,
+            s->row[slot].life,
+            s->maximum[slot],
+            slot == s->equip,
+            s->bar[slot]
+        );
+    }
+    shown.number[8] = list_page + 1;
+    shown.number[9] = all;
+    phase = LIST;
+    ZN_LOG(
+        "campfire list %s page=%d/%d items=%d able=%d",
+        gear_types[gear_kind].group,
+        list_page + 1,
+        all,
+        n,
+        list_able
+    );
+}
+
+/* the category read (again), its first page: the kinds when it cannot be read */
+static void open_list(void) {
+    list_page = 0;
+    if (!context() || !read_kind()) {
         ZN_LOG("campfire gear cannot be read");
         finish();
         return;
     }
-    picker_fill(&picker, shelf);
-    if (again) {
-        picker_keep(&picker, picked_kind, picked);
+    show_list();
+}
+
+/* the category must still be what was on the screen: 1, or the change is told and nothing done */
+static int still_shown(void) {
+    if (context() && repair_shelf(&reread, (enum GearKind)gear_kind)
+        && repair_shelf_same(&shelf[gear_kind], &reread, -1, 0)) {
+        return 1;
     }
-    pad.armed = 0;
-    phase = PICKER;
-    show_picker(NULL, TONE_PLAIN);
+    ZN_LOG("campfire gear changed, nothing repaired");
+    page_new(P_CHANGED);
+    card(LIST);
+    return 0;
+}
+
+static void chosen(int choice) {
+    const int good = pages_of(list_able);
+    const int at =
+        (list_page < good ? list_page * LIST_ITEMS : list_able + ((list_page - good) * LIST_ITEMS)) + choice - 1;
+    if (at >= (list_page < good ? list_able : list_n) || !still_shown()) {
+        return;
+    }
+    picked = list_order[at];
+    picked_kind = gear_kind;
+    const RepairShelf *s = &shelf[gear_kind];
+    if (s->bar[picked] != BAR_NONE) {
+        ZN_LOG("campfire refused slot=%d bar=%d", picked, s->bar[picked]);
+        page_item(P_BARRED + (int)s->bar[picked] - 1, 0, 0);
+        card(CONFIRM); /* back to the same page of the list */
+        return;
+    }
+    page_item(P_CONFIRM + picked_fused() + (picked == s->equip ? 2 : 0), s->row[picked].life, s->maximum[picked]);
+    phase = CONFIRM;
+    ZN_LOG(
+        "campfire confirm %s slot=%d item=%s life=%d/%d equipped=%d",
+        gear_types[gear_kind].group,
+        picked,
+        s->row[picked].name,
+        s->row[picked].life,
+        s->maximum[picked],
+        picked == s->equip
+    );
 }
 
 static void repair_failed(void);
 
-/* The chosen place, read again: the whole category must still be what was on the screen. */
-static void choose(void) {
-    const int k = picker.tab;
-    const int slot = picker_slot(&picker);
-    if (slot < 0) {
+/* The confirmed place, read again: the whole category must still be what was on the screen. */
+static void confirmed(void) {
+    const RepairShelf *s = &shelf[gear_kind];
+    if (!still_shown()) {
         return;
     }
-    const RepairShelf *s = &shelf[k];
-    const int same = repair_shelf(&reread, (enum GearKind)k) && repair_shelf_same(s, &reread, -1, 0);
-    if (same && s->bar[slot] != BAR_NONE) {
-        ZN_LOG("campfire refused slot=%d bar=%d", slot, s->bar[slot]);
-        show_picker(word(reason(s->bar[slot])), TONE_BAD);
+    if (!repair_choose(&plan, (enum GearKind)gear_kind, picked) || plan.player != offer_player
+        || plan.maximum != s->maximum[picked] || plan.stowed != (picked != s->equip)
+        || plan.before.life != s->row[picked].life) {
+        page_new(P_CHANGED);
+        card(LIST);
         return;
     }
-    if (!same || !repair_choose(&plan, (enum GearKind)k, slot) || plan.player != offer_player
-        || plan.maximum != s->maximum[slot] || plan.stowed != (slot != s->equip)
-        || plan.before.life != s->row[slot].life || !context()) {
-        ZN_LOG("campfire gear changed, nothing repaired");
-        open_picker(0);
-        if (phase == PICKER) {
-            show_picker(word(W_ITEMS_CHANGED), TONE_BAD);
-        }
-        return;
-    }
-    picked = slot;
-    picked_kind = k;
     elapsed = stable = 0;
     ZN_LOG(
         "campfire chosen %s slot=%d item=%s life=%d/%d stowed=%d",
         plan.gear->group,
-        slot,
+        picked,
         plan.before.name,
         plan.before.life,
         plan.maximum,
@@ -406,37 +350,13 @@ static void choose(void) {
         phase = SETTLE;
         if (repair_store(&plan) != REPAIR_PENDING) {
             repair_failed();
-            return;
         }
     } else {
         phase = DISARM;
         action = node_start("ExecuteEventPlayerSwitchEquipment", plan.gear->disarm, plan.player, 0);
         if (!action) {
             repair_failed();
-            return;
         }
-    }
-    gear_card(NULL);
-    card(W_REPAIRING, W_COUNT, TONE_PLAIN, IDLE);
-}
-
-static void picker_step(void) {
-    ZNPadIn in;
-    (void)zn_host->pad_read(ZN_LIB, &in);
-    const int ask = pad_ask(&pad, &in, zn_now_ns());
-    if (!context() || ask & PRESS_B) {
-        ZN_LOG("campfire picker left, nothing changed");
-        finish();
-    } else if (ask & PRESS_A) {
-        pad.armed = 0;
-        choose();
-    } else if (ask & (PRESS_UP | PRESS_DOWN)) {
-        if (picker_move(&picker, ask & PRESS_UP ? -1 : 1, ask & PRESS_AGAIN)) {
-            show_picker(NULL, TONE_PLAIN);
-        }
-    } else if (ask & (PRESS_LEFT | PRESS_RIGHT)) {
-        picker_turn(&picker, ask & PRESS_LEFT ? -1 : 1);
-        show_picker(NULL, TONE_PLAIN);
     }
 }
 
@@ -455,18 +375,12 @@ static void repair_failed(void) {
         ZN_LOG("campfire rollback pending slot=%d", plan.before.index);
         return;
     }
-    gear_card(NULL);
-    if (was == DISARM && !put_away) {
-        card(W_NOT_REPAIRED, W_NOTHING, TONE_BAD, FINISHED);
-    } else {
-        gear_unknown();
-        card(W_REPAIR, W_CHECK_GEAR, TONE_BAD, FINISHED);
-    }
+    page_item(was == DISARM && !put_away ? P_NOTHING : P_CHECK_GEAR, 0, 0);
+    card(FINISHED);
 }
 
 /* The result: every place of the category read again. Only the chosen one's life may be another one. */
 static void repaired(void) {
-    char value[48];
     if (!repair_shelf(&reread, (enum GearKind)picked_kind)
         || !repair_shelf_same(&shelf[picked_kind], &reread, picked, plan.maximum)) {
         ZN_LOG("campfire result not as chosen");
@@ -475,7 +389,6 @@ static void repaired(void) {
         repair_failed();
         return;
     }
-    snprintf(value, sizeof value, "%d \u2192 %d", shelf[picked_kind].row[picked].life, reread.row[picked].life);
     ZN_LOG(
         "campfire repaired %s slot=%d item=%s life=%d->%d stowed=%d frames=%d",
         plan.gear->group,
@@ -486,8 +399,8 @@ static void repaired(void) {
         plan.stowed,
         elapsed
     );
-    gear_card(value);
-    card(W_REPAIRED, W_FREE, TONE_GOOD, PICKER);
+    page_item(P_REPAIRED + picked_fused(), shelf[picked_kind].row[picked].life, reread.row[picked].life);
+    card(LIST);
 }
 
 static void disarm_step(void) {
@@ -578,137 +491,69 @@ static void rollback_step(void) {
     if (!rollback_seen(&verified)) {
         return;
     }
-    gear_card(NULL);
-    if (verified) {
-        if (!plan.stowed) { /* its old life is back, but it is still put away */
-            model.row[0].equipped = 0;
-            snprintf(model.row[0].note, sizeof model.row[0].note, "#%d", picked + 1);
-        }
-        card(plan.stowed ? W_NOT_REPAIRED : W_REPAIR, plan.stowed ? W_UNDONE : W_CHECK_GEAR, TONE_BAD, FINISHED);
-    } else {
-        gear_unknown();
-        card(W_REPAIR, W_CHECK_GEAR, TONE_BAD, FINISHED);
-    }
+    /* an equipped one has its old life back, but is still put away: told to check */
+    page_item(verified && plan.stowed ? P_UNDONE : P_CHECK_GEAR, 0, 0);
+    card(FINISHED);
 }
 
 /* ---- the trade ---- */
-static void trade_row(UiRow *r, const char *actor, int from, int to, int changes) {
-    *r = (UiRow){0};
-    snprintf(r->icon, sizeof r->icon, "%s", actor);
-    item_name(actor, r->name, sizeof r->name);
-    if (changes) {
-        snprintf(r->value, sizeof r->value, "%d \u2192 %d", from, to);
-        snprintf(r->delta, sizeof r->delta, "%s%d", to < from ? "\u2212" : "+", abs(to - from));
-    } else {
-        snprintf(r->value, sizeof r->value, "%d", from);
-    }
+static void page_trade(int page, int w, int w_after, int a, int a_after) {
+    page_new(page);
+    shown.number[0] = w;
+    shown.number[1] = w_after;
+    shown.number[2] = a;
+    shown.number[3] = a_after;
 }
 
-/* what one trade would do to the stock as it is now */
-static void show_preview(enum Word hint, UiTone tone) {
-    const int w = shown_wood;
-    const int a = shown_arrows;
-    const int able = !unsettled && tradable(w, a);
-    model = (UiModel){.kind = UI_PREVIEW, .rows = 2};
-    snprintf(model.title, sizeof model.title, "%s", word(W_CRAFT));
-    trade_row(&model.row[0], wood, w, w - COST_WOOD, able);
-    trade_row(&model.row[1], arrows, a, a + YIELD_ARROWS, able);
-    snprintf(model.row[0].note, sizeof model.row[0].note, "%s: %d", word(W_COST), COST_WOOD);
-    snprintf(model.row[1].note, sizeof model.row[1].note, "%s: %d", word(W_GAIN), YIELD_ARROWS);
-    if (!unsettled && w < COST_WOOD) {
-        hint = W_NO_WOOD;
-        model.row[0].tone = TONE_BAD;
-    } else if (!unsettled && !able) {
-        hint = W_NO_ROOM;
-        model.row[1].tone = TONE_BAD;
-    }
-    model.tone = able ? tone : TONE_BAD;
-    if (hint != W_COUNT) {
-        snprintf(model.hint, sizeof model.hint, "%s", word(hint));
-    }
-    buttons(able ? W_DO_CRAFT : W_COUNT, W_BACK, W_COUNT);
-    show();
-    ZN_LOG("campfire preview wood=%d arrows=%d able=%d hint=%s", w, a, able, model.hint);
-}
-
-static void open_preview(void) {
+/* what one trade would do to the stock as it is now (changed: it is another one than was shown) */
+static void open_preview(int changed) {
     if (trade.state == UNCERTAIN) {
-        model = (UiModel){0};
-        card(W_CRAFT, W_CHECK_STOCK, TONE_BAD, FINISHED);
+        page_new(P_CHECK_STOCK);
+        card(FINISHED);
         return;
     }
     if (trade.state != READY) { /* one whose event was left is still being verified */
-        model = (UiModel){0};
         phase = TRADE;
-        card(W_CRAFTING, W_COUNT, TONE_PLAIN, IDLE);
         return;
     }
-    phase = PREVIEW;
-    pad.armed = 0;
-    unsettled = !stock_pair(&shown_wood, &shown_arrows);
-    show_preview(unsettled ? W_STOCK_BUSY : W_COUNT, TONE_PLAIN);
+    if (!context() || !stock_pair(&shown_wood, &shown_arrows)) {
+        page_new(P_STOCK_BUSY);
+        card(FINISHED);
+        return;
+    }
+    const int w = shown_wood;
+    const int a = shown_arrows;
+    if (tradable(w, a)) {
+        page_trade(changed ? P_TRADE_CHANGED : P_TRADE, w, w - COST_WOOD, a, a + YIELD_ARROWS);
+        phase = PREVIEW;
+    } else {
+        page_trade(w < COST_WOOD ? P_NO_WOOD : P_NO_ROOM, w, w, a, a);
+        card(FINISHED);
+    }
+    ZN_LOG("campfire preview wood=%d arrows=%d able=%d changed=%d", w, a, tradable(w, a), changed);
 }
 
-/* The stock is read again every frame: a change is shown before anything can be confirmed, and needs a new press. */
-static void preview_step(void) {
-    ZNPadIn in;
-    int w = 0;
-    int a = 0;
-    (void)zn_host->pad_read(ZN_LIB, &in);
-    const int ask = pad_ask(&pad, &in, zn_now_ns());
-    if (!context() || ask & PRESS_B) {
-        ZN_LOG("campfire preview left, nothing changed");
-        finish();
-        return;
-    }
-    if (!stock_pair(&w, &a)) {
-        if (!unsettled) {
-            unsettled = 1;
-            show_preview(W_STOCK_BUSY, TONE_BAD);
-        }
-        pad.armed = 0;
-        return;
-    }
-    if (unsettled || w != shown_wood || a != shown_arrows) {
-        const int other = w != shown_wood || a != shown_arrows;
-        unsettled = 0;
-        shown_wood = w;
-        shown_arrows = a;
-        pad.armed = 0;
-        show_preview(other ? W_STOCK_CHANGED : W_COUNT, other ? TONE_BAD : TONE_PLAIN);
-        return;
-    }
-    if (ask & PRESS_A && tradable(w, a)) {
-        pad.armed = 0;
-        if (!trade_start(w, a)) {
-            return; /* looked at again next frame */
-        }
+/* confirmed: only against the very stock the talk showed */
+static void trade_confirmed(void) {
+    if (context() && trade_start(shown_wood, shown_arrows)) {
         phase = TRADE;
-        for (int i = 0; i < 2; i++) {
-            model.row[i].value[0] = model.row[i].delta[0] = 0;
-        }
-        card(W_CRAFTING, W_COUNT, TONE_PLAIN, IDLE);
+    } else {
+        open_preview(1);
     }
 }
 
 /* the receipt: the counts read after the trade, not the ones hoped for */
 static void trade_ended(TradeEnd end) {
-    model = (UiModel){.rows = 2};
     if (end == TRADE_DONE) {
-        trade_row(&model.row[0], wood, trade.bundles, trade.last_wood, 1);
-        trade_row(&model.row[1], arrows, trade.stock, trade.last_arrows, 1);
-        model.row[1].tone = TONE_GOOD;
-        card(W_CRAFTED, W_COUNT, TONE_GOOD, PREVIEW);
-        return;
+        page_trade(P_CRAFTED, trade.bundles, trade.last_wood, trade.stock, trade.last_arrows);
+        card(PREVIEW);
+    } else if (end == TRADE_UNCHANGED) {
+        page_trade(P_NOT_CRAFTED, trade.last_wood, trade.last_wood, trade.last_arrows, trade.last_arrows);
+        card(PREVIEW);
+    } else {
+        page_new(P_CHECK_STOCK);
+        card(FINISHED);
     }
-    if (end == TRADE_UNCHANGED) {
-        trade_row(&model.row[0], wood, trade.last_wood, 0, 0);
-        trade_row(&model.row[1], arrows, trade.last_arrows, 0, 0);
-        card(W_NOT_CRAFTED, W_NOTHING, TONE_BAD, PREVIEW);
-        return;
-    }
-    model.rows = 0;
-    card(W_CRAFT, W_CHECK_STOCK, TONE_BAD, FINISHED);
 }
 
 /* the same with the event gone */
@@ -720,21 +565,58 @@ static void trade_notice(TradeEnd end) {
     }
 }
 
-static void card_step(void) {
-    ZNPadIn in;
-    (void)zn_host->pad_read(ZN_LIB, &in);
-    const int ask = pad_ask(&pad, &in, zn_now_ns());
-    if (!(ask & (PRESS_A | PRESS_B))) {
-        return;
-    }
-    if (next == PICKER && !locked) {
-        open_picker(1);
-        if (phase == PICKER && !(picker.able[0] + picker.able[1] + picker.able[2])) {
-            finish(); /* nothing left to repair */
+/* a result was read: on to what comes next */
+static void card_read(void) {
+    if (next == LIST) {
+        if (shown.page != P_CHANGED && !read_kind()) {
+            finish();
+        } else if (shown.page != P_CHANGED && !list_able) {
+            open_kind(); /* nothing left to repair in this category */
+        } else {
+            open_list();
         }
+    } else if (next == CONFIRM) {
+        show_list();
+    } else if (next == KIND) {
+        open_kind();
     } else if (next == PREVIEW) {
-        open_preview();
+        open_preview(0);
     } else {
+        finish();
+    }
+}
+
+static void answered(int answer) {
+    ZN_LOG("campfire answer=%d page=%d", answer, shown.page);
+    if (phase == CARD) {
+        card_read();
+    } else if (phase == KIND) {
+        if (answer >= 1 && answer <= GEAR_COUNT) {
+            gear_kind = answer - 1;
+            open_list();
+        } else {
+            ZN_LOG("campfire gear left, nothing changed");
+            finish();
+        }
+    } else if (phase == LIST) {
+        if (answer == ANSWER_MORE) {
+            list_page++;
+            show_list();
+        } else if (answer >= 1 && answer <= LIST_ITEMS) {
+            chosen(answer);
+        } else {
+            open_kind();
+        }
+    } else if (phase == CONFIRM) {
+        if (answer == 1) {
+            confirmed();
+        } else {
+            show_list();
+        }
+    } else if (answer == 1) {
+        trade_confirmed();
+    } else {
+        ZN_LOG("campfire preview left, nothing changed");
         finish();
     }
 }
@@ -760,34 +642,6 @@ static void abandon(void) {
     phase = IDLE; /* a trade under way is watched to its end whatever the phase */
 }
 
-static void window_step(void) {
-    switch (phase) {
-        case PICKER:
-            picker_step();
-            break;
-        case DISARM:
-        case STORE:
-        case EQUIP:
-        case SETTLE:
-            repair_step();
-            break;
-        case ROLLBACK:
-            rollback_step();
-            break;
-        case PREVIEW:
-            preview_step();
-            break;
-        case CARD:
-            card_step();
-            break;
-        case TRADE:
-        case IDLE:
-        case OFFER:
-        case FINISHED:
-            break;
-    }
-}
-
 /* the fire's prompt was chosen and its event asks whether the menu is on */
 static void offer(uint64_t now) {
     const uint64_t seen = atomic_exchange(&prompt, 0);
@@ -804,43 +658,59 @@ static void offer(uint64_t now) {
     if (!manager || !offer_player || !sdk_player_pos(origin)) {
         offer_player = 0;
     }
-    find_language();
-    ZN_LOG("campfire offer player=%d language=%s", offer_player != 0, language->prompt);
+    ZN_LOG("campfire offer player=%d", offer_player != 0);
 }
 
 /* the event asks for the picker or the preview */
 static void begin(int v, uint64_t now) {
-    if (now >= expires || !context()) {
+    if (now >= expires || !context() || !scratch_keep()) {
         ZN_LOG("campfire request %d refused", v);
         phase = IDLE;
         return;
     }
     request = v;
     quiet = 0;
-    pad = (Pad){0};
-    /* no window is up: the only place the look may become another one */
-    if (look_opening()) {
-        ZN_LOG("campfire look read");
-    }
-    if (look_trouble()[0]) {
-        ZN_LOG("campfire look not used: %s", look_trouble());
-    }
     if (v == PICK) {
-        open_picker(0);
+        open_kind();
     } else {
-        open_preview();
+        open_preview(0);
     }
+}
+
+/* what the event says while something of ours is open: 1 when it was an answer */
+static int read_open(int v) {
+    const int page = PAGE_CODE - (int)shown.page;
+    const int answer = ANSWER_CODE - v;
+    if (v == request) {
+        quiet = 0;
+        return 0;
+    }
+    if (talk_phase() && posted && v == page) {
+        quiet = 0; /* its talk is up, for as long as the player likes */
+        return 0;
+    }
+    if (answer >= 0 && answer < ANSWERS) {
+        if (v != previous && talk_phase() && posted) {
+            quiet = 0;
+            answered(answer);
+            return 1;
+        }
+        if (++quiet <= LOST) {
+            return 0; /* the same one again: the event asks next */
+        }
+    } else if (v == BUSY && ++quiet <= LOST) {
+        return 0;
+    }
+    abandon();
+    return 0;
 }
 
 static void read_event(int v, uint64_t now) {
     if (v != previous && (v == ASK || v == MENU || v == PICK || v == CRAFT || v == DONE)) {
         ZN_LOG("campfire signal %d -> %d stage=%d", previous, v, phase);
     }
-    if (window_phase()) {
-        quiet = v == request ? 0 : quiet + 1;
-        if ((v != request && v != BUSY) || quiet > LOST) {
-            abandon();
-        }
+    if (open_phase()) {
+        (void)read_open(v);
         if (phase != IDLE || v != ASK) {
             return;
         }
@@ -858,7 +728,10 @@ static void read_event(int v, uint64_t now) {
             phase = locked ? IDLE : OFFER;
             expires = now + ZN_S(600);
         }
-    } else if (v != ASK && !(phase == FINISHED && (v == BUSY || v == DONE))) {
+    } else if (
+        v != ASK && !(phase == FINISHED && (v == BUSY || v == DONE || (v <= ANSWER_CODE && v > ANSWER_CODE - ANSWERS)))
+    ) {
+        /* (the answer that finished it stands till the event asks again) */
         phase = IDLE;
     }
 }
@@ -918,61 +791,75 @@ static void run(void) {
         atomic_store(&prompt, 0);
         return;
     }
-    const int up = window_phase(); /* one that comes up now starts with the next frame */
+    const int working = phase >= DISARM && phase <= ROLLBACK; /* one that starts now goes on with the next frame */
     read_event(v, now);
     if (watched && phase != TRADE) {
         trade_notice(end);
     } else if (watched && end != TRADE_NONE) {
         trade_ended(end);
-    } else if (up && window_phase()) {
-        window_step();
+    } else if (working && phase >= DISARM && phase <= SETTLE) {
+        repair_step();
+    } else if (working && phase == ROLLBACK && request) {
+        rollback_step();
     }
-    if (v == request && (window_phase() || phase == FINISHED)) {
+    if (v == request && open_phase() && talk_phase()) {
+        /* the values a frame before the code, so the talk never reads another page's */
+        if (!values_in) {
+            page_write();
+            values_in = 1;
+        } else {
+            if (!posted) {
+                ZN_LOG("campfire page=%d offered", shown.page);
+            }
+            (void)sdk_gd_set_int(signal_path, PAGE_CODE - (int)shown.page);
+            posted = 1;
+        }
+    } else if (v == request && (open_phase() || phase == FINISHED)) {
         (void)sdk_gd_set_int(signal_path, phase == FINISHED ? DONE : BUSY);
     }
     previous = v;
 }
 
-/* the controller is ours exactly while a window is up */
+/* The game's own values back once nothing of ours is open. A page offered but no longer ours is taken back at once; one
+   whose talk is just coming up still reads its values for LINGER frames. */
+static void tidy(void) {
+    int v = 0;
+    if (sdk_loading()) {
+        scratch.kept = left_for = 0; /* the load sets them anew */
+        return;
+    }
+    if (open_phase() || !scratch.kept) {
+        left_for = 0;
+        return;
+    }
+    if (!left_for && posted && phase == IDLE && sdk_gd_get_int(signal_path, &v) && v == PAGE_CODE - (int)shown.page) {
+        (void)sdk_gd_set_int(signal_path, 0);
+    }
+    if (++left_for > LINGER) {
+        scratch_restore();
+        left_for = 0;
+    }
+}
+
 static void menu_frame_tick(void) {
     run();
-    const int want = window_phase() && request;
-    if (want != taken) {
-        taken = want;
-        if (!zn_host->take_pad(ZN_LIB, want) && want) {
-            ZN_LOG("campfire: no controller to take");
-            taken = 0;
-            abandon();
-        }
-    }
-    if (!(window_phase() && request) && showing) {
-        ui_show(NULL);
-        showing = 0;
-    }
+    tidy();
 }
 
 static const ZNSite sites[] = {ZN_AFTER("docommand_killtime_label", at_label, ZN_OPTIONAL)};
 
-/* unloaded: no window left behind (the loader gives the controller back) */
+/* unloaded: nothing more is answered, and the game's own values are back */
 ZN_STOP {
     atomic_store(&stopping, 1);
-    ui_show(NULL);
     return 1;
 }
 
 ZN_MOD(campfire, 80, "campfire", "Campfire menu: Rest, Repair Gear and Craft Arrows", "Campfire", NULL) {
     char path[1200];
     enabled = h->sw("campfire");
-    bound = selection_init() && h->hud && ZN_HAS(h, take_pad) && ZN_HAS(h, pad_read) && ZN_HAS(h, path);
+    bound = selection_init() && h->hud;
     h->data_path("durability.txt", path, sizeof path);
     const int known = repair_limits(path);
-    if (ZN_HAS(h, path) && h->path(ZN_DIR_ZONAI, "icons", path, sizeof path)) {
-        ui_icons(path);
-    }
-    h->data_path("campfire_look.txt", path, sizeof path);
-    look_init(path);
-    h->on_request("campfire_look", look_answer);
-    ui_show(NULL); /* an earlier build's */
     ZN_LOG("campfire exact selection ready=%d, %d maximum lives", bound, known);
     h->on_frame(menu_frame_tick);
     return ZN_SITES(sites);
