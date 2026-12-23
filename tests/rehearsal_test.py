@@ -139,6 +139,23 @@ class Refusals(Base):
         self.refused("--romfs-mods", "no manifest.tsv", romfs_mods=self.base / "copies")
         self.refused("--upstream", "no update_runtime.py", upstream=self.base / "copies")
 
+    def test_play(self) -> None:
+        """A played check cannot be told to fail; beside a running game nothing begins."""
+        out = io.StringIO()
+        for verdict, running, said in (("fail", False, "ends as it ends"), ("pass", True, "a game is running")):
+            with (
+                mock.patch.object(rehearsal, "game_running", lambda r=running: r),
+                contextlib.redirect_stdout(out),
+                self.assertRaises(SystemExit),
+            ):
+                rehearsal.rehearse(self.top, self.sources, verdict, play=True)
+            self.assertIn(said, out.getvalue())
+            self.assertFalse(self.top.exists())
+
+    def test_ends(self) -> None:
+        """Only sign and interrupt end the install, with the real runtime and without."""
+        self.assertEqual([len(rehearsal.ends(v)) for v in rehearsal.VERDICTS], [0, 0, 1, 1])
+
     def test_no_defaults(self) -> None:
         """The real work folder and checkout are never taken unasked."""
         for left_out in ("--top", "--app", "--zonai", "--save", "--upstream", "--work"):

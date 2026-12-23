@@ -6,7 +6,8 @@ preferences, not read the real work folder and checkout they are clones of, not 
 Two canaries prove it before anything runs. The app's copy has an ID of its own, never the installed app's.
 
 By default no game is started: the runtime's build and the played check, which run the game's program, are stood in for
-(--verdict: how that check, or the install before it, ends). --play does both for real.
+(--verdict: how that check, or the install before it, ends). --play does both for real; with --verdict sign or interrupt
+the real new runtime is in the app when the install ends, and no game is started.
 """
 
 from __future__ import annotations
@@ -111,6 +112,14 @@ def check_sources(sources: Sources) -> None:
     isolation.apart("--app", sources.app)
     isolation.test_save(sources.save)
     choose(sources.save, QUICK)
+
+
+def check_play(verdict: str, *, play: bool) -> None:
+    """The end when the real thing cannot be done so, or not now."""
+    if play and verdict == "fail":
+        refuse("a played check ends as it ends: --play goes with pass, sign and interrupt")
+    if play and game_running():
+        refuse("a game is running")
 
 
 def profile(top: Path, sources: Sources, *, play: bool) -> str:
@@ -259,23 +268,26 @@ def new_runtime(app: Path, _runs: Path) -> bool:
 
 
 def stand_ins(verdict: str) -> list[Any]:
-    """Patches in place of what runs the game's program, and what ends the install for this verdict."""
+    """Patches in place of what runs the game's program: the new runtime, and the check, which ends as asked."""
 
     def check(copies: isolation.Copies, out: Path) -> dict[str, Any]:
         isolation.inputs(copies, out)  # as the played check begins
         return {"passed": verdict == "pass", "checks": {"stand-in": verdict == "pass"}}
 
+    return [mock.patch.multiple(update, update_runtime=new_runtime, check=check, game_running=lambda: False)]
+
+
+def ends(verdict: str) -> list[Any]:
+    """The patch that ends the install for this verdict: at its signature, or by Ctrl-C near its end."""
+
     def unsigned(*args: object, **options: Any) -> subprocess.CompletedProcess[str]:  # noqa: ANN401 (run's own)
         return run("/usr/bin/false") if args[:2] == ("codesign", "--verify") else run(*args, **options)
 
-    patches: list[Any] = [
-        mock.patch.multiple(update, update_runtime=new_runtime, check=check, game_running=lambda: False),
-    ]
     if verdict == "sign":
-        patches.append(mock.patch.object(install, "run", unsigned))
+        return [mock.patch.object(install, "run", unsigned)]
     if verdict == "interrupt":
-        patches.append(mock.patch.object(install, "write_typings", side_effect=KeyboardInterrupt))
-    return patches
+        return [mock.patch.object(install, "write_typings", side_effect=KeyboardInterrupt)]
+    return []
 
 
 def inside(top: Path, verdict: str, *, play: bool) -> None:
@@ -287,6 +299,7 @@ def inside(top: Path, verdict: str, *, play: bool) -> None:
         mock.patch.object(install, "LSREGISTER", NOTHING),
     ]
     patches += [mock.patch.object(update, "update_runtime", real_runtime)] if play else stand_ins(verdict)
+    patches += ends(verdict)
     for p in patches:
         p.start()
     held(top)
@@ -378,8 +391,7 @@ def rehearse(top: Path, sources: Sources, verdict: str, *, play: bool) -> None:
     sources = Sources(*(None if p is None else Path(os.path.realpath(p)) for p in sources))  # type: ignore[arg-type]
     check_top(top, sources)
     check_sources(sources)
-    if play and game_running():
-        refuse("a game is running")
+    check_play(verdict, play=play)
     untouched = outer(sources)
     make(top, sources)
     names, before = own_names(top), state(top)
@@ -394,13 +406,15 @@ def rehearse(top: Path, sources: Sources, verdict: str, *, play: bool) -> None:
         cwd=top / "checkout",
         stdin=subprocess.DEVNULL,
     )
-    checks = judge(top, done.returncode, before, names, passes=None if play else verdict == "pass")
+    checks = judge(
+        top, done.returncode, before, names, passes=None if play and verdict == "pass" else verdict == "pass"
+    )
     now = outer(sources)
     others = sorted(p for p in {*untouched, *now} if untouched.get(p) != now.get(p))
     checks["no file of the installation, the sources or the preferences changed"] = not others
     checks["macOS was told of no app"] = not registered(top)
     checks["the canary beside the folder was not written"] = not top.with_name(f".{top.name}.canary").exists()
-    if play:
+    if play and verdict == "pass":
         checks["the update passed its played check"] = done.returncode == 0
     tell(checks, others)
     passed = all(checks.values())
