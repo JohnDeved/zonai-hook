@@ -1,5 +1,5 @@
 #!/usr/bin/env python3.14
-"""Build a private campfire event overlay for equipped gear and five-arrow bundles.
+"""Build a private campfire event overlay: Rest, the gear picker and the five-arrow trade.
 Only run with explicit source and output directories."""
 from __future__ import annotations
 
@@ -25,15 +25,17 @@ PROMPT_LABEL = "0099"  # "Use Campfire": mods/campfire.c gives the prompt this l
 OLD_PROMPT_LABELS = ("Zonai_UseCampfire",)  # an earlier install's prompt label, taken out with this one
 MESSAGE_ID = "EventFlowMsg/DmF_SY_Camp:"
 SIGNAL = "SimpleIntForMessage"  # game data the event and mods/campfire.c talk through
-REQUEST = -7311  # SimpleIntForMessage while the event waits for a repair (mods/campfire.c's REQUEST)
+# (menu.c's enum has the same numbers)
 ASK, ON_ANSWER = -7310, -7309  # the event's question whether its menu is on, the mod's answer while switched on
-WAIT = 10  # frames the event waits for the mod's answer (it answers the next frame, the game applies it the one after)
+PICK, CRAFT_REQUEST = -7321, -7322  # Repair Gear and Craft Arrows: asked again every few frames. Not an earlier build's
+# numbers (-7311, -7302): its SDK repaired the equipped weapon and traded without a word
+BUSY, DONE = -7323, -7324  # answered: its windows are up; over, back to the menu
+WAIT, TRIES = 8, 3  # frames between two questions, and questions in a row without an answer before it gives up
 ASK_WAIT = 6  # frames the event waits for the switch's answer before its menu (none: the game's own talk)
-CRAFT_REQUEST, CRAFTED, NO_WOOD, NO_ROOM = -7302, -7303, -7304, -7305  # Craft Arrows: asked, and mods/campfire.c's
-# answers (a wood made into 5 arrows by the game's pouch, no wood, no room for 5 more arrows)
 NEVER_MIND = 1003  # the event's own "Never mind." (EventFlowMsg/DmF_SY_Camp 1003)
+# The messages stay as the last build had them, so a message pack made by it needs no change: the category choices and
+# the answers "repaired", "crafted", "no_wood" and "full" are no longer shown (the mod's windows say it).
 GEAR_CHOICES = (2003, 2004, 2005)
-GEAR_REQUESTS = (REQUEST, -7313, -7314)
 GEAR_LABELS = {
     "en": ("Melee weapon", "Bow", "Shield"),
     "de": ("Nahkampfwaffe", "Bogen", "Schild"),
@@ -407,43 +409,31 @@ class Menu:
         wait = self.ev.add_action("GameSystemActor", "EventWait", {"IsWaitEnd": True, "Frames": ASK_WAIT}, answered)
         return self.signal_set(ASK, wait)
 
-    def equipment(self) -> int:
-        pick = self.ev.add_switch("GameSystemActor", "EventQueryTalkChoice4", {}, {})
-        self.ev.events[pick].cases = [(i, self.repair(v)) for i, v in enumerate(GEAR_REQUESTS)]
-        self.ev.events[pick].cases.append((LEAVE, self.menus[REPAIR]))
-        params = talk(self.choice_talk, LABELS["menu"], (*GEAR_CHOICES, NEVER_MIND), 0)
-        return self.ev.add_action("SystemTextNPC", "EventTalk", params, pick)
+    def ask(self, request: int, off: str, back: int) -> int:
+        """The mod's windows for a request (its picker, its trade), as long as it answers: the first event.
 
-    def repair(self, request: int) -> int:
-        """Only an explicit 1 means success. Allow the native weapon actor to settle."""
-        off = self.signal_set(0, self.say("off", REPAIR))
-        done = self.signal_is(1, off, self.say("repaired", REPAIR))
-        wait = off
-        for _ in range(48):
-            check = self.signal_is(request, done, wait)
-            wait = self.ev.add_action("GameSystemActor", "EventWait", {"IsWaitEnd": True, "Frames": 8}, check)
-        return self.signal_set(request, wait)
-
-    def craft(self) -> int:
-        """Craft Arrows: its first event.
-
-        CRAFT_REQUEST written, WAIT frames, then mods/campfire.c's answer said: CRAFTED (a wood made into 5 arrows by
-        the game's pouch), NO_WOOD, NO_ROOM; none: the request taken back, it cannot be done now.
+        The request written, WAIT frames, then the answer: BUSY, asked again (without an end: the player takes his
+        time); DONE, the menu again, ON_ANSWER written so that the next request is a new one. No answer TRIES times in
+        a row (the library out, off, or refusing): the request taken back, off said. So the event can always end.
         """
-        unanswered = self.signal_set(0, self.say("craft_off", CRAFT))
-        room = self.signal_is(NO_ROOM, unanswered, self.say("full", CRAFT))
-        wood = self.signal_is(NO_WOOD, room, self.say("no_wood", CRAFT))
-        made = self.signal_is(CRAFTED, wood, self.say("crafted", CRAFT))
-        wait = self.ev.add_action("GameSystemActor", "EventWait", {"IsWaitEnd": True, "Frames": WAIT}, made)
-        return self.signal_set(CRAFT_REQUEST, wait)
+        ev = self.ev
+        top = self.signal_set(request, evfl.NONE)
+        done = self.signal_set(ON_ANSWER, self.menus[back])
+        nxt = self.signal_set(0, self.say(off, back))
+        for _ in range(TRIES):
+            over = self.signal_is(DONE, nxt, done)
+            answered = self.signal_is(BUSY, over, top)
+            nxt = ev.add_action("GameSystemActor", "EventWait", {"IsWaitEnd": True, "Frames": WAIT}, answered)
+        ev.events[top].next = nxt
+        return top
 
     def join(self) -> None:
         """The menu's choices to their events, and the clock to the menu."""
         ev = self.ev
         ev.events[self.pick].cases = [
             (REST, self.rest),
-            (REPAIR, self.equipment()),
-            (CRAFT, self.craft()),
+            (REPAIR, self.ask(PICK, "off", REPAIR)),
+            (CRAFT, self.ask(CRAFT_REQUEST, "craft_off", CRAFT)),
             (LEAVE, self.leave),
         ]
         ev.events[self.clock].next = self.gate()
@@ -457,10 +447,37 @@ def flowchart(data: bytes) -> bytes:
 
 
 # ---- check: the files judged without the game ----
-Answer = Callable[[str, "dict[str, evfl.Value]"], int]  # a query's answer from its name and parameters
+class Mod:
+    """The game data and menu.c as the event sees them: what a query answers after what was written."""
+
+    def __init__(self, busy: tuple[int, ...] = (), first: int = 0, *, on: bool = True, dies: bool = False) -> None:
+        """Busy: how often each request in turn is answered BUSY before DONE (dies: then never again)."""
+        self.signal, self.busy, self.first, self.on, self.dies = 0, list(busy), first, on, dies
+        self.left: int | None = None
+
+    def write(self, value: int) -> None:
+        """The event writes SimpleIntForMessage; menu.c answers within the wait."""
+        self.signal = value
+        if value == ASK and self.on:
+            self.signal = ON_ANSWER
+        elif value == ON_ANSWER:
+            self.left = None
+        elif value in {PICK, CRAFT_REQUEST}:
+            if self.left is None:
+                self.left = self.busy.pop(0) if self.busy else -1
+            if self.left > 0:
+                self.left, self.signal = self.left - 1, BUSY
+            elif self.left == 0 and not self.dies:
+                self.signal = DONE
+
+    def answer(self, query: str, p: dict[str, evfl.Value]) -> int:
+        """A query's answer."""
+        if query == "EventQueryIsGameDataInt":
+            return int(self.signal == p.get("Value"))
+        return self.first if query == "EventQueryIsGameDataBool" else 0
 
 
-def walk(ev: evfl.Evfl, picks: list[int], answer: Answer, stops: dict[int, str]) -> list[str]:
+def walk(ev: evfl.Evfl, picks: list[int], mod: Mod, stops: dict[int, str]) -> list[str]:
     """The event's path from its entry, as the event would take it.
 
     Each talk (its label; a choice's cursor and pick), each pouch and game data action, till a stop (the game's own
@@ -472,13 +489,13 @@ def walk(ev: evfl.Evfl, picks: list[int], answer: Answer, stops: dict[int, str])
     """
     trace: list[str] = []
     i, chosen, left = ev.entries[0].main, -1, list(picks)
-    for _ in range(len(ev.events) * 4):
+    for _ in range(len(ev.events) * 100):
         if i in stops or i == evfl.NONE:
             return [*trace, stops.get(i, "end")]
         e = ev.events[i]
         if e.kind == evfl.SWITCH:
             query = ev.actors[e.actor].queries[e.item]
-            value = chosen if query.startswith("EventQueryTalkChoice") else answer(query, ev.params(e.params))
+            value = chosen if query.startswith("EventQueryTalkChoice") else mod.answer(query, ev.params(e.params))
             i = dict(e.cases)[value]
             continue
         if e.kind == evfl.FORK:
@@ -491,110 +508,73 @@ def walk(ev: evfl.Evfl, picks: list[int], answer: Answer, stops: dict[int, str])
                 chosen = left.pop(0) if p["ChoiceNumber"] else -1
                 trace.append(f"{label} {p['ChoiceDefaultNo']}>{chosen}" if p["ChoiceNumber"] else label)
             elif a.name == "GameDataActor":
-                trace.append(f"{p.get('Actor', p.get('GameDataName'))} {p.get('Num', p.get('Value'))}")
+                value = p.get("Num", p.get("Value"))
+                trace.append(f"{p.get('Actor', p.get('GameDataName'))} {value}")
+                if p.get("GameDataName") == SIGNAL and isinstance(value, int):
+                    mod.write(value)
         i = e.next
     msg = "a path that does not end"
     raise evfl.EvflError(msg)
 
 
-def answers(signal: int = 0, craft: int = CRAFTED, first: int = 0, *, on: bool = True) -> Answer:
-    """A scenario's answers to the event's queries.
-
-    SimpleIntForMessage after a repair's wait (signal) and after a craft's (craft: mods/campfire.c's answer), the
-    hint, the switch (on: the mod answers the event's ASK).
-    """
-
-    def answer(query: str, p: dict[str, evfl.Value]) -> int:
-        value = p.get("Value")
-        if query == "EventQueryIsGameDataInt" and value == ON_ANSWER:
-            return int(on)
-        if query == "EventQueryIsGameDataInt" and value in {CRAFTED, NO_WOOD, NO_ROOM}:
-            return int(craft == value)
-        return {"EventQueryIsGameDataInt": int(signal == value), "EventQueryIsGameDataBool": first}.get(query, 0)
-
-    return answer
-
-
 MENU = LABELS["menu"]
-REQUESTED, ASKED, TAKEN_BACK = f"{SIGNAL} {REQUEST}", f"{SIGNAL} {ASK}", f"{SIGNAL} 0"
-CRAFTING = f"{SIGNAL} {CRAFT_REQUEST}"
-SCENARIOS: list[tuple[str, list[int], Answer, list[str]]] = [  # what, the picks, the answers, the whole path
-    ("Cancel category", [REPAIR, LEAVE, LEAVE], answers(),
-     [ASKED, f"{MENU} 0>1", f"{MENU} 0>3", f"{MENU} 1>3", "the game's end"]),
-    *((f"Gear {i}", [REPAIR, i, LEAVE], answers(signal=1),
-       [ASKED, f"{MENU} 0>1", f"{MENU} 0>{i}", f"{SIGNAL} {v}", LABELS["repaired"], f"{MENU} 1>3", "the game's end"])
-      for i, v in enumerate(GEAR_REQUESTS[1:], 1)),
-    ("on, Rest: the game's own", [REST], answers(), [ASKED, f"{MENU} 0>0", "the game's rest"]),
-    ("on, Never mind: the game's end", [LEAVE], answers(), [ASKED, f"{MENU} 0>3", "the game's end"]),
+ASKED, TAKEN_BACK, AGAIN = f"{SIGNAL} {ASK}", f"{SIGNAL} 0", f"{SIGNAL} {ON_ANSWER}"
+PICKING, CRAFTING = f"{SIGNAL} {PICK}", f"{SIGNAL} {CRAFT_REQUEST}"
+REST_PATH, END = "the game's rest", "the game's end"
+SCENARIOS: list[tuple[str, list[int], Mod, list[str]]] = [  # what, the picks, the mod, the whole path
+    ("on, Rest: the game's own", [REST], Mod(), [ASKED, f"{MENU} 0>0", REST_PATH]),
+    ("on, Never mind: the game's end", [LEAVE], Mod(), [ASKED, f"{MENU} 0>3", END]),
+    ("off: no menu, the game's own talk", [], Mod(on=False), [ASKED, TAKEN_BACK, REST_PATH]),
     (
-        "off: no menu, the game's own talk",
-        [],
-        answers(on=False),
-        [ASKED, TAKEN_BACK, "the game's rest"],
+        "Repair Gear: the picker up for 3 questions, then the menu, no talk of the event's",
+        [REPAIR, LEAVE],
+        Mod((3,)),
+        [ASKED, f"{MENU} 0>1", *[PICKING] * 4, AGAIN, f"{MENU} 1>3", END],
     ),
     (
-        "Repair Gear, one repaired",
-        [REPAIR, 0, LEAVE],
-        answers(signal=1),
-        [ASKED, f"{MENU} 0>1", f"{MENU} 0>0", REQUESTED, LABELS["repaired"], f"{MENU} 1>3", "the game's end"],
+        "Repair Gear: the picker up for five minutes",
+        [REPAIR, REST],
+        Mod((1000,)),
+        [ASKED, f"{MENU} 0>1", *[PICKING] * 1001, AGAIN, f"{MENU} 1>0", REST_PATH],
     ),
     (
-        "Repair Gear, rejected",
-        [REPAIR, 0, LEAVE],
-        answers(signal=0),
-        [ASKED, f"{MENU} 0>1", f"{MENU} 0>0", REQUESTED, TAKEN_BACK, LABELS["off"], f"{MENU} 1>3", "the game's end"],
-    ),
-    (
-        "Repair Gear unanswered (the library out): the request taken back",
-        [REPAIR, 0, LEAVE],
-        answers(signal=REQUEST),
-        [ASKED, f"{MENU} 0>1", f"{MENU} 0>0", REQUESTED, TAKEN_BACK, LABELS["off"], f"{MENU} 1>3", "the game's end"],
-    ),
-    (
-        "Craft Arrows, twice",
-        [CRAFT, CRAFT, LEAVE],
-        answers(),
+        "Repair Gear, left and chosen again, then Craft Arrows",
+        [REPAIR, REPAIR, CRAFT, LEAVE],
+        Mod((1, 0, 2)),
         [
-            ASKED,
-            f"{MENU} 0>2",
-            CRAFTING,
-            LABELS["crafted"],
-            f"{MENU} 2>2",
-            CRAFTING,
-            LABELS["crafted"],
-            f"{MENU} 2>3",
-            "the game's end",
+            *[ASKED, f"{MENU} 0>1", *[PICKING] * 2, AGAIN, f"{MENU} 1>1", PICKING, AGAIN],
+            *[f"{MENU} 1>2", *[CRAFTING] * 3, AGAIN, f"{MENU} 2>3", END],
         ],
     ),
     (
-        "Craft Arrows, no wood",
-        [CRAFT, REST],
-        answers(craft=NO_WOOD),
-        [ASKED, f"{MENU} 0>2", CRAFTING, LABELS["no_wood"], f"{MENU} 2>0", "the game's rest"],
+        "Repair Gear unanswered (the library out, or refusing): the request taken back",
+        [REPAIR, LEAVE],
+        Mod(),
+        [ASKED, f"{MENU} 0>1", PICKING, TAKEN_BACK, LABELS["off"], f"{MENU} 1>3", END],
     ),
     (
-        "Craft Arrows, no room",
-        [CRAFT, LEAVE],
-        answers(craft=NO_ROOM),
-        [ASKED, f"{MENU} 0>2", CRAFTING, LABELS["full"], f"{MENU} 2>3", "the game's end"],
+        "Repair Gear, the library gone with its picker up: the event goes on",
+        [REPAIR, LEAVE],
+        Mod((2,), dies=True),
+        [ASKED, f"{MENU} 0>1", *[PICKING] * 3, TAKEN_BACK, LABELS["off"], f"{MENU} 1>3", END],
     ),
     (
-        "Craft Arrows unanswered (the library out): the request taken back",
+        "Craft Arrows unanswered: the request taken back",
         [CRAFT, LEAVE],
-        answers(craft=CRAFT_REQUEST),
-        [ASKED, f"{MENU} 0>2", CRAFTING, TAKEN_BACK, LABELS["craft_off"], f"{MENU} 2>3", "the game's end"],
+        Mod(),
+        [ASKED, f"{MENU} 0>2", CRAFTING, TAKEN_BACK, LABELS["craft_off"], f"{MENU} 2>3", END],
     ),
     (
         "the first time: the game's hint, then the menu",
         [LEAVE],
-        answers(first=1),
-        ["Comment_00", "FireWood_First True", ASKED, f"{MENU} 0>3", "the game's end"],
+        Mod(first=1),
+        ["Comment_00", "FireWood_First True", ASKED, f"{MENU} 0>3", END],
     ),
     (
         "the first time, off: the game's hint, then its own talk",
         [],
-        answers(first=1, on=False),
-        ["Comment_00", "FireWood_First True", ASKED, TAKEN_BACK, "the game's rest"],
+        Mod(first=1, on=False),
+        ["Comment_00", "FireWood_First True", ASKED, TAKEN_BACK, REST_PATH],
     ),
 ]
 
@@ -605,11 +585,11 @@ def check_flowchart(game: bytes) -> dict[str, bool]:
     menu = Menu(evfl.Evfl(game))
     stops = {menu.rest: "the game's rest", menu.leave: "the game's end"}
     out = {}
-    for what, picks, answer, path in SCENARIOS:
-        trace = walk(ev, picks, answer, stops)
+    for what, picks, mod, path in SCENARIOS:
+        trace = walk(ev, picks, mod, stops)
         out[what] = trace == path
         if not out[what]:
-            print(f"  {what}: {trace}")
+            print(f"  {what}: {trace[:40]}")
     rows, was = evfl.event_rows(ev)[: len(old.events)], evfl.event_rows(old)
     ask = ev.events[menu.clock].next
     was[menu.clock] = (*was[menu.clock][:2], ask, *was[menu.clock][3:])
@@ -618,6 +598,10 @@ def check_flowchart(game: bytes) -> dict[str, bool]:
     out["the game's actors as they were (new actions after theirs)"] = all(
         a.actions[: len(b.actions)] == b.actions and a.queries[: len(b.queries)] == b.queries
         for a, b in zip(ev.actors, old.actors)
+    )
+    c = " ".join((Path(__file__).resolve().parents[1] / "menu.c").read_text().split())  # however it is laid out
+    out["menu.c has the same numbers"] = (
+        f"ASK = {ASK}, MENU = {ON_ANSWER}, PICK = {PICK}, CRAFT = {CRAFT_REQUEST}, BUSY = {BUSY}, DONE = {DONE}" in c
     )
     n = len(ev.events)
     out["every next and case an event"] = all(

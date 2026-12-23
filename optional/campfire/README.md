@@ -9,30 +9,58 @@ python3.14 -B optional/campfire/gen/campfire_ui.py "$DISPOSABLE_ROMFS" "$NEW_OVE
 
 Use a new empty scratch parent for the new overlay directory. Its event and messages are generated locally from the owner's game. Keep the generated files private. Use the matched 1.4.3 names table with the entries from names.txt and g_pouch_mgr. Never load the old standalone campfire library alongside this SDK. Use a fresh disposable profile, the exclusive game slot and separate overlay, loader, SDK, proof, cache, settings, input and socket. No installer or hot swap is included.
 
+The windows need the game's own icons of weapons, bows, shields and their fusions as PNGs in `<data>/zonai/icons` (a name is shown without one): `tools/zn romfs icons <dir> '^Weapon_'`. The installer decodes bows and materials only. `durability.txt` must be there too: without it only equipped items can be repaired.
+
+## How the event and the windows work together
+
+The event (gen/campfire_ui.py) owns the menu. **Rest** is the game's own path, untouched. For the other two it writes a request to SimpleIntForMessage every 8 frames. While menu.c answers BUSY, its window is up and the controller is taken (`take_pad`), so nothing reaches the game. DONE leads back to the menu. Three questions without an answer and the event says it cannot be done now, so it always ends. When the questions stop for 120 frames the window goes and the controller is the game's again. The request numbers are new: an older SDK does not answer them (it repaired whatever was equipped), and this SDK does not answer an older event.
+
+The windows (draw.c, overlay.m) are pictures over the game, as the loader's HUD and panel are. The game's own get window (`EventOpenGetUIByActorName`) and its shop are not used: neither has been verified outside its own actors, and the get window has no place for a cost or for durability before and after.
+
 ## Repair Gear
 
-At a lit fire choose **Use Campfire → Repair Gear**, then **Melee weapon**, **Bow** or **Shield**. The target is the item equipped in that category when the fire offered the menu. Choosing Never mind returns to the main choices. Leave the inventory cursor anywhere. A fresh prompt and event response are required. Before disarming, the module checks the player, pouch manager, location, equipped index, actor, life, fusion and effect against the offer.
+**Use Campfire → Repair Gear** lists every melee weapon, bow and shield in the pouch, a tab each (L/R or left/right), what can be repaired first. The cursor starts on an equipped item that can be repaired, if there is one. A row has the item, its fusion (under the name when both are long), its number in the pouch (which one of several alike), whether it is equipped, and its durability. Up and down repeat while held and stop at the ends, a new press goes around, a tab turns once a press. A repairs that item and nothing else. On one that cannot be repaired there is no Repair button and the line below says why. B leaves without a change. It is free.
 
-The supported cases are damaged equipment without a bonus (effect None and value 0), including fused melee weapons and fused shields, plus unfused melee weapons with a positive AttackUpPlus. Bows use their own inventory fields. The Master Sword, nonzero ExtraLife, durability bonuses, combined fusion and bonus, and unrecognized effect values are excluded. An item displaying no bonus can still be refused if its raw value is nonzero.
+The game has no serial for an item, so the identity is its place while the whole category reads the same. When A is pressed the category is read again. Any difference from the list on the screen (another item, another life, another one equipped) refuses the repair, and the list is shown anew.
 
-EventPlayerSwitchEquipment releases only the chosen category. After observing the index clear and active actor disappear, the module verifies the original row and changes only its Life. It checks the stored maximum before asking the native selection function to equip that category and index. It never moves the cursor or looks up an item by name. The game can reuse the old actor address. Confirmation requires 60 consecutive observations of the correct equipped index, matching stored item and full active durability. Only then does the module request a six-second Repaired HUD notice. Rest opens the original time dialog.
+* An item that is not equipped: only its Life is written, to its maximum in durability.txt. What is equipped is not touched.
+* The equipped item: put away with EventPlayerSwitchEquipment, its Life written, the same place equipped again (as before). Its maximum is its actor's.
+
+The result appears after the item read the same for 45 frames (and an equipped one 60 more in hand), and only when the whole category reads as before except for that one life. Then the list again.
+
+Supported as before: equipment without a bonus, fused melee weapons and shields included, and unfused melee weapons with AttackUpPlus. The Master Sword, a fusion with hits left (ExtraLife), durability bonuses, other bonuses, a bonus with a fusion, and items without a known maximum are listed last with the reason. A bow keeps its Bow Fuse: before, a raised life made the pouch's tags take it for another bow and drop the fuse (pouch_raised).
 
 ## Craft 5 Arrows
 
-At a lit fire choose **Use Campfire → Craft 5 Arrows**. Each confirmation exchanges one bundle of wood for five normal arrows. At 995 or more arrows, or without wood, the dialog refuses the whole exchange. At 994 the exchange fills the stack to 999.
+**Use Campfire → Craft 5 Arrows** shows what one trade would do, before anything changes: the wood now and after it, its cost of 1, the arrows now and after it. A trades, B leaves without a change. Without wood, or above 994 arrows, it says so and offers no trade. The stock is read again every frame. A change is shown and needs a new press.
 
-The module checks both inventory count views before submitting the pair of pouch operations. It waits for two matching observations of both deltas before reporting success. A stable partial change triggers one compensating operation per affected stack and a check against the starting counts. A player change or an unresolved result after 90 ticks blocks further exchanges for the session. Avoid other inventory writers during the exchange. The game exposes separate operations, so a process exit, a late independent write or a failed reversal can interrupt recovery.
+The trade itself is as it was: both count views checked, a pair of pouch operations, and two matching reads of both deltas before it counts as done. The receipt has the counts read after it. A partial change is reversed and called not crafted. A result still not clear after 90 ticks blocks further trades for the session. After the receipt comes the preview again with the new stock.
 
-## Acceptance
+## The look, without a restart
 
-Check the bow and melee weapon at the same numeric index, a shield with an attached cart, a plain sword, a fused rod and an attack bonus separately. Compare every row and the equipped actors after each action. Try a different weapon with the same base name and another fusion under the cursor, then the same numeric slot in Materials. Confirm the cursor stays put and only the equipped weapon gains durability. Compare all equipment before, during detachment, after the update and after re-equipping. Verify refusal with no equipped weapon, Rest and cancel, and unchanged equipment after crafting. Confirm two consecutive trades, refusal at 995, success at 994, spending the last bundle and refusal at zero. In a disposable diagnostic build separately suppress each operation, check both counts return to baseline, then confirm a fresh trade succeeds exactly once. Restore the disposable profile and overlay.
+`<data>/zonai/campfire_look.txt` changes sizes, spacing, place, colours and words of the windows. There is none by default and none is needed: the built-in look is `campfire_look.txt` here, every key in it. A file says only what it changes:
+
+```
+zonai-campfire-look 1
+; a remark
+scale 1.1
+color.good #A0FFB0
+word.de.REPAIR Ausrüstung flicken
+end
+```
+
+It is read when a window is opened from the campfire's menu, and only then. While one is up nothing changes, the results and the list that follow included. So write the file, go back to the menu, and choose again. Write it whole (a new file renamed over it). A file without its last line `end`, with an unknown or repeated key, a value out of its range (look.h has them), parts that do not fit or text that cannot be read on its ground is refused as a whole. The last good look stays and the log says which line. Without the file the built-in look is back.
+
+`tools/zn campfire_look` says what is in use and why a file is not, `... show` prints the look in use as a file, `... rollback` brings the one before back with the next window; the file then stays out until it says something else, or until a restart.
+
+The look is data for the drawing. Nothing in it reaches the buttons, the cost, the items, the counts or the checks (menu.c, craft.h, repair.c), and reading it allocates nothing and writes nothing. Look at one before using it: `make -f Makefile -f optional/campfire/build.mk OUT=build/campfire campfire-look LOOK=<file> ICONS=<icons> SHOW=<folder>` checks it and draws every window with it.
 
 ## Interruptions
 
-Cancel before accepting to keep the original equipment. An interruption after disarm can leave the selected item in the pouch. Check your equipment and re-equip it manually if desired. A new selection takes priority. The module never automatically resumes an interrupted request.
+A failure never shows a success. When the event ends, the mod is switched off or a save loads, the window goes. A repair of an item still in the pouch is then taken back while its place still is what was written, and the HUD's yellow **Stopped** row says how it went. An equipped item may be left unequipped. An interrupted repair is never resumed and needs a new prompt. There is no recovery guarantee across process termination, save loads, a changed inventory or after the native re-equip has been dispatched.
 
-Before native re-equip, a confirmed Life change can be undone only on the original inactive row while the player, inventory, item, fusion, effect and expected Life still match. A switch to a different slot leaves that selection alone. The yellow **Stopped** notice remains until the next campfire menu. **Undone** requires a successful readback. If the HUD asks you to check life and equipment, the result is uncertain. Check the pouch before another attempt. There is no recovery guarantee across process termination, save loads, changed inventory identity, an unavailable HUD or after native re-equip has been dispatched.
+## Tests
 
-Acceptance used the English menu in an isolated 1.4.3 session. Cancel at the choice, switch the module off after disarm and again after the Life update, leave the fire during the update, and select a differently fused weapon with the same base name during the update. For each case compare all equipment rows and the active selection, require no success notice and verify that re-enabling does not resume the old request. The location test covers leaving interaction range. It does not detect an extinguished fire independently of the native event. The dialog integer only coordinates the event. The feature uses no test commands, simulated input, fixed location or fixture slot.
+`campfire-test` runs offline: menu_test (every success checked against the pouch in the frame it is shown, each step interrupted, and rounds at random; menu.c, craft.h and repair.c through Use Campfire against a pouch, an event and a controller of its own), draw_test (the windows menu_test had up, long names and small pictures, drawn into `tests/windows`; `ICONS=<folder>` for the icons), route_test (the controller through the loader's own takers.m: nothing reaches the game while a window is up, and it is given back however the window ends), look_test (the look file: round trip, wrong ones, rollback, no allocation) and overlay_test (the window host). The generator checks each path of the event against a stand-in for menu.c. Live: Rest, each repair path, a bow with a Bow Fuse, both ends of the trade, and the controller given back after every window.
 
-The generator is for a fresh private overlay. Do not replace an existing shared manifest, language pack or resource table wholesale. Preserve unrelated overrides and back up the existing preview library, SDK, names, event, manifest and size table before upgrading. Only one campfire provider may be loaded.
+The generator is for a fresh private overlay. Do not replace an existing shared manifest, language pack or resource table wholesale. Its message packs are the last build's, so over that one only the event file changes. Only one campfire provider may be loaded.

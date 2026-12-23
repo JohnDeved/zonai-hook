@@ -189,8 +189,10 @@ static void counted(void) {
     set_pouch(mat, items, 2, -1);
     char rows[SDK_TEXT];
     int next = 0;
-    check("material stock", sdk_pouch_material_page(0, &next, rows) && next == -1
-                                && strcmp(rows, "0 Item_A 5\n1 Item_B 2\n") == 0);
+    check(
+        "material stock",
+        sdk_pouch_material_page(0, &next, rows) && next == -1 && strcmp(rows, "0 Item_A 5\n1 Item_B 2\n") == 0
+    );
     loading = 1;
     check("no stock during load", !sdk_pouch_material_page(0, &next, rows) && !rows[0]);
     loading = 0;
@@ -377,6 +379,57 @@ static void twins_loaded(void) {
     }
 }
 
+/* a bow repaired (the campfire's Repair Gear): its life goes up, which only pouch_raised may explain. The tag stays on
+   the repaired bow even when its twin now looks the same, and an unexplained rise is still another bow */
+static void repaired(void) {
+    const int bow = POUCH_CATEGORY_BOW;
+    for (int place = 0; place < 2; place++) {
+        for (int equip = 0; equip < 2; equip++) {
+            const Step worn = {"repaired", "set", {TWIN(place ? 20 : 7), TWIN(place ? 7 : 20)}, equip, place, -1};
+            const Fake whole[] = {TWIN(20), TWIN(20)};
+            story_start(&worn);
+            frame(bow);
+            pouch_raised(bow, place, 20);
+            frame(bow); /* the change not to be read yet */
+            check("repaired: not read yet, the tag stays", sdk_pouch_tag_index(bow, "twin", "Fire") == place);
+            set_pouch(bow, whole, 2, equip);
+            frame(bow);
+            check("repaired: the tag stays on its bow", sdk_pouch_tag_index(bow, "twin", "Fire") == place);
+            check(
+                "repaired: pouch_item says so",
+                strstr(events, "\"field\": \"Life\", \"old\": 7, \"new\": 20") != NULL
+            );
+            frame(bow);
+            check("repaired: and stays", sdk_pouch_tag_index(bow, "twin", "Fire") == place);
+        }
+    }
+    /* a repair taken back: the life rises, is seen, and falls again; the tag never leaves its bow */
+    for (int place = 0; place < 2; place++) {
+        const Step before_ = {"taken back", "set", {TWIN(7), TWIN(7)}, 1 - place, place, -1};
+        Fake now[] = {TWIN(7), TWIN(7)};
+        story_start(&before_);
+        frame(bow);
+        pouch_raised(bow, place, 20);
+        now[place].life = 20;
+        set_pouch(bow, now, 2, 1 - place);
+        frame(bow);
+        check("taken back: on it while repaired", sdk_pouch_tag_index(bow, "twin", "Fire") == place);
+        now[place].life = 7;
+        set_pouch(bow, now, 2, 1 - place);
+        frame(bow);
+        check("taken back: still on it", sdk_pouch_tag_index(bow, "twin", "Fire") == place);
+        check("taken back: stored there", stored(place ? "tag.1.1.twin" : "tag.1.0.twin"));
+    }
+    const Step worn = {"unexplained", "set", {TWIN(7)}, 0, 0, -1};
+    const Fake other[] = {TWIN(20)};
+    story_start(&worn);
+    frame(bow);
+    pouch_raised(bow, 0, 19); /* another life than the one read */
+    set_pouch(bow, other, 1, 0);
+    frame(bow);
+    check("another rise is another bow: the tag dropped", sdk_pouch_tag_index(bow, "twin", "Fire") == -1);
+}
+
 int main(void) {
     static ZNHost h;
     snprintf(dir, sizeof dir, "/tmp/pouch_test.%d", (int)getpid());
@@ -408,6 +461,7 @@ int main(void) {
     load();
     twins();
     twins_loaded();
+    repaired();
     (void)remove(path);
     (void)rmdir(dir);
     (void)printf("%s\n", fails ? "FAILED" : "all passed");
