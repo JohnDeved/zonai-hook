@@ -50,6 +50,7 @@ the lint and the types.
 | [parity](parity/README.md) | the scripts against the whole public contract, and the map examples over the renderer's own library |
 | `map_icons.test.ts` | the scripts' prelude over natives that note their calls: `map.icon_add` and `icon_move` with x, z as before, and with a place `[x, y, z]` |
 | `examples.test.ts` | the example scripts, the plain JavaScript made of them and `new script`'s template: no `"frame"` handler and no switch asked in a frame handler or a timer but the ones listed; what `where`, `bow_trigger`, `survival` and `freecam` do as their switches change, over a clock of the test's own |
+| `dragon_positions.test.ts` | `examples/scripts/dragon_positions.ts` over made-up game data: off by default, each dragon's marker and layer, off by the value or the switch, places missing, broken or standing still, the game paused, another save |
 | `cooking.test.ts` | the example scripts' materials and cooking, over the recipe data made from the installed game (`tools/gen/cooking.py`; skipped without it), and through the compiler the runtime embeds |
 | `game.d.ts`, `tsconfig.json` | what the example modules under test take for `game`, and the tests' compiler options |
 
