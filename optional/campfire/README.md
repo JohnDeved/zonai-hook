@@ -47,6 +47,8 @@ When the event ends, the mod is switched off or a save loads, a repair of an ite
 
 `campfire-test`: menu.c, shop.h, craft.h and repair.c against a pouch, an event and a shop screen of its own, every success checked as it is told, each step, screen and talk interrupted, and rounds at random; then shop.h's calls against objects laid out as 1.4.3's. The generator walks every page, reads the fires' packs back and compares every language's own texts.
 
+`re/shop_table.py <main.patched.bin>` judges shop.h's places against the game's own code: it finds the screen's function table and entries by the layout parts the class names, the address its constructor stores and what the game's nodes call, not by shop.h's numbers.
+
 Open, only the game can show them: whether a fire takes a shop, how the screen and its two boxes look, the number dial, tabs with the bows, and putting away and equipping behind the open screen.
 
 The generator is for a fresh private overlay or a private copy. Do not replace an existing shared manifest, language pack or resource table wholesale. Only one campfire provider may be loaded.

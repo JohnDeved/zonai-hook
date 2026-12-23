@@ -86,12 +86,12 @@ enum {
     SHOP_POUCH = 0x39601e8,
     SHOP_GAME_DATA = 0x395dff0,
     SHOP_LINK_CLASS = 0x3971670,
-    SHOP_VTABLE = 0x3730560,
-    SHOP_SLOTS = 92,
+    SHOP_VTABLE = 0x37304f0,
+    SHOP_SLOTS = 95,
     SLOT_PAD = 0x38 / 8,
-    SLOT_CURSOR = 0x100 / 8,
-    SLOT_DECIDE = 0x118 / 8,
-    SLOT_SETUP = 0x250 / 8,
+    SLOT_CURSOR = 0x170 / 8,
+    SLOT_DECIDE = 0x188 / 8,
+    SLOT_SETUP = 0x2c0 / 8,
     SHOP_LINKS = 0xb0, /* requests for its buttons */
     SHOP_SUBSTATE = 0x16d,
     SHOP_STATE = 0x16e, /* 0 shut, 2 open */
