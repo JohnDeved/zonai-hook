@@ -189,6 +189,25 @@ def reload_phase(p: Play, var: Path) -> None:
     p.mark("reloads_end")
 
 
+PANEL_VALUE = "Start speed"  # freecam.speed's title: found by it, wherever the mods' other values put it
+VALUE_ROW = r"panel: open, page Values, row (\d+) of (\d+): ([^\r\n]*)\r?\n"
+
+
+def to_value(p: Play, title: str) -> bool:
+    """The panel's Values page moved down to the row with a title: whether it is there."""
+    last = 0
+    while True:
+        since = p.size()
+        p.cmd("panel down")
+        m = p.found(VALUE_ROW, since) if p.wait(VALUE_ROW, 5, since) else None
+        if m is not None and m[3].startswith(title):
+            return True
+        if m is None or int(m[1]) <= last:  # no answer, or the end: the cursor stays or goes to the top again
+            p.timeouts.append(f"panel: a value {title}")
+            return False
+        last = int(m[1])
+
+
 def panel_phase(p: Play) -> None:
     """The panel by commands: its pages, a value changed with right, the state, closed."""
     p.mark("panel")
@@ -197,13 +216,17 @@ def panel_phase(p: Play) -> None:
         ("panel down", r"panel: open, page Mods, row"),
         ("panel down", r"panel: open, page Mods, row"),
         ("panel page 1", r"panel: open, page Values"),
-        ("panel down", r"panel: open, page Values, row"),
-        ("panel down", r"panel: open, page Values, row"),
-        ("panel right", r"Start speed .*14\.0"),
+    ):
+        p.cmd(line)
+        p.wait(seen, 5)  # the panel draws on the Mac's main thread, then logs what it shows
+    if to_value(p, PANEL_VALUE):
+        p.cmd("panel right")  # one step: 12 to 14
+        p.wait(rf"page Values, row \d+ of \d+: {PANEL_VALUE} .*14\.0", 5)
+    for line, seen in (
         ("state", r"state value freecam\.speed"),
         ("panel page 2", r"panel: open, page History"),
         ("panel close", r"panel: closed"),
     ):
         p.cmd(line)
-        p.wait(seen, 5)  # the panel draws on the Mac's main thread, then logs what it shows
+        p.wait(seen, 5)
     p.mark("panel_end")

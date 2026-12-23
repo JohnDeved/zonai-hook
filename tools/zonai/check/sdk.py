@@ -83,28 +83,40 @@ def sdk_phase(p: Play, var: Path) -> None:
 BOW_LINE = re.compile(r"^(\d+) (\S+) (-?\d+)", re.MULTILINE)  # pouch.list Bow: place, name, life
 
 
-def bows_of(listing: str) -> list[tuple[int, str, int]]:
+Bow = tuple[int, str, int]  # its place, name, life
+
+
+def bows_of(listing: str) -> list[Bow]:
     """pouch.list Bow's answer: (place, name, life) each."""
     return [(int(i), name, int(life)) for i, name, life in BOW_LINE.findall(listing)]
 
 
-def tag_answers(p: Play) -> dict[str, str]:
-    """A tag on the last bow, followed while an earlier bow leaves the pouch and comes back.
+def tag_bows(bows: list[Bow], equipped: int | None) -> tuple[Bow, Bow] | None:
+    """The bow to tag and the earlier one to take out, None when the pouch has no such two.
 
-    The earlier bow: not the equipped one, its name the only one of its kind (pouch.remove takes it by name).
+    Tagged: the last that can be told from every other (its name and life: of three the same, a tag on the wrong one
+    would look right). Taken out: the first before it, not the equipped one, the only one of its name (pouch.remove
+    takes it by name).
     """
+    looks, names = [b[1:] for b in bows], [b[1] for b in bows]
+    out = next((b for b in bows if b[0] != equipped and names.count(b[1]) == 1), None)
+    tagged = [b for b in bows if looks.count(b[1:]) == 1 and out is not None and b[0] > out[0]]
+    return (tagged[-1], out) if tagged and out is not None else None
+
+
+def tag_answers(p: Play) -> dict[str, str]:
+    """A tag on a bow, followed while an earlier bow leaves the pouch and comes back."""
     listing = p.ask("call pouch.list Bow")
-    bows, equip = bows_of(listing), answer_number(p.ask("call pouch.equipped Bow"))
-    names = [b[1] for b in bows]
-    out = [b for b in bows[:-1] if b[0] != equip and names.count(b[1]) == 1]
-    if len(bows) < 2 or not out:  # noqa: PLR2004
+    chosen = tag_bows(bows_of(listing), answer_number(p.ask("call pouch.equipped Bow")))
+    if chosen is None:
         return {"tag list": listing}
-    got = {"tag list": listing, "tagged": f"{bows[-1][1]} {bows[-1][2]}"}
-    got["tag set"] = p.ask(f"call pouch.tag_set Bow {bows[-1][0]} check follow")
-    p.ask(f"call pouch.remove {out[0][1]} 1 Sell")
+    tagged, out = chosen
+    got = {"tag list": listing, "tagged": f"{tagged[1]} {tagged[2]}"}
+    got["tag set"] = p.ask(f"call pouch.tag_set Bow {tagged[0]} check follow")
+    p.ask(f"call pouch.remove {out[1]} 1 Sell")
     p.frames(3)  # the frame after: the bows read again
     got["tag out list"], got["tag out"] = p.ask("call pouch.list Bow"), p.ask("call pouch.tag_index Bow check follow")
-    p.ask(f"call pouch.add {out[0][1]} 1")
+    p.ask(f"call pouch.add {out[1]} 1")
     p.frames(3)
     got["tag back list"], got["tag back"] = p.ask("call pouch.list Bow"), p.ask("call pouch.tag_index Bow check follow")
     return got
@@ -119,11 +131,12 @@ def tag_checks(sk: dict[str, str]) -> dict[str, bool]:
         return found[0] if len(found) == 1 else None
 
     out_place, back_place = place_of(sk.get("tag out list", "")), place_of(sk.get("tag back list", ""))
+    was = place_of(sk.get("tag list", ""))
     return {
         "pouch tags: set on a bow": sk.get("tag set", "").startswith("= 1"),
         "pouch tags: a bow before it gone, the tag moved with its bow": out_place is not None
-        and answer_number(sk.get("tag out", "")) == out_place
-        and out_place < len(bows_of(sk.get("tag list", ""))) - 1,
+        and was is not None
+        and answer_number(sk.get("tag out", "")) == out_place == was - 1,
         "pouch tags: that bow back, the tag still on its bow": back_place is not None
         and answer_number(sk.get("tag back", "")) == back_place,
     }
