@@ -287,7 +287,8 @@ scripts-parity-test: $(OUT)/mods/scripts.dylib node_modules
 	$(MAKE) -f optional/bulk_markers/build.mk bulk-markers
 	@rm -rf $(OUT)/parity && mkdir -p $(OUT)/parity/data/scripts
 	xcrun clang -arch arm64 -g -O1 -mmacosx-version-min=14.0 -Iinclude -Isrc -Wall -Wextra -Werror -fobjc-arc \
-	  tests/parity/runtime_test.m src/sdk/rails.c src/sdk/overlays.c -framework Foundation -o $(OUT)/parity/runtime_test
+	  tests/parity/runtime_test.m tests/parity/switch_store.m src/loader/settings.m src/sdk/rails.c src/sdk/overlays.c \
+	  -framework Foundation -o $(OUT)/parity/runtime_test
 	$(OUT)/parity/runtime_test $(OUT)/mods/scripts.dylib $(OUT)/optional/bulk_markers.dylib \
 	  $(CURDIR)/$(OUT)/parity $(CURDIR) $(WORLD)
 	node tests/parity/check.ts $(OUT)/parity $(PREPARED)

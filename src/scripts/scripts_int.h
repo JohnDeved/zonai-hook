@@ -117,6 +117,13 @@ void scripts_game_thread(void);
 void scripts_hud_clear(void); /* context.m: every script's rows of the HUD out */
 extern int game_calls;
 
+/* switches.m: game.switch: a script's part of game; onChange's functions told what changed (each frame, the game's main
+   thread), and no more once "stop" is said (before its handlers: the command thread) */
+void switches_install(void);
+void add_switches(JSValue *game, NSString *stem);
+void switches_frame(void);
+void switches_stop(int unloading);
+
 /* marks.m: game.marks, dots and polygons over the picture: installed, a script's part of game, the switch looked at (each
    frame, the scripts' thread), all taken out (stopping: any thread) */
 void marks_install(void);

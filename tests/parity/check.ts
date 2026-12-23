@@ -233,17 +233,31 @@ const pairs = (xz: number[]): [number, number][] =>
   Array.from({ length: xz.length / 2 }, (_, i) => [Number(xz[2 * i]), Number(xz[2 * i + 1])])
 
 const dragons = overlay('dragon_routes.tsv')
-if (dragons.routes.length !== 6 || dragons.markers.length !== 6) {
-  fail('dragon_routes: six lines, six chasms')
+const chasms = dragons.markers.filter(m => m.layer === 1)
+const under = dragons.markers.filter(m => m.layer === 2)
+if (dragons.routes.length !== 6 || chasms.length !== 6 || under.length !== 6) {
+  fail('dragon_routes: six lines, six chasms on the surface, six places in the Depths')
 }
 if (dragons.routes.filter(r => r.layer === 1).length !== 3) {
   fail('dragon_routes: one line of each on the surface, one in the Depths')
 }
 for (const name of ['Dinraal', 'Naydra', 'Farosh']) {
   for (const way of ['Enter Depths', 'Exit Depths']) {
-    if (dragons.markers.filter(m => m.label.startsWith(`${name} - ${way}: `)).length !== 1) {
+    const [chasm, ...more] = chasms.filter(m => m.label.startsWith(`${name} - ${way}: `))
+    const below = under.filter(m => m.label === chasm?.label)
+    if (!chasm || more.length > 0 || below.length !== 1) {
       fail(`dragon_routes: ${name} - ${way}`)
     }
+  }
+}
+// in the Depths each marker is an end of a line on either map: where the way is cut, not the chasm's own place
+const ends = (layer: number) =>
+  dragons.routes.filter(r => r.layer === layer).flatMap(r => [r.xz.slice(0, 2), r.xz.slice(-2)])
+for (const { at: place, label } of under) {
+  const xz = [Number(place[0]), Number(place[2])]
+  const cuts = [1, 2].map(layer => ends(layer).filter(end => apart(end, xz) < 0.002).length)
+  if (cuts.some(n => n !== 1) || !Number.isNaN(place[1])) {
+    fail(`dragon_routes: ${label}: not where the way is cut`)
   }
 }
 if (/Light|Zelda|Tears|0005|Naruto/i.test(wrote('dragon_routes.tsv'))) {
@@ -290,7 +304,7 @@ interface Piece extends Transition {
 function dragonsAsPrepared(folder: string): void {
   const file = (f: string) => readFileSync(path.join(folder, f), 'utf8')
   for (const t of JSON.parse(file('dragon-chasm-transitions.json')) as Transition[]) {
-    const m = dragons.markers.find(q => q.label === t.label)
+    const m = chasms.find(q => q.label === t.label)
     if (!m || apart(m.at, [t.x, t.y, t.z]) > 0.002) {
       fail(`dragon_routes: ${t.label}`)
     }

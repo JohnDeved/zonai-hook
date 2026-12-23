@@ -56,6 +56,7 @@ static void frame(void) {
         started_stop_all();           /* the last generation's nodes: they end with its scripts */
         call_handlers(@"ready", @[]); /* the SDK's natives answer from here */
     }
+    switches_frame();
     call_handlers(@"frame", @[]);
     static int was_live = 1;
     const int live = scripts_live();
@@ -211,6 +212,7 @@ static int stopping(BOOL unloading) {
 /* before the scripts are installed again (a change in their folder, a reload): "stop" once, game.keep's objects kept,
    the controller given back */
 ZN_SAVE {
+    switches_stop(0);
     (void)stopping(NO);
     scripts_hud_clear();
     scripts_marks_clear();
@@ -219,6 +221,7 @@ ZN_SAVE {
 
 /* before an unload: "stop" (asked again, up to a second, while one answers false), the controller given back */
 ZN_STOP {
+    switches_stop(1);
     const int done = stopping(YES) && started_stopped();
     if (done) {
         scripts_hud_clear();
@@ -236,6 +239,7 @@ ZN_MOD(scripts, 2, "scripts", "JavaScript and TypeScript mods (<data>/zonai/scri
     handlers = [NSMutableDictionary dictionary];
     patches_install();
     reach_install();
+    switches_install();
     marks_install();
     asked_again = 0;
     if (!sdk) {

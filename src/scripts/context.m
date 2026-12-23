@@ -35,6 +35,9 @@
          at the top level, on a named place (data/names.txt): fn(ctx) on the game's thread there, 2000 calls a
          second at most (then it is left out); ctx.x(i), ctx.setX(i, v), ctx.ret(v) (a prefix: return v), ctx.arg(i)
          (a postfix: the arguments it was called with)
+     game.switch(title, key)
+         a switch of the script's own in the panel: a function reading it, its onChange(fn) told of each change
+         (switches.m)
      game.note(text, bad), console.log(...)
    An error is a red note "<file>:<line>: <message>" and a log line. */
 #include "scripts/scripts_int.h"
@@ -42,8 +45,7 @@
 #include <zonai/game.h> /* game.offsets: their names */
 
 static const uint32_t ALWAYS_ON = 1;
-static int switches_made;                /* game.switch calls: the loader takes 8 a library */
-static NSMutableSet<NSString *> *others;  /* game.modSwitch's keys: each may take one of the loader's 64 places */
+static NSMutableSet<NSString *> *others; /* game.modSwitch's keys: each may take one of the loader's 64 places */
 const uint32_t *scripts_on = &ALWAYS_ON; /* the library's install sets it first */
 const uint32_t *sdk_on = &ALWAYS_ON;
 
@@ -361,20 +363,6 @@ static void add_events(JSValue *game) {
     };
 }
 
-/* why game.switch cannot make full now, or nil */
-static NSString *switch_refusal(NSString *full) {
-    if (!installing_scripts) {
-        return @"at a script's top level";
-    }
-    if (!ZN_HAS(zn_host, add_switch)) {
-        return @"this loader has no switches for scripts";
-    }
-    if (full.length >= 40) {
-        return [NSString stringWithFormat:@"%@: a key of 39 characters at most", full];
-    }
-    return switches_made >= SWITCHES ? @"8 switches for all scripts, all made" : nil;
-}
-
 /* why game.modSwitch cannot read key, or nil */
 static NSString *other_refusal(NSString *key) {
     others = others ? others : [NSMutableSet set];
@@ -399,22 +387,7 @@ static NSString *value_refusal(double lo, double hi, double fallback) {
     return isfinite(fallback) ? nil : @"a number as its fallback";
 }
 
-static void add_switch_and_value(JSValue *game, NSString *stem) {
-    game[@"switch"] = ^JSValue *(NSString *title, JSValue *key) {
-        NSString *full = [NSString stringWithFormat:@"%@.%@", stem, key.isString ? [key toString] : @"on"];
-        JSContext *cx = [JSContext currentContext];
-        NSString *why = switch_refusal(full);
-        if (why) {
-            return fail(cx, [@"game.switch: " stringByAppendingString:why]);
-        }
-        switches_made++;
-        const uint32_t *on = zn_host->add_switch(full.UTF8String, title.UTF8String);
-        return [JSValue
-            valueWithObject:^BOOL {
-                return *on != 0;
-            }
-                  inContext:cx];
-    };
+static void add_others_and_values(JSValue *game, NSString *stem) {
     game[@"modSwitch"] = ^JSValue *(NSString *key) {
         JSContext *cx = [JSContext currentContext];
         NSString *why = other_refusal(key);
@@ -514,7 +487,8 @@ static void add_tools(JSValue *game, NSString *stem) {
     game[@"note"] = ^(NSString *text, BOOL bad) {
         zn_host->note(text.UTF8String, bad);
     };
-    add_switch_and_value(game, stem);
+    add_switches(game, stem);
+    add_others_and_values(game, stem);
     add_hud(game, stem);
     add_patches(game);
 }

@@ -289,8 +289,8 @@ This writes `<data>/zonai/scripts/my_script.ts`; a running game runs it at once.
 that start with its name (`my_script.seconds`). See [your first script](js/getting-started.md) and
 [the API](js/api.md).
 
-The scripts' library does not read its switch in this version either: to stop the scripts for a session, unload its
-library (`unload scripts`), or move the files out of the folder.
+To have no script loaded at all for a session, unload their library (`unload scripts`), or move the files out of the
+folder.
 
 ## Switches and values in files
 

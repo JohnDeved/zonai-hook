@@ -22,10 +22,11 @@ loader's commands. They are no part of the gameplay SDK, and a script that had t
 
 | File | What it is |
 | --- | --- |
-| `runtime_test.m` | calls every native from JavaScript and compares what C got and what came back, hears every event, writes down the `game` object's shape; then runs `examples/scripts/dragon_routes.ts` and `missing_armor.ts` beside other owners' markers |
+| `runtime_test.m` | calls every native from JavaScript and compares what C got and what came back, hears every event, writes down the `game` object's shape; turns a script's switches and reads what it was told; then runs `examples/scripts/dragon_routes.ts` and `missing_armor.ts` beside other owners' markers |
 | `check.ts` | the contract against the headers and the runtime, the runtime against `types/game.d.ts` in both directions, what the examples put on the map |
+| `switch_store.m`, `switch_store.h` | the loader's own store of the switches (`src/loader/settings.m`) in the stand-in: what the panel and `set` call |
 | `contract.txt` | the functions of the public headers, and how scripts have each |
-| `scripts/` | the scripts `runtime_test` runs beside the examples: `natives.ts` calls every native and takes every event, `other.ts` has markers that must stay, `wrong.ts` makes the calls that must be refused; `gameplay.ts` and `marks_other.ts` use the loader's gameplay functions |
+| `scripts/` | the scripts `runtime_test` runs beside the examples: `natives.ts` calls every native and takes every event, `other.ts` has markers that must stay, `wrong.ts` makes the calls that must be refused; `gameplay.ts` and `marks_other.ts` use the loader's gameplay functions, `switches.ts` is told of its switches' changes |
 | `world/` | made-up rails, places and finds for the examples. `WORLD=<folder>`: the installed game's (`tools/gen/world.py`) |
 
 Not covered: what a native does in the game (its own test, `sdk_test.c` and the like, or the check in a running game).

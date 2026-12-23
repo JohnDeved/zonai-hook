@@ -25,7 +25,7 @@ numbers and errors. A first script: [your first script](getting-started.md); Typ
 | `game.later(fn)` | `fn` on the game's main thread at its next frame | anywhere |
 | `game.value(key, title, lo, hi, fallback)` | a live number in the Zonai Hook panel | a script's top level |
 | `game.patch.hook` / `after` / `prefix` / `postfix(place, fn)` | `fn` at a named place in the game's code | a script's top level |
-| `game.switch(title, key)` | a switch of the script's own in the Zonai Hook panel | a script's top level |
+| `game.switch(title, key)`, its `onChange(fn)` | a switch of the script's own in the Zonai Hook panel, and `fn` told of its changes | a script's top level |
 | `game.modSwitch(key)` | another mod's switch, read | a script's top level |
 | `game.after(ms, fn)`, `game.cancel(id)` | `fn` on the game's main thread once `ms` have passed | anywhere |
 | `game.mem.<type>(address)`, `game.mem.set_<type>(address, v)` | the game's memory, fault-safe | anywhere |
@@ -48,8 +48,8 @@ A script's code runs in three places, and what it may call depends on which:
 
 | Where | Runs | May call |
 | --- | --- | --- |
-| the top level | once, while the scripts library installs | `game.on`, `game.patch.*`, `game.value`, `game.switch`, `game.dualsense.onSlope` / `onOff` (only here), `game.later`, `game.after` / `game.cancel`, `game.note`, `console.*` |
-| handlers (`game.on`, including `"frame"`), `game.later` functions and timers (`game.after`) | the game's main thread, between a frame's draw and calc (their JavaScript on the scripts' own thread while it waits) | everything but the registrations |
+| the top level | once, while the scripts library installs | `game.on`, `game.patch.*`, `game.value`, `game.switch` and its `onChange`, `game.dualsense.onSlope` / `onOff` (only here), `game.later`, `game.after` / `game.cancel`, `game.note`, `console.*` |
+| handlers (`game.on`, including `"frame"`; a switch's `onChange`), `game.later` functions and timers (`game.after`) | the game's main thread, between a frame's draw and calc (their JavaScript on the scripts' own thread while it waits) | everything but the registrations |
 | patch functions (`game.patch.*`) and DualSense handlers | whichever thread reaches the place (their JavaScript on the scripts' own thread while it waits) | the "(any thread)" natives (`game.mem` too), `game.enum`, `game.pouch.items`, `game.dualsense.slope`, `game.later`, `game.after`, `game.note`, `console.*` |
 
 **Register at the top level; call the game in handlers.** At the game's start, the SDK library and the scripts library
@@ -400,7 +400,7 @@ at a script's top level (else it throws `game.switch: at a script's top level`).
 - 8 switches for all scripts together.
 
 The Scripts switch (`scripts`) itself stops every script while it is off: their handlers, patches, timers and DualSense
-handlers do nothing until it is on again.
+handlers do nothing until it is on again (but a switch's `onChange` is told that it went off, below).
 
 ```ts
 const on = game.switch("Example: notes on the pouch"); // the panel: a row under Scripts, key example.on
@@ -411,7 +411,33 @@ game.on("pouch_changed", (e) => {
 });
 ```
 
-`game.modSwitch(key)` reads another mod's switch the same way, by its key (`tools/zn state` lists them): a script that
+**Told of its changes.** `onChange(fn)` of that same function takes `fn(on)`, for a script that shows something while its
+switch is on and does nothing in between (no `"frame"` handler that asks each time):
+
+```ts
+const wanted = game.switch("Example: a marker on the map");
+const overlay = game.map.overlay();
+wanted.onChange((on) => {
+  if (on) {
+    overlay.set({ markers: [{ at: [0, 0], label: "the middle" }] });
+  } else {
+    overlay.clear();
+  }
+});
+```
+
+- The first call says how the switch stands, on or off, at the script's first frame: after its `"ready"` handlers, with
+  the SDK's natives answering. If Scripts is off then, it comes once Scripts is on.
+- Then one call for each change, at the next frame, whoever turned it: the panel, `tools/zn set`, or Scripts (or the
+  SDK's switch), which has it off and on again with them. `fn(false)` is the one call a script gets while Scripts is
+  off, so that it can take back what it shows; its timers and `game.later` do nothing then.
+- Never twice the same: turning it to what it is, or off and on again within one frame, is no change.
+- It runs on the game's main thread as a handler does and may call everything a handler may. If the switch is turned
+  while `fn` runs, `fn` is told at the next frame, not inside that call.
+- After `"stop"` nothing more is told; the scripts installed anew are told how their switches stand from the start.
+- At a script's top level, as often as wanted: each `fn` is called, in order.
+
+`game.modSwitch(key)` reads another mod's switch the same way, by its key (`tools/zn state` lists them), without an `onChange`: a script that
 leaves the camera alone while `freecam` flies asks `const freecam = game.modSwitch("freecam")`, then `freecam()`. It only
 reads; a key no mod has reads as on. At a script's top level, 16 for all scripts.
 

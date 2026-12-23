@@ -66,6 +66,13 @@ interface MapOverlay {
   /** what is there now (map.overlay_state), undefined while the library is not in */
   readonly state: { markers: number; routes: number; hidden: number; why: string } | undefined
 }
+/** a script's own switch (game.switch): called, whether it is on */
+interface ScriptSwitch {
+  (): boolean
+  /** at a script's top level: fn on the game's main thread with how the switch stands as the script starts, then each
+   * time that changes, whoever turns it: the panel, tools/zn, Scripts above it (fn(false) comes then too) */
+  onChange(fn: (on: boolean) => void): boolean
+}
 interface PatchContext {
   /** a register x0..x30 */
   x(i: number): number
@@ -255,8 +262,8 @@ interface Game {
   /** a live number in the Zonai Hook panel (as <script>.<key>): a function reading it */
   value(key: string, title: string, lo: number, hi: number, fallback: number): () => number
   /** at a script's top level: a switch of its own in the Zonai Hook panel, under Scripts (as <script>.<key>, key "on"
-   * by default; saved in zonai-mods.txt; off with Scripts): a function reading it */
-  switch(title: string, key?: string): () => boolean
+   * by default; saved in zonai-mods.txt; off with Scripts): a function reading it, and its onChange */
+  switch(title: string, key?: string): ScriptSwitch
   /** at a script's top level: another mod's switch by its key (freecam; tools/zn state lists them): a function reading it.
    * Only read. A key no mod has reads as on */
   modSwitch(key: string): () => boolean

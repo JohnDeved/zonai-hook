@@ -18,7 +18,7 @@ ZNHost.replace         native  a C function in a game function's place; game.pat
 ZNHost.keep            js      game.keep
 ZNHost.keep_fresh      js      game.keep (init when it was just made)
 ZNHost.sw              js      game.modSwitch (read, at the top level, 16 for all scripts; its own: game.switch)
-ZNHost.add_switch      js      game.switch
+ZNHost.add_switch      js      game.switch (read, and told of its changes: its onChange)
 ZNHost.value           js      game.value
 ZNHost.read            js      game.mem.read, game.mem.u8, game.mem.f32, game.mem.cstr
 ZNHost.write           js      game.mem.write, game.mem.set_u8

@@ -5,13 +5,16 @@
       shape written to <folder>/shape.json (check.ts compares it with the typings and the headers).
    2. the loader's gameplay functions from a script: another mod's switch, who has the input, the button prompts (asked on
       a thread of their own), marks over the picture: several scripts' as one set, refusals, whose go with what.
-   3. examples/scripts/dragon_routes.ts and missing_armor.ts as they are, beside another owner's markers and the search's armor batch: what it
+   3. a script's own switches told as they change, turned through the loader's own store (switch_store.m): the start, the
+      panel's and tools/zn's way, Scripts above them, from inside a call, an install, one refused, an unload.
+   4. examples/scripts/dragon_routes.ts and missing_armor.ts as they are, beside another owner's markers and the search's armor batch: what it
       hands to the renderer's interface (checked by check.ts against the prepared data when there is some), its switch,
       the renderer out and in again, a script deleted, everything unloaded: its own markers go, nobody else's; and armor
       had from the start, acquired, sold.
      runtime_test <scripts.dylib> <bulk_markers.dylib> <folder> <repository> <world data> [<the examples as
      plain JavaScript>] */
 #include "lib/natives_call.h"
+#include "switch_store.h"
 #include "sdk/sdk_int.h"
 #include <zonai/bulk_markers.h>
 #include <zonai/sdk.h>
@@ -207,6 +210,13 @@ static void h_on_request_(const char *word, int (*fn)(const char *, char *, size
 static NSMutableDictionary<NSString *, id> *told;
 
 static void h_emit_(const char *name, const void *data, size_t n) {
+    if (strcmp(name, "test_turn") == 0) { /* "<key> <0|1>": turned at once, while the script's call runs */
+        char key[64];
+        int on = 0;
+        check("a switch to turn", sscanf(data, "%63s %d", key, &on) == 2);
+        store_turn(key, on);
+        return;
+    }
     if (strncmp(name, "test_", 5) == 0) {
         NSData *json = [NSData dataWithBytes:data length:n ? n - 1 : 0];
         id value = [NSJSONSerialization JSONObjectWithData:json options:NSJSONReadingFragmentsAllowed error:nil];
@@ -252,35 +262,39 @@ static int h_path_(int root, const char *file, char *out, size_t n) {
     return 1;
 }
 
-enum {
-    SWITCHES_MOST = 40,
-};
-
-static struct {
-    char key[64];
-    uint32_t on;
-} sw[SWITCHES_MOST];
-
-static uint32_t *switch_of(const char *key) {
-    for (int i = 0; i < SWITCHES_MOST; i++) {
-        if (!sw[i].key[0]) {
-            snprintf(sw[i].key, sizeof sw[i].key, "%s", key);
-            sw[i].on = 1;
-        }
-        if (strcmp(sw[i].key, key) == 0) {
-            return &sw[i].on;
-        }
-    }
-    return NULL;
-}
+/* the switches: the loader's own store (switch_store.m); a library's add_switch ones under Scripts, once it is in */
+static const char *own_switches[16];
+static int nown_switches;
 
 static uint32_t *h_sw_(const char *key) {
-    return switch_of(key);
+    return store_slot(key);
 }
 
 static uint32_t *h_add_switch_(const char *key, const char *title) {
     (void)title;
-    return switch_of(key);
+    own_switches[nown_switches++] = strdup(key);
+    return store_slot(key);
+}
+
+/* h->delay, one at a time: due when the test says so, dropped with its library (as timers.m does at the commit) */
+static struct {
+    void (*fn)(void *);
+    void *arg;
+    int id;
+} delayed;
+
+static int h_delay_(uint64_t ns, int where, void (*fn)(void *), void *arg) {
+    (void)ns;
+    check("the game's main thread", where == ZN_ON_GAME);
+    delayed.fn = fn;
+    delayed.arg = arg;
+    return ++delayed.id;
+}
+
+static int h_cancel_delay_(int id) {
+    const int was = delayed.fn && delayed.id == id;
+    delayed.fn = was ? NULL : delayed.fn;
+    return was;
 }
 
 static double *value_of(const char *key) {
@@ -406,6 +420,8 @@ static void host_make(void) {
     host.path = h_path_;
     host.sw = h_sw_;
     host.add_switch = h_add_switch_;
+    host.delay = h_delay_;
+    host.cancel_delay = h_cancel_delay_;
     host.value = h_value_;
     host.keep = h_keep_;
     host.sym = h_sym_;
@@ -458,7 +474,9 @@ static Lib *load(int slot, const char *path) {
     int n = 0;
     const ZNMod *m = ((const ZNMod *(*)(int *))dlsym(l->image, "zn_module"))(&n);
     installing = l;
+    nown_switches = 0;
     check("installed", n == 1 && m->install(&host));
+    store_commit(own_switches, nown_switches, "scripts");
     l->in = 1;
     for (int i = 0; i < surfaces; i++) {
         fill(&surface[i]);
@@ -489,6 +507,7 @@ static Lib *again(Lib *old, int slot, const char *path) {
     }
     Lib *l = load(slot, path);
     old->in = 0;
+    delayed.fn = NULL;
     for (int i = 0; i < surfaces; i++) {
         fill(&surface[i]);
     }
@@ -685,12 +704,11 @@ static void marks_checked(Lib *l) {
     check("all of the script's cleared, the other's stay", over_n == 1 && over_xy[0][0] == 500);
 
     (void)step("marks");
-    uint32_t *scripts = switch_of("scripts");
-    *scripts = 0;
+    store_turn("scripts", 0);
     frames(2);
     check("the Scripts switch off: none in the picture", over_n == 0);
     check("and no prompt asked of them", prompt_drawn(3, 0xe0e0) == -1);
-    *scripts = 1;
+    store_turn("scripts", 1);
     frames(2);
     check("on: back as they were", over_n == 4 && over_points == 7);
     const int sets = over_sets;
@@ -702,7 +720,7 @@ static void marks_checked(Lib *l) {
 static void gameplay(const char *scripts_lib) {
     put(@"gameplay.ts", own_script(@"gameplay.ts"));
     put(@"marks_other.ts", own_script(@"marks_other.ts"));
-    *switch_of("freecam") = 1;
+    store_turn("freecam", 1);
     Lib *l = load(6, scripts_lib);
     frames(3);
     NSDictionary *said = step("say");
@@ -715,11 +733,11 @@ static void gameplay(const char *scripts_lib) {
     NSArray<NSString *> *many = switches[@"many"];
     check("16 at most: the loader has 64 places for all mods",
           all_empty([many subarrayWithRange:NSMakeRange(0, 15)]) && many[15].length > 0);
-    *switch_of("freecam") = 0;
+    store_turn("freecam", 0);
     atomic_store(&input_active, 0);
     said = step("say");
     check("live: the switch off, the panel open", ![said[@"flying"] boolValue] && ![said[@"active"] boolValue]);
-    check("only read", *switch_of("freecam") == 0);
+    check("only read", *store_slot("freecam") == 0);
     atomic_store(&input_active, 1);
 
     check("a prompt a script keeps: the font's own", prompt_drawn(3, 0xe0e0) == 0);
@@ -744,7 +762,145 @@ static void gameplay(const char *scripts_lib) {
                                              error:nil];
 }
 
-/* ---- 3: the examples, over the renderer's own library ---- */
+/* ---- 3: a script's own switches told as they change (scripts/switches.ts) ---- */
+static int heard; /* how much of what the script said was looked at */
+
+/* what the script said since the last look: exactly these, " | " between them */
+static void hears(const char *what, const char *want) {
+    NSArray<NSString *> *said = told_of(@"test_switches")[@"said"];
+    said = said ? said : @[];
+    const NSUInteger from = MIN((NSUInteger)heard, said.count);
+    NSString *new = [[said subarrayWithRange:NSMakeRange(from, said.count - from)] componentsJoinedByString:@" | "];
+    heard = (int)said.count;
+    if (![new isEqualToString:@(want)]) {
+        printf("said: %s\nnot:  %s\n", new.UTF8String, want);
+        check(what, 0);
+        return;
+    }
+    check(what, 1);
+}
+
+#define MAIN_ON  "main true boolean true called | second true"
+#define MAIN_OFF "main false boolean false called | second false"
+
+static void turned(void) {
+    const int bad = bad_notes;
+    store_turn("switches.on", 0);
+    hears("not on the thread that turns it", "");
+    frames(1);
+    hears("off: each function once, the game in reach, one that fails none of the others' matter", MAIN_OFF);
+    check("the one that fails: a red note", bad_notes == bad + 1);
+    check("kept as any other", strstr(store_saved(), "switches.on") != NULL);
+    frames(20);
+    store_turn("switches.on", 0);
+    frames(2);
+    hears("off as it was: nothing", "");
+    store_turn("switches.on", 1);
+    store_turn("switches.on", 0);
+    frames(2);
+    hears("on and off again between two frames: nothing", "");
+    store_turn("switches.on", 1);
+    frames(20);
+    hears("on: once", MAIN_ON);
+    store_turn("switches.silent", 0);
+    store_turn("freecam", 1);
+    store_turn("freecam", 0);
+    frames(2);
+    hears("another switch: nothing", "");
+
+    store_turn("switches.other", 0);
+    frames(1);
+    hears("turned back from inside: not told there", "other false | other: after");
+    frames(1);
+    hears("but at the next frame", "other true");
+    frames(5);
+    hears("and that is all", "");
+}
+
+static void under_scripts(void) {
+    store_turn("scripts", 0);
+    frames(5);
+    hears("Scripts off: each told, once", MAIN_OFF " | other false | other: after");
+    store_turn("switches.on", 0);
+    frames(2);
+    hears("one turned off under it: off as it was", "");
+    store_turn("scripts", 1);
+    frames(5);
+    hears("Scripts on: only the one that is on", "other true");
+    store_turn("switches.on", 1);
+    frames(2);
+    hears("and the other when it is", MAIN_ON);
+    store_turn("sdk", 0);
+    frames(2);
+    hears("the SDK off, no script runs: told as well", MAIN_OFF " | other false | other: after");
+    store_turn("sdk", 1);
+    frames(2);
+    hears("and on", MAIN_ON " | other true");
+}
+
+static Lib *installed_again(Lib *l, const char *scripts_lib) {
+    /* an install that is refused: the running scripts were stopped, and stay */
+    ((void (*)(void))dlsym(l->image, "zn_save"))();
+    hears("before an install: stop", "stop false");
+    store_turn("switches.on", 0);
+    frames(3);
+    hears("stopped: nothing after it", "");
+    check("a timer in case they stay", delayed.fn != NULL);
+    void (*due)(void *) = delayed.fn;
+    delayed.fn = NULL;
+    due(delayed.arg);
+    frames(3);
+    hears("they stay: told how it stands", MAIN_OFF " | other true");
+
+    /* one that goes on */
+    store_turn("switches.other", 0);
+    frames(1);
+    heard = (int)[told_of(@"test_switches")[@"said"] count];
+    frames(1);
+    hears("(turned back by itself)", "other true");
+    void (*frame)(void) = l->frame[0];
+    l = again(l, 7, scripts_lib);
+    hears("the old one's last word", "stop false");
+    heard = 0;
+    frames(3);
+    hears("the new one's: ready, then how each stands", "ready | " MAIN_OFF " | other true");
+    store_turn("switches.on", 1);
+    @autoreleasepool {
+        frame(); /* (the old one's frame, were it to run once more) */
+    }
+    hears("the old one says nothing", "");
+    frames(1);
+    hears("the new one is told", MAIN_ON);
+    return l;
+}
+
+static void switch_events(const char *scripts_lib) {
+    NSString *file = [NSString stringWithFormat:@"%s/data/scripts/switches.ts", folder];
+    put(@"switches.ts", own_script(@"switches.ts"));
+    store_turn("scripts", 0);
+    Lib *l = load(6, scripts_lib);
+    frames(5);
+    hears("Scripts off as they go in: nothing runs", "");
+    store_turn("scripts", 1);
+    frames(5);
+    hears("they start: ready, then how each stands", "ready | " MAIN_ON " | other true");
+    NSDictionary *refused = told_of(@"test_refused");
+    check("only a function, only at the top level", [refused[@"what"] length] && [refused[@"late"] length]);
+    turned();
+    under_scripts();
+    l = installed_again(l, scripts_lib);
+
+    unload(l);
+    store_turn("switches.on", 0);
+    @autoreleasepool {
+        l->frame[0]();
+    }
+    hears("unloaded: stop, and no more", "stop true");
+    store_turn("switches.on", 1);
+    [NSFileManager.defaultManager removeItemAtPath:file error:nil];
+}
+
+/* ---- 4: the examples, over the renderer's own library ---- */
 static NSMutableArray<NSDictionary *> *handed; /* what reached the renderer's interface: {fn, owner, text} */
 static const ZNBulkMarkers *real; /* the library's own functions, behind the spies */
 
@@ -918,12 +1074,11 @@ static void armor_example(Lib **scripts, const char *scripts_lib, const Lib *bul
     usleep(700000);
     check("sold: back", state_of("missing_armor").hidden == 2);
     check("nothing else touched", state_of("other.camp").markers == 2 && state_of("other.camp").hidden == 0);
-    uint32_t *on = switch_of("missing_armor.on");
-    *on = 0;
+    store_turn("missing_armor.on", 0);
     frames(2);
     check("its switch: only its own", !state_of("missing_armor").markers && state_of("other.camp").markers == 2
                                           && real->count() == 2);
-    *on = 1;
+    store_turn("missing_armor.on", 1);
     frames(2);
     check("and back", state_of("missing_armor").markers == all.markers);
     atomic_store(&worn[0], "Armor_006_Head");
@@ -1070,8 +1225,8 @@ static void example(const char *scripts_lib, const char *bulk_lib, const char *w
     frames(5);
     State dragons = state_of("dragon_routes");
     printf("dragon_routes: %d markers, %d routes %s\n", dragons.markers, dragons.routes, dragons.why);
-    check("the renderer in: given by itself, six lines and six chasms",
-          dragons.in && dragons.markers == 6 && dragons.routes == 6 && !dragons.why[0]);
+    check("the renderer in: given by itself, six lines, six chasms and the six places under them",
+          dragons.in && dragons.markers == 12 && dragons.routes == 6 && !dragons.why[0]);
     check("once", calls_of("set", "dragon_routes") == 1);
     check("the other script's beside them", state_of("other.camp").markers == 2);
     NSString *text = last_text("dragon_routes");
@@ -1104,21 +1259,29 @@ static void example(const char *scripts_lib, const char *bulk_lib, const char *w
     char line[1300];
     snprintf(line, sizeof line, "bulk_markers load %s", armor.UTF8String);
     check("armor in", bulk->request(line, out, sizeof out));
-    check("all of them drawn as one: 2 + 6 + 2 + 1", says(bulk, "markers 11:") && real->count() == 2);
+    check("all of them drawn as one: 2 + 12 + 2 + 1", says(bulk, "markers 17:") && real->count() == 2);
     atomic_store(&worn[0], "Armor_006_Head");
     usleep(700000);
-    check("a piece had: its marker alone goes", says(bulk, "1 of 2 markers hidden") && says(bulk, "markers 10:"));
-    check("the dragons' stay", state_of("dragon_routes").markers == 6);
+    check("a piece had: its marker alone goes", says(bulk, "1 of 2 markers hidden") && says(bulk, "markers 16:"));
+    check("the dragons' stay", state_of("dragon_routes").markers == 12);
 
     /* its switch */
-    uint32_t *on = switch_of("dragon_routes.on");
-    *on = 0;
+    store_turn("dragon_routes.on", 0);
     frames(3);
     check("switched off: its own go", !state_of("dragon_routes").markers && !state_of("dragon_routes").routes);
     check("no other's", state_of("other.camp").markers == 2 && real->count() == 2 && says(bulk, "markers 4:"));
-    *on = 1;
+    store_turn("dragon_routes.on", 1);
     frames(3);
-    check("on again", state_of("dragon_routes").routes == 6);
+    check("on again", state_of("dragon_routes").routes == 6 && state_of("dragon_routes").markers == 12);
+    store_turn("scripts", 0);
+    frames(3);
+    check("Scripts off: gone too", !state_of("dragon_routes").markers && !state_of("dragon_routes").routes);
+    store_turn("scripts", 1);
+    frames(3);
+    check("Scripts on: back", state_of("dragon_routes").routes == 6 && state_of("dragon_routes").markers == 12);
+    const int given = calls_of("set", "dragon_routes");
+    frames(60);
+    check("handed over only when the switch changes", calls_of("set", "dragon_routes") == given);
 
     /* the renderer loaded again: it starts empty, each owner gives its own again */
     bulk = renderer(4, bulk_lib, bulk);
@@ -1166,6 +1329,7 @@ int main(int argc, char **argv) {
         host_make();
         natives_and_events(argv[1]);
         gameplay(argv[1]);
+        switch_events(argv[1]);
         example(argv[1], argv[2], argv[5]);
         printf("the scripts' runtime: %d checks, %d failed\n", checks, failures);
         return failures != 0;
