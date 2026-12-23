@@ -1,13 +1,14 @@
-/* The journal's read-only queries and the explicit conditional clear action. The game's quests (its challenges, RSDB
-   Challenge) come from <data>/zonai/quests.txt: each one's category, whether the journal lists it, its steps from Ready on and which of them show a text of
-   their own. A quest's progress is game data's Step_<quest>: an enum whose members are NotReady, its steps and
-   Complete (a member's murmur3). The journal's selected quest is game data's SelectChallengeHash: a UInt holding the
-   selected quest's murmur3, 0 for none, which the game writes as the selection changes (data/names.txt
-   quest_save_selected). The texts are the game's messages: ChallengeMsg/Info_<quest> (Name, a label for each step
-   with a text of its own) and the journal's tabs, LayoutMsg/ChallengeLog_00 0000..0003 in its categories' order.
-   A quest is in the journal while it is listed, its step is one of its own (not NotReady, not Complete) and that step
-   or an earlier one shows a text; the journal shows the latest such text (a step without one keeps the one before).
-   Only explicit conditional clear action changes the marker. Journal queries use getters and message lookup. */
+/* The journal's read-only queries and the explicit conditional track and clear actions. The game's quests (its
+   challenges, RSDB Challenge) come from <data>/zonai/quests.txt: each one's category, whether the journal lists it, its
+   steps from Ready on and which of them show a text of their own. A quest's progress is game data's Step_<quest>: an
+   enum whose members are NotReady, its steps and Complete (a member's murmur3). The journal's selected quest is game
+   data's SelectChallengeHash: a UInt holding the selected quest's murmur3, 0 for none, which the game writes as the
+   selection changes (data/names.txt quest_save_selected). The texts are the game's messages: ChallengeMsg/Info_<quest>
+   (Name, a label for each step with a text of its own) and the journal's tabs, LayoutMsg/ChallengeLog_00 0000..0003 in
+   its categories' order. A quest is in the journal while it is listed, its step is one of its own (not NotReady, not
+   Complete) and that step or an earlier one shows a text; the journal shows the latest such text (a step without one
+   keeps the one before). Only the explicit conditional track and clear actions change the marker. Journal queries use
+   getters and message lookup. */
 #include "sdk_int.h"
 
 #include <stdlib.h>
@@ -148,6 +149,20 @@ static const Quest *quest_named(const char *id) {
         }
     }
     return NULL;
+}
+
+/* the quest whose ID has this hash: NULL for none, or when two have it */
+static const Quest *quest_hashed(uint32_t hash) {
+    const Quest *match = NULL;
+    for (int i = 0; i < nquests; i++) {
+        if (quest[i].id_hash == hash) {
+            if (match) {
+                return NULL;
+            }
+            match = &quest[i];
+        }
+    }
+    return match;
 }
 
 int sdk_quest_count(void) {
@@ -315,15 +330,7 @@ int sdk_quest_tracked(char *id, char *shown, char *title, char *objective) {
     if (!hash) {
         return 0;
     }
-    const Quest *match = NULL;
-    for (int i = 0; i < nquests; i++) {
-        if (quest[i].id_hash == hash) {
-            if (match) {
-                return -1;
-            }
-            match = &quest[i];
-        }
-    }
+    const Quest *match = quest_hashed(hash);
     char tab[SDK_LINE];
     uint32_t verify = 0;
     if (!match || !sdk_quest_text(match->id, shown, tab, title, objective) || !title[0] || !objective[0]
@@ -387,4 +394,91 @@ int sdk_quest_clear(const char *expected) {
         return 1;
     }
     return after == hash ? 2 : -1;
+}
+
+/* ---- track: the game's own select node, between two looks at the manager ---- */
+
+/* a quest the marker can go to: the journal has it with a title and an objective to show, and no other shares its
+   hash; its step's hash into *progress */
+static int trackable(const Quest *q, uint32_t *progress) {
+    char shown[SDK_NAME];
+    char tab[SDK_LINE];
+    char title[SDK_LINE];
+    char objective[SDK_TEXT];
+    int now = -1;
+    if (!q || !q->id_hash || quest_hashed(q->id_hash) != q || !sdk_quest_text(q->id, shown, tab, title, objective)
+        || !title[0] || !objective[0] || journal_step(q, &now) < 0) {
+        return 0;
+    }
+    *progress = step[q->first + now].hash;
+    return 1;
+}
+
+/* 1 while the marker is where the caller saw it (a quest's ID, "none": nowhere), its hash into *hash (0: none) */
+static int marker_is(const char *expected, uint32_t *hash) {
+    char id[SDK_NAME];
+    char shown[SDK_NAME];
+    char title[SDK_LINE];
+    char objective[SDK_TEXT];
+    const int tracked = sdk_quest_tracked(id, shown, title, objective);
+    if (tracked < 0 || strcmp(tracked ? id : "none", expected) != 0) {
+        return 0;
+    }
+    *hash = tracked ? sdk_murmur3(id) : 0;
+    return 1;
+}
+
+/* 1 while the manager has the quest of this hash selected (0: none), no load going on, no event to restore another; a
+   read that fails is not "none" */
+static int manager_selects(uint64_t global, uint64_t mgr, uint32_t hash) {
+    uint64_t selected = 0;
+    uint32_t active = 0;
+    if (sdk_loading() || game_global(global) != mgr || !stable_selection(mgr, &selected)) {
+        return 0;
+    }
+    if (!selected || !hash) {
+        return !selected && !hash;
+    }
+    return game_read32(selected + QM_ID_HASH, &active) && active == hash;
+}
+
+/* the marker's hash as game data has it, while q's progress is this: 1, or 0 */
+static int marker_hash(const Quest *q, uint32_t progress, uint32_t *hash) {
+    uint32_t now = 0;
+    return gd_enum_top(q->progress, &now) && now == progress && gd_uint_top(selected_name, hash);
+}
+
+/* what the select node left: 1 q selected and its hash committed, 2 selected and the hash still the one before, -1
+   anything else. The node says nothing of a quest the game does not have: only the manager's selection does */
+static int track_result(uint64_t global, uint64_t mgr, const Quest *q, uint32_t progress, uint32_t before) {
+    uint32_t marker = 0;
+    if (!manager_selects(global, mgr, q->id_hash) || !marker_hash(q, progress, &marker)) {
+        return -1;
+    }
+    if (marker == q->id_hash) {
+        return 1;
+    }
+    return marker == before ? 2 : -1;
+}
+
+int sdk_quest_track(const char *id, const char *expected) {
+    const Quest *q = quest_named(id);
+    uint32_t progress = 0;
+    uint32_t before = 0;
+    uint32_t marker = 0;
+    if (!expected || !zn_host->sym || !zn_host->read || !trackable(q, &progress) || !marker_is(expected, &before)) {
+        return 0;
+    }
+    const uint64_t global = zn_host->sym("g_challenge_mgr");
+    const uint64_t mgr = game_global(global);
+    const uint64_t player = sdk_player_actor();
+    if (!mgr || !player || !manager_selects(global, mgr, before) || !marker_hash(q, progress, &marker)
+        || marker != before) {
+        return 0;
+    }
+    if (before == q->id_hash) {
+        return 1; /* there already */
+    }
+    const int ran = node_select_quest(q->id, player);
+    return ran > 0 ? track_result(global, mgr, q, progress, before) : ran;
 }

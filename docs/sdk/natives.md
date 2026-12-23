@@ -681,3 +681,9 @@ Arguments: string, char[4096] out; returns int.
 
 Arguments: string, char[64] out, float[3] out, int out; returns int.
 
+## quest.track
+
+`int quest_track(const char *id, const char *expected)`: the tracking marker onto a quest the journal has open, by its ID, only while the marker still is where the caller saw it: expected is quest.tracked's ID, or "none" for no marker. As picked in the journal, the quest's progress untouched. 1 confirmed (also when it is tracked already: nothing sent), 0 refused, nothing sent (not open, no such ID, expected out of date, a load, a selection an event will restore), 2 selected, its hash not committed yet, -1 uncertain. Read quest.tracked again, never auto-retry. Main thread..
+
+Arguments: string, string; returns int.
+

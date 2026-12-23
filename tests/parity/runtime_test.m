@@ -629,6 +629,60 @@ static void natives_and_events(const char *scripts) {
                                              error:nil];
 }
 
+/* a marker of its own behind quest.tracked, quest.track and quest.clear, by their contract in natives.def */
+static char marker[SDK_NAME] = "none";
+
+static int fake_tracked(char *id, char *shown, char *title, char *objective) {
+    id[0] = shown[0] = title[0] = objective[0] = 0;
+    if (strcmp(marker, "none") == 0) {
+        return 0;
+    }
+    snprintf(id, SDK_NAME, "%s", marker);
+    return 1;
+}
+
+static int fake_track(const char *id, const char *expected) {
+    if (strcmp(expected, marker) != 0 || (strcmp(id, "MinusYiga") != 0 && strcmp(id, "HotSpringEgg") != 0)) {
+        return 0;
+    }
+    snprintf(marker, sizeof marker, "%s", id);
+    return 1;
+}
+
+static int fake_clear(const char *expected) {
+    if (strcmp(expected, marker) != 0) {
+        return 0;
+    }
+    snprintf(marker, sizeof marker, "none");
+    return 1;
+}
+
+static void quest_marker(const char *scripts) {
+    static void *table[NNATIVES];
+    memcpy(table, STUBS, sizeof table);
+    table[N_quest_tracked] = (void *)(uintptr_t)fake_tracked;
+    table[N_quest_track] = (void *)(uintptr_t)fake_track;
+    table[N_quest_clear] = (void *)(uintptr_t)fake_clear;
+    lib[0] = (Lib){.in = 1, .surface = "sdk", .table = table, .entries = NNATIVES};
+    put(@"quests.ts", own_script(@"quests.ts"));
+    Lib *s = load(1, scripts);
+    frames(3);
+    NSDictionary *t = told_of(@"test_quests");
+    NSArray *want = @[
+        @{@"asked" : @"MinusYiga for none", @"took" : @1, @"now" : @"MinusYiga"},
+        @{@"asked" : @"HotSpringEgg for MinusYiga", @"took" : @1, @"now" : @"HotSpringEgg"},
+        @{@"asked" : @"MinusYiga for none", @"took" : @0, @"now" : @"HotSpringEgg"},
+        @{@"asked" : @"Nobody for HotSpringEgg", @"took" : @0, @"now" : @"HotSpringEgg"},
+    ];
+    check("game.quest.track: both IDs in their places, its answer as it is", [t[@"said"] isEqual:want]);
+    check("game.quest.clear beside it", [t[@"cleared"] isEqual:@1] && [t[@"now"] isEqual:@"none"]);
+    check("without the marker it saw: refused", [t[@"without"] isEqual:@0]);
+    check("outside a handler: thrown", [t[@"early"] containsString:@"quest.track"]);
+    unload(s);
+    [NSFileManager.defaultManager removeItemAtPath:[NSString stringWithFormat:@"%s/data/scripts/quests.ts", folder]
+                                             error:nil];
+}
+
 static void till_loaded_again(Lib **scripts, int slot, const char *path) {
     posted = 0;
     for (int i = 0; i < 200 && !posted; i++) {
@@ -1328,6 +1382,7 @@ int main(int argc, char **argv) {
         told = [NSMutableDictionary dictionary];
         host_make();
         natives_and_events(argv[1]);
+        quest_marker(argv[1]);
         gameplay(argv[1]);
         switch_events(argv[1]);
         example(argv[1], argv[2], argv[5]);

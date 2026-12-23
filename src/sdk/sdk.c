@@ -271,6 +271,23 @@ static int marshal(const Native *nat, Args *a, char *const *words, int nw) {
     return 1;
 }
 
+/* the calls that move the tracking marker take exactly their words, and never run once the socket gave up on them: 1,
+   or 0 with why (every other call: 1) */
+static int marker_words(Job *j, const char *name, int nw) {
+    const int clear = strcmp(name, "quest.clear") == 0;
+    const int track = strcmp(name, "quest.track") == 0;
+    if ((!clear && !track) || (nw == (clear ? 2 : 3) && atomic_load(&j->state) == 0)) {
+        return 1;
+    }
+    snprintf(
+        j->out,
+        sizeof j->out,
+        clear ? "quest.clear needs exactly the currently tracked quest ID"
+              : "quest.track needs exactly a quest ID and the currently tracked one, or none"
+    );
+    return 0;
+}
+
 static int run_call(Job *j) {
     char copy[1024];
     char *words[16];
@@ -296,8 +313,7 @@ static int run_call(Job *j) {
             }
         }
     }
-    if (nw && !strcmp(words[0], "quest.clear") && (nw != 2 || atomic_load(&j->state) != 0)) {
-        snprintf(j->out, sizeof j->out, "quest.clear needs exactly the currently tracked quest ID");
+    if (nw && !marker_words(j, words[0], nw)) {
         return 0;
     }
     const Native *nat = nw ? native_named(words[0]) : NULL;

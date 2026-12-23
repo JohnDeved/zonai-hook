@@ -26,7 +26,7 @@ loader's commands. They are no part of the gameplay SDK, and a script that had t
 | `check.ts` | the contract against the headers and the runtime, the runtime against `types/game.d.ts` in both directions, what the examples put on the map |
 | `switch_store.m`, `switch_store.h` | the loader's own store of the switches (`src/loader/settings.m`) in the stand-in: what the panel and `set` call |
 | `contract.txt` | the functions of the public headers, and how scripts have each |
-| `scripts/` | the scripts `runtime_test` runs beside the examples: `natives.ts` calls every native and takes every event, `other.ts` has markers that must stay, `wrong.ts` makes the calls that must be refused; `gameplay.ts` and `marks_other.ts` use the loader's gameplay functions, `switches.ts` is told of its switches' changes |
+| `scripts/` | the scripts `runtime_test` runs beside the examples: `natives.ts` calls every native and takes every event, `other.ts` has markers that must stay, `wrong.ts` makes the calls that must be refused; `gameplay.ts` and `marks_other.ts` use the loader's gameplay functions, `switches.ts` is told of its switches' changes; `quests.ts` moves the tracking marker (`quest.track`) |
 | `world/` | made-up rails, places and finds for the examples. `WORLD=<folder>`: the installed game's (`tools/gen/world.py`) |
 
 Not covered: what a native does in the game (its own test, `sdk_test.c` and the like, or the check in a running game).

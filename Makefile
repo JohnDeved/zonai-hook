@@ -299,6 +299,20 @@ scripts-parity-test: $(OUT)/mods/scripts.dylib node_modules
 	cmp $(OUT)/parity/dragon_routes.tsv $(OUT)/parity-js/dragon_routes.tsv
 	cmp $(OUT)/parity/missing_armor.tsv $(OUT)/parity-js/missing_armor.tsv
 
+# quest.track and quest.clear in the built sdk.dylib, asked as the socket asks them, over a fake game (tests/quest). QUESTS:
+# the installed game's own quests.txt (tools/gen/cooking.py) instead of one made from the names and steps in data/game
+QUESTS ?= $(OUT)/quest/offline/made.txt
+.PHONY: quest-test
+quest-test: $(OUT)/mods/sdk.dylib
+	@rm -rf $(OUT)/quest && mkdir -p $(OUT)/quest/offline $(OUT)/quest/kit
+	@awk '!/^#/ { r = $$1 " Mini " ($$1 !~ /_MiniGame$$/); for (i = 4; i <= NF; i++) r = r " " $$i ($$i == "Ready" ? ":-" : ":t"); \
+	  print r }' data/game/challenges.txt > $(OUT)/quest/offline/made.txt
+	cp $(QUESTS) $(OUT)/quest/offline/quests.txt
+	cp data/game/nodes.txt $(OUT)/quest/offline/nodes.txt
+	cp $< $(OUT)/quest/kit/
+	xcrun clang -arch arm64 -g -Iinclude -fsanitize=address,undefined -fno-sanitize-recover=all tests/quest/mock.c -o $(OUT)/quest/mock
+	cd $(OUT)/quest && python3 -B $(CURDIR)/tests/quest/regression.py && python3 -B $(CURDIR)/tests/quest/track.py
+
 .PHONY: renderer-sdk-test
 renderer-sdk-test: $(OUT)/mods/sdk.dylib
 	xcrun clang -Iinclude tests/renderer_sdk_test.c -o $(OUT)/renderer-sdk-test

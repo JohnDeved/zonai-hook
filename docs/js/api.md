@@ -114,6 +114,7 @@ game, and `tools/zn call <area>.<name> ...` runs one from a shell.
 | `game.actor` | an actor's name and position, an actor by name, a new actor |
 | `game.store` | the per-save store ([below](#the-per-save-store)) |
 | `game.enums` | the game's enums as text (`game.enum` is the easier way) |
+| `game.quest` | the journal's quests, and the tracking marker: `tracked`, `track`, `clear` |
 | `game.msg` | a message's text in the game's language |
 
 ```ts

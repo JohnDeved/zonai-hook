@@ -24,6 +24,17 @@ the fixtures in `mods/` and `scripts/` into it ([the tools](../docs/re/tools.md#
 | `zn_test.c` | `zonai.h`'s helpers against a host of its own: places by name (a missing one refused and logged), a sites table installed in order, the vector registers, an optional site left out, `zn_every` with threads asking at once, `ZN_LOCKED` unlocking on an early return (a mutex and an unfair lock), `vec.h`'s math (directions both ways, easing, `zn_dt`, dead zones) | the thread sanitizer |
 | `shapes_test.c` | the SDK's map shapes (`src/sdk/shapes.c`, `map.c`) against a map screen of its own: the full map and the minimap, cutting, the rim, reloads; icons with a height: the chevron's thresholds, both maps, moving targets, the calls from before unchanged | the address and undefined-behaviour sanitizers |
 
+## The tracking marker
+
+`make quest-test` asks the built `sdk.dylib` as the developer socket does (`call quest.track ...`), over a fake game: no
+game needed. `QUESTS=<quests.txt>` takes the installed game's own list instead of one made from `data/game/challenges.txt`.
+
+| File | What it tests |
+| --- | --- |
+| `quest/mock.c` | the stand-in for the loader and the game: the library installed, the journal's progress and texts, the quest manager, its clear and the select node, found through the shipped `nodes.txt`; under the address and undefined-behaviour sanitizers |
+| `quest/regression.py` | `quest.clear`: confirmed, awaiting its commit, refused, uncertain |
+| `quest/track.py` | `quest.track`: from another quest, from none, back, tracked already; an expected marker out of date; quests that cannot be tracked (no such ID, not begun, complete, not listed, nothing to show); a game not ready; sent but not confirmed; the socket's words |
+
 ## The scripts' side
 
 `npm test` runs what needs only node, `make scripts-parity-test` the built libraries too; `make scripts-check` both, with

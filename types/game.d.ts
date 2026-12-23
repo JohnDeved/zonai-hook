@@ -35007,6 +35007,8 @@ interface Game {
     clear(expected: string): number;
     /** where the one who gives a quest stands: the actor, its position and map layer, only where the map files have it at a single place by the quest's own location: 1 when it is known, 0 otherwise, also without <data>/zonai/finds.txt (tools/gen/world.py). Not whether they are there now (any thread) */
     start(id: string): { who: string; at: Vec3; layer: number } | undefined;
+    /** the tracking marker onto a quest the journal has open, by its ID, only while the marker still is where the caller saw it: expected is quest.tracked's ID, or "none" for no marker. As picked in the journal, the quest's progress untouched. 1 confirmed (also when it is tracked already: nothing sent), 0 refused, nothing sent (not open, no such ID, expected out of date, a load, a selection an event will restore), 2 selected, its hash not committed yet, -1 uncertain. Read quest.tracked again, never auto-retry. Main thread. */
+    track(id: string, expected: string): number;
   };
   entity: {
     /** loaded entities within radius metres of a point (Infinity: any), of one actor type ("": any), nearest first, from the last frame's snapshot. Head line "<complete|partial> frame <n> [reasons] listed <n> outside <n> stale <n> inactive <n>" (inactive: made but not in the world, not listed), then "<id> <type> x y z distance" each (id stable, never reused). 1 complete, 2 partial (reasons in the head), -1 and "unavailable [why]" without an attested lifecycle binding (include/zonai/entity_feed.h). Read only (any thread) */

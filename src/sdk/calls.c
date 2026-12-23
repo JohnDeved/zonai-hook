@@ -199,3 +199,16 @@ static const ZNNodes NODES = {
 int nodes_provide(const ZNHost *h) {
     return h->provide("nodes", NODES_VERSION, &NODES, sizeof NODES);
 }
+
+int node_select_quest(const char *id, uint64_t owner) {
+    Call *k = node_begin("OneshotSelectChallenge");
+    if (!k) {
+        return 0;
+    }
+    int ran = 0;
+    if (node_set_string(k, "ChallengeName", id) && node_set_bool(k, "IsRestoreWhenEventEnd", 0)) {
+        ran = node_run(k, owner);
+    }
+    call_end(k);
+    return ran;
+}

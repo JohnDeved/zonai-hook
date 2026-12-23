@@ -311,3 +311,9 @@ NATIVE(quest, start, int, (const char *id, char *who, float *at, int *layer), "i
        "where the one who gives a quest stands: the actor, its position and map layer, only where the map files have it at a single "
        "place by the quest's own location: 1 when it is known, 0 otherwise, also without <data>/zonai/finds.txt (tools/gen/world.py). "
        "Not whether they are there now (any thread)")
+NATIVE(quest, track, int, (const char *id, const char *expected), "i:ss",
+       "the tracking marker onto a quest the journal has open, by its ID, only while the marker still is where the caller "
+       "saw it: expected is quest.tracked's ID, or \"none\" for no marker. As picked in the journal, the quest's progress "
+       "untouched. 1 confirmed (also when it is tracked already: nothing sent), 0 refused, nothing sent (not open, no "
+       "such ID, expected out of date, a load, a selection an event will restore), 2 selected, its hash not committed "
+       "yet, -1 uncertain. Read quest.tracked again, never auto-retry. Main thread.")

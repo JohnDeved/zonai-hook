@@ -119,6 +119,9 @@ int nodes_list(const char *regex, char *out, size_t n);
 
 typedef struct ZNNode Call;         /* a node being called (sdk.h's ZNNode) */
 int nodes_provide(const ZNHost *h); /* the surface "nodes" (sdk.h's ZNNodes) */
+/* the game's own node that selects a quest, for good (not till an event ends): 1 ran, which does not say that the game
+   had the quest (it reports success either way), -1 failed, 0 refused, not run */
+int node_select_quest(const char *id, uint64_t owner);
 /* a typed run: begin (0: no such node), set inputs, run, read outputs (each 0 when the name is not one of its) */
 Call *call_begin(const char *name);
 int call_set_int(Call *k, const char *param, int v);
