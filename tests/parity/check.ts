@@ -263,7 +263,14 @@ for (const { at: place, label } of under) {
 if (/Light|Zelda|Tears|0005|Naruto/i.test(wrote('dragon_routes.tsv'))) {
   fail('dragon_routes: a spoiler')
 }
-for (const f of ['dragon_routes.ts', 'missing_armor.ts', 'lib/rails.ts', 'lib/armor_access.ts']) {
+for (const f of [
+  'dragon_positions.ts',
+  'dragon_routes.ts',
+  'missing_armor.ts',
+  'lib/armor_access.ts',
+  'lib/dragons.ts',
+  'lib/rails.ts',
+]) {
   const code = read(`examples/scripts/${f}`)
     .split('\n')
     .filter(l => !l.trimStart().startsWith('//') && !l.trimStart().startsWith('*'))

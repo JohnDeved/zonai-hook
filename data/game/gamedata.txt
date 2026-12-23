@@ -1135,6 +1135,14 @@ Bool DoNot_ZonauMagic_UMiiVillage009_FirstTalked
 BoolExp DragonMemoryComplete
 Int DragonMemoryFadeColor
 String64 DragonMemoryName
+Vector3 Dragon_Electric_Dir
+Vector3 Dragon_Electric_Pos
+Vector3 Dragon_Fire_Dir
+Vector3 Dragon_Fire_Pos
+Vector3 Dragon_Ice_Dir
+Vector3 Dragon_Ice_Pos
+Vector3 Dragon_Light_Dir
+Vector3 Dragon_Light_Pos_For_Map
 Bool DressFairy_SelectCancel
 Bool Dungeon007_HitIRBeam
 Bool Dungeon007_InArea0
