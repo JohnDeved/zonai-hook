@@ -21,7 +21,8 @@ Build and test, nothing installed:
 
 ## Trial, then attested
 
-1. Isolated instance only. Put the lines of `names.txt` into its names table and the library into its mods.
+1. Isolated instance only. Put the lines of `names.txt` into its names table (a later `zn.py install` keeps them) and the
+   library into its mods.
 2. `tools/zn entity_source` counts, claiming nothing. Expect unnamed, twice, missed, torn, bad-offset 0, adopted > 0.
    `tools/zn entity_source spawn Item_Fruit_A x y z` (0.5 to 5 m from the player): taken, in the world, there to pick up.
 3. Only then write its two `attest:` lines (`verified lifecycle ...`, `verified spawn ...`) into

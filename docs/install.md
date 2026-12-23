@@ -71,7 +71,8 @@ is out without a button icon mod).
    SDK's captured icons (`icon.compose`: the bow fuse's pouch icons). An older `<data>/zonai/bow_fuse/icons` is moved
    there first.
 5. Writes `<data>/zonai/names.txt`: the place names of `data/names.txt`, each with the word this app's main has
-   there, which the loader checks ([places](concepts.md#places)).
+   there, which the loader checks ([places](concepts.md#places)). Lines of the installed one that name other places (an
+   optional library's `names.txt` added by hand) stay.
 6. Writes `<data>/zonai/nodes.txt`: the game's script node classes, for the SDK's node natives.
 7. Writes `<data>/zonai/gamedata.txt`: the game data names, the first time only (about half a minute).
 8. Makes the map data (`rails.txt`, `places.txt`, `finds.txt`) where it is missing or out of date
@@ -159,8 +160,9 @@ It (`tools/zonai/update.py`):
    fails when the new one's average frame rate is below 92 % of the old one's, or its 1 % low below 80 %.
 
 When the runtime update, the check or the benchmark fails, the backup's app, loader and start versions are put back,
+and the data the install writes for them (`names.txt`, `nodes.txt`, `enums.txt`, the map data, the typings, ...);
 upstream's checkout goes back to where it was, and the updated app is kept in the run's folder as
-`updated Tears of the Kingdom.app`. The copy of `<data>` in the backup (`TOTK-data`) is not put back by itself.
+`updated Tears of the Kingdom.app`. The rest of `<data>` is not put back by itself: its copy is in the backup (`TOTK-data`).
 
 | Option | What it does |
 | --- | --- |

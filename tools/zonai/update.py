@@ -10,10 +10,26 @@ from typing import TYPE_CHECKING
 from zonai.bench import bench
 from zonai.check.run import check
 from zonai.common import DATA, LIB_HOME, LSREGISTER, MODS_HOME, RUNS, UPSTREAM, WORK, game_running, info, run, say
-from zonai.install import install
+from zonai.install import install, place
+from zonai.world import FILES, STAMP
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+# what install writes in <data>/zonai from the app and the repository, beside the libraries: of the app's own version
+WRITTEN = (
+    "names.txt",
+    "nodes.txt",
+    "gamedata.txt",
+    "durability.txt",
+    "sheaths.txt",
+    "enums.txt",
+    *FILES,
+    STAMP,
+    "scripts/game.d.ts",
+    "scripts/tsconfig.json",
+)
 
 
 # ---- update ----
@@ -35,6 +51,16 @@ def backup(app: Path, dest: Path, backups: Path) -> None:
         shutil.rmtree(old, ignore_errors=True)
 
 
+def restore_written(dest: Path) -> None:
+    """The data install writes (WRITTEN) as the backup has it; what was not there before the update out again."""
+    for name in WRITTEN:
+        old, new = dest / "TOTK-data/zonai" / name, DATA / "zonai" / name
+        if old.is_file():
+            place(old, new)
+        else:
+            new.unlink(missing_ok=True)
+
+
 def restore(app: Path, dest: Path, runs: Path, before: str, text: str, code: int = 1) -> None:
     """The backup back in place (the updated app kept in the run's folder), upstream's checkout as it was."""
     if app.exists():
@@ -47,6 +73,7 @@ def restore(app: Path, dest: Path, runs: Path, before: str, text: str, code: int
     shutil.rmtree(MODS_HOME, ignore_errors=True)
     if (dest / "mods").exists():
         shutil.copytree(dest / "mods", MODS_HOME)
+    restore_written(dest)
     run(LSREGISTER, "-f", app)
     git("checkout", "-q", "--detach", before)
     say(f"{text}; the backup is back in place ({dest})", code)
