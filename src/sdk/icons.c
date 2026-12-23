@@ -386,7 +386,7 @@ int icons_init(const ZNHost *h) {
     if (!queue) {
         queue = dispatch_queue_create("zonai.icons", DISPATCH_QUEUE_SERIAL);
     }
-    (void)h->path(ZN_DIR_USER, "zonai/icons", src_dir, sizeof src_dir);
+    (void)h->path(ZN_DIR_ZONAI, "icons", src_dir, sizeof src_dir);
     (void)h->path(ZN_DIR_PROFILE, "cache/0/icon", dest_dir, sizeof dest_dir);
     return numbers && textures && queue;
 }

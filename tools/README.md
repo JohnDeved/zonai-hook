@@ -24,6 +24,7 @@ how they are used together: [the RE workflow](../docs/re/workflow.md).
 | `zonai/install.py` | `install`: the build, the loader and libraries as start versions, the data the SDK reads (`names.txt`, `nodes.txt`, `gamedata.txt`, `enums.txt`), `bow_fuse`'s icons, the scripts' typings, the app's `Info.plist`; an old `homebrew` folder moved once |
 | `zonai/world.py` | the map data (`rails.txt`, `places.txt`, `finds.txt`, `world.json`: what they were made from) for `install`, the sessions and `make reload` (`zn.py world`): made where it is missing, damaged or out of date, whole or not at all |
 | `zonai/game.py` | a game on a copy of the save: its folder, environment, input and socket; `session` |
+| `zonai/isolation.py` | a check's or session's game kept off the installation: only disposable copies taken, its folders and environment, its proof from the log and the installation's files |
 | `zonai/light.py` | the light game of `check` and `session` (640x360, 30 fps, silent): its environment and frame lock, what it refuses, and its proof from the game's log and frames |
 | `zonai/update.py` | `update`: upstream's latest into the app, backed up, installed and checked (and benchmarked), the backup put back on a failure |
 | `zonai/bench.py` | `bench`: A B B A on a fixed camera route; B fails when it is slower than the noise |

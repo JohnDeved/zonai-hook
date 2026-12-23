@@ -39,10 +39,13 @@ from zonai.check.variants import build_variants
 from zonai.check.vitals import vitals_checks, vitals_phase
 from zonai.common import ROOT, Result, main_binary, run, say
 from zonai.game import close, prepare, start_game, wait_for_load
+from zonai.isolation import footprint, isolation_checks, strays
 from zonai.light import FRAMES_LIMIT_S, light_checks, measure, refuse, started_unproven
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from zonai.isolation import Copies
 
 # the phases in the order they run; --only picks some (bowreload needs bow's fuse: bow runs too)
 PHASES = (
@@ -207,15 +210,17 @@ def judge(text: str, out: Path, phases: list[str]) -> dict[str, bool]:
 def play(app: Path, p: Play, phases: list[str], var: Path, *, full: bool) -> tuple[bool, float | None]:
     """The game started, its phases driven, closed: whether the save loaded, and the frame rate measured (light).
 
-    A game whose log says it is not light is closed before its phases.
+    A game whose log says it is not isolated, or not light, is closed before its phases; one that fails, in any case.
     """
     log, fps, t0 = p.out / "game.log", None, time.time()
     with log.open("w") as game_log:
         proc = start_game(app, p.out, game_log, light=not full)
-        loaded = wait_for_load(proc, log)
-        p.timings["load"] = round(time.time() - t0, 1)
+        loaded = False
         try:
-            wrong = [] if full else started_unproven(log.read_text(encoding="utf-8", errors="replace"))
+            loaded = wait_for_load(proc, log)
+            p.timings["load"] = round(time.time() - t0, 1)
+            text = log.read_text(encoding="utf-8", errors="replace")
+            wrong = strays(text, p.out) + ([] if full else started_unproven(text))
             world = loaded and not wrong and wait_for_world(p)
             p.timings["world"] = round(time.time() - t0, 1)
             if world:
@@ -227,18 +232,25 @@ def play(app: Path, p: Play, phases: list[str], var: Path, *, full: bool) -> tup
     return loaded, fps
 
 
+def put_scripts(scripts: Path) -> None:
+    """The check's scripts and modules (tests/scripts), the C mods ported to scripts beside them."""
+    shutil.copytree(ROOT / "tests/scripts", scripts, dirs_exist_ok=True)
+    for port in PORTS:
+        shutil.copy2(ROOT / "examples/scripts" / port, scripts / port)
+
+
 def check(
-    app: Path,
+    copies: Copies,
     out: Path,
-    build: Path = ROOT / "build",
+    *,
     prompts: str | None = None,
     controls: str | None = None,
-    *,
     only: str | None = None,
     full: bool = False,
 ) -> Result:
     """A scripted session with the libraries and some phases: its checks, in out/result.json.
 
+    copies: the app, the test save, the build and the RomFS mods (zonai.isolation: the installation's are refused).
     only: the phases, comma-separated ("all": every one; None: freecam, bow). full: the game as the player runs it
     (1080p, uncapped); else light (zonai.light: 640x360 at 30 fps, which is all the checks need), and the check fails
     unless the game's log shows that it was.
@@ -247,27 +259,27 @@ def check(
         refuse(os.environ)  # before the folder is made anew
     out = out.resolve()
     phases = phases_for(only)
-    prepare(app, out, build, prompts, controls)
+    before = footprint()
+    prepare(copies, out, prompts=prompts, controls=controls)
     # the script's camera off (key 0 is the C one's), survival off till its phase (its HUD, its drain)
     (out / "settings/zonai-mods.txt").write_text("freecam.on+survival.on\n")
     var = build_variants(out) if VARIANTS & set(phases) else out / "variants"  # before the game: its time is dear
-    enums_ok = run(ROOT / "tools/gen/enums.py", "check", "--main", main_binary(app)).returncode == 0
-    scripts = out / "settings/zonai/scripts"  # the check's scripts and modules (tests/scripts)
-    shutil.copytree(ROOT / "tests/scripts", scripts, dirs_exist_ok=True)
-    for port in PORTS:  # the C mods ported to scripts, beside them
-        shutil.copy2(ROOT / "examples/scripts" / port, scripts / port)
+    enums_ok = run(ROOT / "tools/gen/enums.py", "check", "--main", main_binary(copies.app)).returncode == 0
+    put_scripts(out / "settings/zonai/scripts")
     p = Play(out)
-    loaded, fps = play(app, p, phases, var, full=full)
+    loaded, fps = play(copies.app, p, phases, var, full=full)
     text = (out / "game.log").read_text(encoding="utf-8", errors="replace")
     checks = basic_checks(text, out, loaded=loaded) | save_checks(text)
     checks["enums: game_enums.h and game.h's offsets are the game's"] = enums_ok
     checks |= judge(text, out, phases)
     not_light: list[str] = []
+    isolated, not_isolated = isolation_checks(text, out, before)
+    checks |= isolated
     if not full:
         light, not_light = light_checks(text, fps)
         checks |= light
     result: Result = {
-        "app": str(app),
+        "app": str(copies.app),
         "passed": all(checks.values()),
         "checks": checks,
         "phases": phases,
@@ -275,6 +287,7 @@ def check(
         "waits_ran_out": p.timeouts,
         "fps": None if fps is None else round(fps, 2),
         "not_light": not_light,
+        "not_isolated": not_isolated,
     }
     (out / "result.json").write_text(json.dumps(result, indent=1) + "\n")
     return result

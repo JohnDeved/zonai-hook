@@ -52,15 +52,18 @@ OLD_ICONS = DATA / "zonai/bow_fuse/icons"  # where they were before the SDK made
 BOW_ICON_ACTORS = r"^(?!Armor_)(?!Weapon_(?!Bow_))"  # the bows and everything a bow can be fused with
 
 
-def bow_icons() -> None:
-    """The game's icons of bows and materials as PNGs for the SDK's icon.compose (those missing; romfs.py, Python 3.14).
+def write_icons(folder: Path, romfs: Path | None = None) -> None:
+    """The game's bow and material icons as PNGs for the SDK's icon.compose (those missing; romfs.py, Python 3.14)."""
+    source = ("--romfs", romfs) if romfs else ()
+    if run(ROOT / "tools/zn", "romfs", "icons", folder, BOW_ICON_ACTORS, *source, quiet=True).returncode:
+        say("the icons were not made (the SDK's icon.compose has no sources)")
 
-    The folder bow_fuse had them in becomes the SDK's, so they are not decoded again.
-    """
+
+def bow_icons() -> None:
+    """The installed game's icons. The folder bow_fuse had them in becomes the SDK's, so they are not decoded again."""
     if OLD_ICONS.is_dir() and not ICONS.exists():
         OLD_ICONS.replace(ICONS)
-    if run(ROOT / "tools/zn", "romfs", "icons", ICONS, BOW_ICON_ACTORS, quiet=True).returncode:
-        say("the icons were not made (the SDK's icon.compose has no sources)")
+    write_icons(ICONS)
 
 
 def write_names(app: Path, dest: Path) -> None:

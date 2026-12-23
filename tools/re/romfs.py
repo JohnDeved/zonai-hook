@@ -557,8 +557,9 @@ def main() -> None:
     ap.add_argument("cmd", choices=sorted(COMMANDS))
     ap.add_argument("args", nargs="*")
     ap.add_argument("-o", type=Path)
+    ap.add_argument("--romfs", type=Path, default=ROMFS, help="another app's RomFS folder")
     a = ap.parse_args()
-    COMMANDS[a.cmd](Rom(), a.args, a.o)
+    COMMANDS[a.cmd](Rom(a.romfs), a.args, a.o)
 
 
 if __name__ == "__main__":

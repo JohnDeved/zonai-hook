@@ -53,9 +53,6 @@ def mod_keys() -> list[str]:
 MODS = mod_keys()
 
 
-ICON_FONT = DATA / "mods/v143/Font/Font.Nin_NX_NVN.bfarc.zs"  # the button icon mod (ps_prompts needs it)
-
-
 class Outcome(TypedDict):
     """A check's outcome: passed or not, and each check."""
 
@@ -71,6 +68,7 @@ class Result(Outcome, total=False):
     seconds: dict[str, float]  # each phase's, the load's and the whole run's
     waits_ran_out: list[str]  # the log lines waited for in vain
     fps: float | None  # the frames a second measured in the world (light)
+    not_isolated: list[str]  # what the game had or changed outside its session's folder (zonai.isolation)
     not_light: list[str]  # what the log lacks or has otherwise of the light game (zonai.light)
 
 

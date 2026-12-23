@@ -18,12 +18,13 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tools"))
-from zonai import cli, game, light, update  # noqa: E402  (the package is found by the line above)
+from zonai import cli, common, game, isolation, light, update  # noqa: E402  (the package is found by the line above)
 from zonai.check import run as check_run  # noqa: E402
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+COPIES = isolation.Copies(Path("A"), Path("S"), Path("B"))
 LOCK_LINE = "[totk-gfx] [nvn] 锁帧：30 帧"
 OUTPUT = (
     "[totk] 1.4.3 output: 640x360 swapchain; starts at 640x360, the settings panel picks the resolution up to the"
@@ -151,7 +152,7 @@ class Policy(unittest.TestCase):
         own = dict(os.environ)
         other = AssertionError("another program")
         with (
-            mock.patch.object(game, "DATA", data),
+            mock.patch.object(common, "DATA", data),
             mock.patch.object(game, "run", side_effect=other),
             mock.patch.object(game.subprocess, "run", side_effect=other),
             mock.patch.object(os, "system", side_effect=other),
@@ -202,7 +203,7 @@ class Policy(unittest.TestCase):
 
     def test_allowed(self) -> None:
         """The light values themselves, and variables that change none of it, are no reason to stop."""
-        os.environ.update(light.LIGHT, TOTK_SURVEY="1", TOTK_FS_LOG="1", DM_SAVE="/tmp/save")
+        os.environ.update(light.LIGHT, TOTK_SURVEY="1", TOTK_FS_LOG="1")
         self.assertEqual(self.start()["TOTK_FS_LOG"], "1")
 
     def test_entry_points(self) -> None:
@@ -210,9 +211,9 @@ class Policy(unittest.TestCase):
         os.environ["TOTK_RENDER_RES"] = "1280x720"
         made = self.top / "made"
         calls: dict[str, Callable[[], Any]] = {
-            "check": lambda: check_run.check(self.app, made),
-            "session": lambda: game.session(self.app, made, made),
-            "update": lambda: update.update(self.app, made, bench_too=False, force=True, no_install=False),
+            "check": lambda: check_run.check(isolation.Copies(self.app, made, made), made),
+            "session": lambda: game.session(isolation.Copies(self.app, made, made), made),
+            "update": lambda: update.update(self.app, made, made, bench_too=False, force=True, no_install=False),
         }
         with (
             mock.patch.object(check_run, "prepare", side_effect=AssertionError("made")),
@@ -225,15 +226,15 @@ class Policy(unittest.TestCase):
                     call()
                 self.assertIn("TOTK_RENDER_RES=1280x720", said.getvalue())
             with self.assertRaisesRegex(AssertionError, "made"):
-                check_run.check(self.app, made, full=True)
+                check_run.check(isolation.Copies(self.app, made, made), made, full=True)
             with self.assertRaisesRegex(AssertionError, "made"):
-                game.session(self.app, made, made, full=True)
+                game.session(isolation.Copies(self.app, made, made), made, full=True)
         self.assertFalse(made.exists())
 
     def test_command_line(self) -> None:
         """check and session are light unless --full is said."""
         for cmd in ("check", "session"):
-            words = [cmd, "--app", "A", "--out", "O"]
+            words = [cmd, "--app", "A", "--out", "O", "--save", "S"]
             self.assertFalse(cli.parser().parse_args(words).full)
             self.assertTrue(cli.parser().parse_args([*words, "--full"]).full)
 
@@ -378,7 +379,7 @@ class Sessions(unittest.TestCase):
         clean.start()
         self.addCleanup(clean.stop)
 
-    def prepare(self, *_args: object) -> None:
+    def prepare(self, *_args: object, **_options: object) -> None:
         """The session's folder."""
         (self.out / "settings/zonai").mkdir(parents=True)
 
@@ -406,9 +407,12 @@ class Sessions(unittest.TestCase):
             "save_checks": lambda *_: {},
             "judge": lambda *_: {},
             "measure": lambda _ask: fps,
+            "footprint": dict,
+            "isolation_checks": lambda *_: ({}, []),
+            "strays": lambda *_: [],
         }
         with mock.patch.multiple(check_run, **parts), mock.patch.object(check_run, "drive") as drive:
-            return check_run.check(Path("A"), self.out, only="bow", full=full), drive
+            return check_run.check(COPIES, self.out, only="bow", full=full), drive
 
     def test_check(self) -> None:
         """A light game passes; its result has the five checks and no reason."""
@@ -463,18 +467,18 @@ class Sessions(unittest.TestCase):
                     start_game=self.game(lines),
                     wait_for_load=lambda *_: True,
                     measure=lambda _ask, fps=fps: fps,
+                    strays=lambda *_: [],
                 ),
                 mock.patch.object(game, "close") as close,
             ):
                 if stays:
                     with contextlib.redirect_stdout(io.StringIO()):
-                        game.session(Path("A"), Path(folder), Path("B"), full=full)
-                    close.assert_not_called()
+                        game.session(COPIES, Path(folder), full=full)
                 else:
                     with ends(self) as said:
-                        game.session(Path("A"), Path(folder), Path("B"), full=full)
-                    self.assertIn("not the light game asked for", said.getvalue())
-                    close.assert_called_once()
+                        game.session(COPIES, Path(folder), full=full)
+                    self.assertIn("not the game asked for", said.getvalue())
+                close.assert_called_once()  # after the player's own close too: a game gone is left alone
 
 
 if __name__ == "__main__":

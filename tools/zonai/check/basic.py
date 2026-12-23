@@ -7,7 +7,7 @@ import re
 from typing import TYPE_CHECKING
 
 from zonai.check.util import between
-from zonai.common import ICON_FONT, MODS
+from zonai.common import MODS
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -21,9 +21,12 @@ FAILURE = (
 FLIGHT_M = 20  # the free camera's flight: at least this far
 
 
+ICON_FONT = "Font/Font.Nin_NX_NVN.bfarc.zs"  # the button icon mod, among the session's RomFS mods (ps_prompts needs it)
+
+
 def basic_checks(text: str, out: Path, *, loaded: bool) -> dict[str, bool]:
     """The session: the old folder moved, the save loaded, every mod in, no failure."""
-    expected = [m for m in MODS if m != "ps_prompts" or ICON_FONT.is_file()]
+    expected = [m for m in MODS if m != "ps_prompts" or (out / "romfs-mods" / ICON_FONT).is_file()]
     libraries = len(list((out / "mods").glob("*.dylib")))
     n = len(expected)
     summary = f"[zonai] mods: {n} of {len(MODS)} in, {n} switched on, {libraries} libraries (started)"

@@ -10,19 +10,37 @@ import subprocess
 import time
 from typing import IO, TYPE_CHECKING
 
-from zonai.common import DATA, run, say
-from zonai.install import OLD_HOME, bow_icons, migrate, write_enums, write_gamedata, write_names, write_nodes
+from zonai.common import ROOT, run, say
+from zonai.install import OLD_HOME, migrate, write_enums, write_gamedata, write_icons, write_names, write_nodes
+from zonai.isolation import Copies, copy_in, folders, fresh, inherited, inputs, sealed, strays
 from zonai.light import FRAMES_LIMIT_S, LIGHT, hold, measure, rate_unproven, refuse, started_unproven
-from zonai.world import write_world
+from zonai.world import ROMFS, made_from, write_world
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 
-# ---- check: a scripted session (a copy of the newest save, the app's shader cache, the libraries injected) ----
-def prepare(app: Path, out: Path, build: Path, prompts: str | None, controls: str | None) -> None:
-    """The session's folder: settings, a copy of the profile, the start versions, the loader, the shader cache."""
-    shutil.rmtree(out, ignore_errors=True)
+# ---- check: a scripted session (a copy of a test save, the app's shader cache, the libraries injected) ----
+def read_out(app: Path, zonai: Path) -> None:
+    """The icons and map data of the app into the session, kept in build/check-data between sessions."""
+    romfs = app / ROMFS
+    have = ROOT / "build/check-data" / made_from(romfs)[:16]
+    have.mkdir(parents=True, exist_ok=True)
+    write_icons(have / "icons", romfs)
+    write_world(app, have)
+    write_world(app, zonai, have)
+    if (have / "icons").is_dir():
+        copy_in(have / "icons", zonai / "icons")
+
+
+def prepare(copies: Copies, out: Path, *, prompts: str | None = None, controls: str | None = None) -> None:
+    """The session's folder, all its own: settings, the save, the mods, the start versions, the loader, the cache.
+
+    Every input is a disposable copy, or the run ends here with nothing made (zonai.isolation).
+    """
+    inputs(copies, out)
+    app, save, build, romfs_mods = copies
+    fresh(out)
     (out / "settings/homebrew/store").mkdir(parents=True)  # totk-homebrew's layout: migrate() moves it
     (out / "settings/homebrew-mods.txt").write_text("none\n")
     (out / "settings" / MIGRATED_SLOT).write_text(MIGRATED_LINE)
@@ -33,14 +51,14 @@ def prepare(app: Path, out: Path, build: Path, prompts: str | None, controls: st
         (out / "settings/prompt-icons.txt").write_text(prompts + "\n")
     if controls:
         (out / "settings/controls.txt").write_text(controls.replace("\\n", "\n") + "\n")
-    shutil.copytree(DATA / "profile", out / "profile", symlinks=True)
+    copy_in(save, out / "save")
+    copy_in(romfs_mods, out / "romfs-mods")
     shutil.copytree(build / "mods", out / "mods")  # the start versions (keep writes here)
-    bow_icons()
     write_names(app, out / "settings/zonai/names.txt")
     write_nodes(app, out / "settings/zonai/nodes.txt")
     write_enums(app, out / "settings/zonai/enums.txt")
     write_gamedata(out / "settings/zonai/gamedata.txt")  # game.data's schema
-    write_world(app, out / "settings/zonai", DATA / "zonai")  # the installed one, when it is this app's
+    read_out(app, out / "settings/zonai")
     # its own copy of the loader: a build meanwhile never touches the running one
     shutil.copy2(build / "libzonai.dylib", out / "libzonai.dylib")
     root = app / "Contents/Resources/totk"
@@ -58,11 +76,8 @@ def session_env(out: Path, *, light: bool = True) -> dict[str, str]:
     if light:
         refuse(os.environ)
     env: dict[str, object] = {
-        **os.environ,
-        "TOTK_PROFILE_DIR": out / "profile",
-        "TOTK_SHADER_CACHE": out / "cache",
-        "TOTK_GAME_SLOT_DIR": DATA / "game-slot",
-        "TOTK_ROMFS_PROOF_DIR": DATA,
+        **inherited(os.environ),
+        **folders(out),
         "TOTK_SHARED_FONTS": "extracted/firmware/shared-fonts",
         "TOTK_INPUT_FILE": out / "input.txt",
         "TOTK_SHADER_CONTRIB": out / "contrib.txt",
@@ -76,8 +91,6 @@ def session_env(out: Path, *, light: bool = True) -> dict[str, str]:
         "TOTK_RENDER_RES": "1920x1080",
         "TOTK_OUTPUT_RES": "1920x1080",
         "TOTK_IGNORE_USER_INPUT": 1,
-        "TOTK_CONTROLS": out / "settings/controls.txt",
-        "TOTK_ROMFS_MODS": DATA / "mods/v143",
         "ZONAI_INPUT": out / "commands.txt",
         "ZONAI_LOG": out / "zonai.log",
         "DYLD_INSERT_LIBRARIES": out / "libzonai.dylib",
@@ -152,10 +165,12 @@ def start_game(
         hold(out / "settings")
     root = app / "Contents/Resources/totk"
     version = next(p.name for p in sorted((root / "rewritten").iterdir()) if p.is_dir())
+    env = {**session_env(out, light=light), **(extra or {})}
+    sealed(env, out)
     return subprocess.Popen(
         [root / "build/totk-native", f"rewritten/{version}", "boot"],
         cwd=root,
-        env={**session_env(out, light=light), **(extra or {})},
+        env=env,
         stdout=game_log,
         stderr=subprocess.STDOUT,
         start_new_session=True,
@@ -167,16 +182,16 @@ def start_game(
 RESEARCH_LIMITS = {"TOTK_SLOT_EXPECT_S": "10800", "TOTK_AGENT_IDLE_S": "1800"}
 
 
-def session(app: Path, out: Path, build: Path, mods: str | None = None, *, full: bool = False) -> None:
+def session(copies: Copies, out: Path, *, mods: str | None = None, full: bool = False) -> None:
     """A game for research that stays up until it closes: tools/zn on its socket, buttons with tools/zn pad.
 
     mods: only these libraries (comma-separated, e.g. "bow_fuse"; "" none), so their hooks leave trace stubs free.
-    full: as the player runs it; else light, and closed again when its log does not show so.
+    full: as the player runs it; else light. A game whose log does not show it isolated (and light) is closed again.
     """
     if not full:
         refuse(os.environ)  # before the folder is made anew
     out = out.resolve()
-    prepare(app, out, build, None, None)
+    prepare(copies, out)
     limits = dict(RESEARCH_LIMITS)
     if mods is not None:
         keep = {m for m in mods.split(",") if m}
@@ -184,24 +199,27 @@ def session(app: Path, out: Path, build: Path, mods: str | None = None, *, full:
             if lib.stem not in keep:
                 lib.unlink()
         limits["ZONAI_STUBS"] = "4096"  # the small space's stubs for traces (about 50 sites)
-    log = out / "game.log"
+    log, sock = out / "game.log", out / "settings/zonai/dev.sock"
     with log.open("w") as game_log:
-        proc = start_game(app, out, game_log, limits, light=not full)
-        if not wait_for_load(proc, log):
+        proc = start_game(copies.app, out, game_log, limits, light=not full)
+        try:
+            if not wait_for_load(proc, log):
+                say("the save did not load", 1)
+            text = log.read_text(encoding="utf-8", errors="replace")
+            wrong = strays(text, out) + ([] if full else started_unproven(text))
+            if not full and not wrong:
+                wrong = rate_unproven("", measure(lambda line: ask_socket(sock, line, FRAMES_LIMIT_S + 5)))
+            if wrong:
+                say(f"not the game asked for: {'; '.join(wrong)}", 1)
+            say(f"up: export ZONAI_SOCK={sock}; tools/zn pad zr+up 2 (buttons)")
+            layout = re.search(r"guest layout: (.*)", text)
+            say(
+                f"the game's memory: {layout.group(1) if layout else 'not logged'} (tools/zn find ... in <from> <size>)"
+            )
+            say(f'quit: printf "close\\n" >> {out / "input.txt"}')
+            proc.wait()
+        finally:  # a failed or interrupted session leaves no game behind
             close(proc, out)
-            say("the save did not load", 1)
-        sock = out / "settings/zonai/dev.sock"
-        wrong = [] if full else started_unproven(log.read_text(encoding="utf-8", errors="replace"))
-        if not full and not wrong:
-            wrong = rate_unproven("", measure(lambda line: ask_socket(sock, line, FRAMES_LIMIT_S + 5)))
-        if wrong:
-            close(proc, out)
-            say(f"not the light game asked for: {'; '.join(wrong)}", 1)
-        say(f"up: export ZONAI_SOCK={sock}; tools/zn pad zr+up 2 (buttons)")
-        layout = re.search(r"guest layout: (.*)", log.read_text(encoding="utf-8", errors="replace"))
-        say(f"the game's memory: {layout.group(1) if layout else 'not logged'} (tools/zn find ... in <from> <size>)")
-        say(f'quit: printf "close\\n" >> {out / "input.txt"}')
-        proc.wait()
 
 
 def ask_socket(path: Path, line: str, wait: float = 30) -> str:

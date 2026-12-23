@@ -5,13 +5,28 @@ from __future__ import annotations
 import datetime
 import os
 import shutil
+import subprocess
 import sys
 from typing import TYPE_CHECKING
 
 from zonai.bench import bench
 from zonai.check.run import check
-from zonai.common import DATA, LIB_HOME, LSREGISTER, MODS_HOME, RUNS, UPSTREAM, WORK, game_running, info, run, say
+from zonai.common import (
+    DATA,
+    LIB_HOME,
+    LSREGISTER,
+    MODS_HOME,
+    RUNS,
+    UPSTREAM,
+    WORK,
+    Result,
+    game_running,
+    info,
+    run,
+    say,
+)
 from zonai.install import install
+from zonai.isolation import Copies, test_save
 from zonai.light import refuse
 
 if TYPE_CHECKING:
@@ -65,11 +80,41 @@ def update_runtime(app: Path, runs: Path) -> bool:
         return run(python, UPSTREAM / "update_runtime.py", app, "--work", WORK, cwd=UPSTREAM, log=f).returncode == 0
 
 
-def update(app: Path, backups: Path, *, bench_too: bool, force: bool, no_install: bool) -> None:
+def check_copy(app: Path, save: Path, runs: Path) -> Result:
+    """The check on the updated app and the libraries as installed: on copies of them, never on the installation."""
+    copy, build = runs / "app" / app.name, runs / "build"
+    for folder in (copy.parent, build):
+        folder.mkdir()
+    run("cp", "-Rc", app, copy, check=True)
+    run("cp", "-Rc", MODS_HOME, build / "mods", check=True)
+    shutil.copy2(LIB_HOME, build / LIB_HOME.name)
+    mods = runs / "romfs-mods"
+    if (DATA / "mods/v143").is_dir():
+        run("cp", "-Rcp", DATA / "mods/v143", mods, check=True)
+    r = check(Copies(copy, save, build, mods if mods.is_dir() else None), runs / "check")
+    if r["passed"]:
+        shutil.rmtree(copy.parent)
+    return r
+
+
+def check_failed(app: Path, save: Path, runs: Path) -> str:
+    """The check's outcome on the updated app: "", or what failed (a check that is refused or cannot copy fails)."""
+    try:
+        r = check_copy(app, save, runs)
+    except (SystemExit, OSError, subprocess.CalledProcessError) as e:
+        return f"the check could not run ({e})"
+    if r["passed"]:
+        return ""
+    why = [k for k, v in r["checks"].items() if not v] + r.get("not_isolated", []) + r.get("not_light", [])
+    return f"the check failed: {', '.join(why)}"
+
+
+def update(app: Path, backups: Path, save: Path, *, bench_too: bool, force: bool, no_install: bool) -> None:
     """Upstream's latest into the app: backup, update, install, check (and bench); a failure puts the backup back."""
     name = datetime.datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
     runs, dest = RUNS / f"update-{name}", backups / f"update-{name}"
     refuse(os.environ)  # its check is light: known before anything of the app changes
+    test_save(save)
     runs.mkdir(parents=True)
     if game_running():
         say("a game is running: close it first", 1)
@@ -88,10 +133,9 @@ def update(app: Path, backups: Path, *, bench_too: bool, force: bool, no_install
     if not update_runtime(app, runs):
         restore(app, dest, runs, before, f"the app's update failed ({runs / 'update-app.log'})")
     install(app)
-    r = check(app, runs / "check", LIB_HOME.parent)
-    if not r["passed"]:
-        failed = [k for k, v in r["checks"].items() if not v] + r.get("not_light", [])
-        restore(app, dest, runs, before, "the check failed: " + ", ".join(failed))
+    failed = check_failed(app, save, runs)
+    if failed:
+        restore(app, dest, runs, before, failed)
     a_env: list[str] = []
     if had_lib and (dest / LIB_HOME.name).exists():
         a_env = [f"DYLD_INSERT_LIBRARIES={dest / LIB_HOME.name}", f"ZONAI_MODS={dest / 'mods'}"]

@@ -89,7 +89,7 @@ make test        # unit tests under the sanitizers
 make lint        # formats, clang-tidy, ruff and mypy, TypeScript, sizes, the docs (make dev-tools first)
 make docs        # the generated reference pages and types/game.d.ts
 make game-data   # the game's own lists (data/game) again from a copy of the app (APP=...), then make docs
-python3 tools/zn.py check --app <a copy of the app> --out <dir> --reload-test   # the live checks on a test copy
+python3 tools/zn.py check --app <a copy of the app> --save <a test save> --out <dir> --reload-test   # the live checks on a test copy
 ```
 
 [docs/contributing.md](docs/contributing.md) has the rest. TypeScript is compiled in the game by

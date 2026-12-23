@@ -112,11 +112,11 @@ is needed.
 ## The live check
 
 ```sh
-python3 tools/zn.py check --app <test copy of the app> --out <dir> [--reload-test | --only <phases>]
+python3 tools/zn.py check --app <test copy of the app> --save <test save> --out <dir> [--reload-test | --only <phases>]
 ```
 
 plays a scripted session with the libraries of `build/mods` on a copy of the app, in its own data folder under
-`<dir>` (a copy of your profile, its own settings, loader, names and shader cache), then judges it from the log:
+`<dir>` (a copy of the test save, its own profile, settings, loader, names and shader cache), then judges it from the log:
 every mod in, the free camera flying and letting go, a bow fused, the enums and offsets in the headers the game's
 own. `--reload-test` adds reloads while the camera flies, refused and unchanged libraries, unloads, keep / start /
 latest, the panel, the developer socket, the test libraries in `tests/mods` and scripts in `tests/scripts`, and the
