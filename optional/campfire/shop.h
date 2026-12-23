@@ -147,6 +147,7 @@ typedef struct {
     F(link_open, 0x45efd4, 0xd10203ff, ShopOpened, (uint64_t, uint64_t, int))             \
     F(unlock, 0x2bb7a70, 0x90006eb0, void, (uint64_t))                                    \
     F(refresh, 0x21807cc, 0xa9bb7bfd, void, (uint64_t))                                   \
+    F(total, 0x2121f78, 0xfc1e0fe8, void, (uint64_t, int, int))                           \
     F(select, 0xba3924, 0xf940440c, void, (uint64_t, uint64_t))                           \
     F(flag_set, 0x66de24, 0xd10103ff, void, (uint64_t, int, uint32_t))                    \
     F(cursor, 0x20c0750, 0xa9bc7bfd, void, (uint64_t, int *, int *))
@@ -435,6 +436,11 @@ static void shop_turn(uint64_t screen) {
         return;
     }
     shop_own.was_frame(screen);
+    if (game_u32(screen + SHOP_TYPE) == 0) {
+        /* "Total Price", in Rupees: the game shows it as A is pressed on goods. Off at once, as it sets its screen up
+           (OneShotHideShopMenuTotalNum is the same, fading) */
+        sg.total(game_u64(screen + SHOP_PANEL), 0, 1);
+    }
     if (atomic_exchange(&shop_due, 0)) {
         sg.refresh(screen);
         atomic_store(&shop_stale, 1);

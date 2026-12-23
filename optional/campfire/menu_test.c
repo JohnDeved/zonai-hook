@@ -1730,6 +1730,13 @@ static void n_tab(uint64_t p, int tab) {
 }
 
 static int links_made, links_cut, opened, closed_to_us, unlocks, refreshes_, turns;
+static int total_on; /* "Total Price", in Rupees: the game shows it as A is pressed on goods (seen: from the second
+                        trade on) */
+
+static void n_total(uint64_t part, int show, int at_once) {
+    assert(part == (uint64_t)(uintptr_t)&o_panel && !show && at_once && in_turn);
+    total_on = 0;
+}
 
 static int n_link_set(uint64_t link, uint64_t whom, int how) {
     assert(!how && (link == (uint64_t)(uintptr_t)&o_screen + 0x1e8 || link == (uint64_t)(uintptr_t)&o_list + 0x50));
@@ -1913,6 +1920,7 @@ static void natively(void) {
         .link_open = n_link_open,
         .unlock = n_unlock,
         .refresh = n_refresh,
+        .total = n_total,
         .cursor = n_cursor,
     };
     image_word(SHOP_VTABLE + (8 * SLOT_CURSOR), (uint64_t)(uintptr_t)n_moved, 8);
@@ -2026,6 +2034,10 @@ static void natively(void) {
         }
         slot2(SLOT_DECIDE, kind == SHOP_BUY ? 5 : 0x9001);
         assert(shop_frame() == SHOP_CHOSEN && shop_frame() == SHOP_NOTHING);
+        total_on = 1;
+        slot2(SLOT_FRAME, 0); /* no picture with it: gone in the same turn */
+        assert(total_on == (kind == SHOP_GEAR));
+        turns--;
         o_pad.b[8] = 2;
         assert(shop_frame() == SHOP_BACK);
         o_pad.b[8] = 0;
