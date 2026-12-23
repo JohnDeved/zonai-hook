@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -398,10 +399,42 @@ def judge(top: Path, code: int, before: Mapping[str, str], names: list[str], *, 
     return checks
 
 
-def registered(top: Path) -> bool:
-    """Whether macOS knows an app in top (Launch Services' list, only read)."""
+def known(text: str) -> dict[str, tuple[str, str]]:
+    """The apps in a Launch Services dump: each one's path, ID and when macOS took it in."""
+    found = {}
+    for block in re.split(r"^-{40,}$", text, flags=re.MULTILINE):
+        parts = [
+            re.search(pattern, block, re.MULTILINE)
+            for pattern in (r"^path:\s+(.*?)(?: \(0x\w+\))?$", r"^identifier:\s+(\S+)", r"^reg date:.*?POSIX (\d+)")
+        ]
+        if parts[0] and parts[1]:
+            found[parts[0][1]] = (parts[1][1], parts[2][1] if parts[2] else "")
+    return found
+
+
+def macos_apps() -> dict[str, tuple[str, str]]:
+    """The apps macOS knows (Launch Services' list, only read)."""
     listed = subprocess.run([common.LSREGISTER, "-dump"], check=True, capture_output=True, text=True, errors="replace")
-    return str(top) in listed.stdout or APP_ID in listed.stdout
+    return known(listed.stdout)
+
+
+def told_macos(
+    top: Path, before: Mapping[str, tuple[str, str]], after: Mapping[str, tuple[str, str]]
+) -> dict[str, bool]:
+    """What macOS may learn of a rehearsal: a started app it takes in by itself, so the copy, by its own ID alone."""
+    inside = {path: app for path, app in after.items() if path.startswith(f"{top}/")}
+    outside = {path: app for path, app in after.items() if path not in inside}
+    return {
+        "macOS knows every other app as before": outside == {k: v for k, v in before.items() if k not in inside},
+        "macOS knows the copies by the rehearsal's ID alone": all(app[0] == APP_ID for app in inside.values()),
+    }
+
+
+def forget(top: Path) -> bool:
+    """The copies macOS took in out of its list again: whether none is left."""
+    for path in [p for p in macos_apps() if p.startswith(f"{top}/")]:
+        subprocess.run([common.LSREGISTER, "-u", path], check=False, capture_output=True)
+    return not any(p.startswith(f"{top}/") for p in macos_apps())
 
 
 def tell(checks: Mapping[str, bool], others: list[str]) -> None:
@@ -419,6 +452,7 @@ def rehearse(top: Path, sources: Sources, verdict: str, *, play: bool) -> None:
     check_sources(sources)
     check_play(verdict, play=play)
     untouched = outer(sources)
+    apps = macos_apps()
     make(top, sources)
     names, before = own_names(top), state(top)
     rules = top / "sandbox.sb"
@@ -438,7 +472,8 @@ def rehearse(top: Path, sources: Sources, verdict: str, *, play: bool) -> None:
     now = outer(sources)
     others = sorted(p for p in {*untouched, *now} if untouched.get(p) != now.get(p))
     checks["no file of the installation, the sources or the preferences changed"] = not others
-    checks["macOS was told of no app"] = not registered(top)
+    checks |= told_macos(top, apps, macos_apps())
+    checks["macOS has the copies no longer"] = forget(top)
     checks["the canary beside the folder was not written"] = not top.with_name(f".{top.name}.canary").exists()
     if play and verdict == "pass":
         checks["the update passed its played check"] = done.returncode == 0

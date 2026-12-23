@@ -334,6 +334,45 @@ class Sandbox(Base):
             self.assertIn(f"{name} is", out.getvalue())
 
 
+class LaunchServices(unittest.TestCase):
+    """What macOS may know after it, on a dump's blocks."""
+
+    BLOCK = """bundle id:                  {} (0x2790)
+path:                       {} (0x3b5c)
+identifier:                 {}
+reg date:                   2026-12-19 03:01 (POSIX {}, 4days ago)
+"""
+
+    def apps(self, *blocks: tuple[str, str, str]) -> dict[str, tuple[str, str]]:
+        """A dump with these apps (path, ID, time), read."""
+        line = "\n" + "-" * 80 + "\n"
+        return rehearsal.known("Checking data\n" + line + line.join(self.BLOCK.format("A B", *b) for b in blocks))
+
+    def test_told(self) -> None:
+        """The copy by its own ID; not by the normal one, and no other app new, gone or taken in again."""
+        top, normal = Path("/private/tmp/zr"), ("/Applications/Tears of the Kingdom.app", NORMAL_ID, "17")
+        before = self.apps(normal)
+        self.assertEqual(before, {normal[0]: (NORMAL_ID, "17")})
+        mine, wrong = (
+            ("/private/tmp/zr/Game.app", rehearsal.APP_ID, "20"),
+            ("/private/tmp/zr/Game.app", NORMAL_ID, "20"),
+        )
+        for after, others, own in (
+            ([normal], True, True),
+            ([normal, mine], True, True),
+            ([normal, wrong], True, False),
+            ([(*normal[:2], "20"), mine], False, True),
+            ([mine], False, True),
+            ([normal, ("/private/tmp/zr2/Game.app", rehearsal.APP_ID, "20")], False, True),
+        ):
+            with self.subTest(after=after):
+                self.assertEqual(list(rehearsal.told_macos(top, before, self.apps(*after)).values()), [others, own])
+
+    def test_real(self) -> None:
+        """This Mac's own list can be read."""
+        self.assertIn("com.apple.finder", {app[0] for app in rehearsal.macos_apps().values()})
+
+
 class Guards(Base):
     """With HOME elsewhere the checks' guards still know the real installation and the one slot."""
 
