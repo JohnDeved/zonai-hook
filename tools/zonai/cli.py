@@ -15,8 +15,25 @@ from zonai.install import install
 from zonai.isolation import Copies
 from zonai.new import new
 from zonai.rehearsal import VERDICTS, Sources, inside, rehearse
+from zonai.reload import live_world, reload
 from zonai.update import update
-from zonai.world import live_world
+
+REHEARSE = "the update on clones in one new folder, in a sandbox; no game without --play"
+
+
+def rehearse_options(p: argparse.ArgumentParser) -> None:
+    """The options of rehearse."""
+    p.add_argument("--top", type=Path, required=True, help="the new folder (a short path)")
+    p.add_argument("--app", type=Path, required=True, help="a test copy of the app: cloned")
+    p.add_argument("--zonai", type=Path, required=True, help="an installed <data>/zonai or a copy: cloned")
+    p.add_argument("--save", type=Path, required=True, help="a test save's folder (slot_*): cloned")
+    p.add_argument("--upstream", type=Path, required=True, help="upstream's checkout: cloned, never written")
+    p.add_argument("--work", type=Path, required=True, help="the app's work folder: cloned, never written")
+    p.add_argument("--romfs-mods", type=Path, help="an installed <data>/mods/v143 or a copy: cloned (default: none)")
+    p.add_argument("--verdict", choices=VERDICTS, default="pass", help="how the stand-in for the check or install ends")
+    p.add_argument(
+        "--play", action="store_true", help="the runtime's build and the played check for real (starts a game)"
+    )
 
 
 def parser() -> argparse.ArgumentParser:
@@ -26,6 +43,7 @@ def parser() -> argparse.ArgumentParser:
     p = sub.add_parser("install")
     p.add_argument("--app", type=Path, default=APP)
     p.add_argument("--remove", action="store_true")
+    p.add_argument("--campfire", action="store_true", help="with the optional campfire (kept by every later install)")
     for name in ("check", "session"):  # a game on a test copy
         p = sub.add_parser(name)
         p.add_argument("--app", type=Path, required=True)
@@ -52,19 +70,11 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true")
     p.add_argument("--no-install", action="store_true")
     p.add_argument("--backups", type=Path, default=BACKUPS)
-    p = sub.add_parser("rehearse", help="the update on clones in one new folder, in a sandbox; no game without --play")
-    p.add_argument("--top", type=Path, required=True, help="the new folder (a short path)")
-    p.add_argument("--app", type=Path, required=True, help="a test copy of the app: cloned")
-    p.add_argument("--zonai", type=Path, required=True, help="an installed <data>/zonai or a copy: cloned")
-    p.add_argument("--save", type=Path, required=True, help="a test save's folder (slot_*): cloned")
-    p.add_argument("--upstream", type=Path, required=True, help="upstream's checkout: cloned, never written")
-    p.add_argument("--work", type=Path, required=True, help="the app's work folder: cloned, never written")
-    p.add_argument("--romfs-mods", type=Path, help="an installed <data>/mods/v143 or a copy: cloned (default: none)")
-    p.add_argument("--verdict", choices=VERDICTS, default="pass", help="how the stand-in for the check or install ends")
-    p.add_argument(
-        "--play", action="store_true", help="the runtime's build and the played check for real (starts a game)"
-    )
-    p = sub.add_parser("world")  # make reload's own step
+    rehearse_options(sub.add_parser("rehearse", help=REHEARSE))
+    p = sub.add_parser("reload")  # make reload
+    p.add_argument("--app", type=Path, default=APP)
+    p.add_argument("--force", action="store_true", help="the unchanged libraries too")
+    p = sub.add_parser("world")  # its last step alone
     p.add_argument("--app", type=Path, default=APP)
     p = sub.add_parser("new")
     p.add_argument("kind", choices=("mod", "script"))
@@ -94,6 +104,11 @@ def report(r: Result) -> None:
     say("passed" if r["passed"] else "FAILED", 0 if r["passed"] else 1)
 
 
+def live(a: argparse.Namespace) -> int:
+    """What goes into the running game: its exit status."""
+    return live_world(a.app) if a.cmd == "world" else reload(a.app, force=a.force)
+
+
 def main() -> None:
     """The command line (and the benchmark's child process)."""
     if sys.argv[1:2] == ["_bench_one"]:
@@ -104,11 +119,10 @@ def main() -> None:
         inside(Path(sys.argv[2]), sys.argv[3], play=sys.argv[4] == "play")
         return
     a = parser().parse_args()
+    if a.cmd in {"world", "reload"}:  # beside the running game
+        sys.exit(live(a))
     if a.cmd == "new":
         new(a.kind, a.name, a.scripts)
-        return
-    if a.cmd == "world":  # beside the running game
-        live_world(a.app)
         return
     if a.cmd == "rehearse":
         rehearse(a.top, Sources(a.app, a.zonai, a.save, a.upstream, a.work, a.romfs_mods), a.verdict, play=a.play)
@@ -116,7 +130,7 @@ def main() -> None:
     if a.cmd != "bench" and game_running():
         say("a game is running: close it first", 1)
     if a.cmd == "install":
-        install(a.app, remove=a.remove)
+        install(a.app, remove=a.remove, camp=a.campfire)
     elif a.cmd == "check":
         report(
             check(

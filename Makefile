@@ -47,10 +47,10 @@ game-data:
 enums:
 	python3.14 tools/gen/enums.py header
 # the running game: the libraries built, then swapped in as one batch (an unchanged one skipped; FORCE=1: all)
-# (then the SDK's map data, when it is missing or not this game's: made, and the SDK and the scripts loaded again)
+# (the SDK with the optional campfire when the running game's has it; then the SDK's map data, when it is missing or not
+# this game's: made, and the SDK and the scripts loaded again)
 reload: $(LIBS)
-	@tools/zn reload$(if $(FORCE),!) $(abspath $(LIBS))
-	@python3 tools/zn.py world
+	@python3 tools/zn.py reload$(if $(FORCE), --force)
 # ---- the game's main without the game (tools/zn's static commands; offsets are main's) ----
 APP ?= /Applications/Tears of the Kingdom.app
 MAIN := $(APP)/Contents/Resources/totk/rewritten/v143/main.patched.bin
@@ -120,6 +120,7 @@ test: $(TESTS)
 	python3 -B tests/isolation_test.py
 	python3 -B tests/checks_test.py
 	python3 -B tests/rehearsal_test.py
+	python3 -B tests/packaging_test.py
 $(OUT)/tests/%: tests/%.c $(wildcard src/hook/*) $(API) $(wildcard src/loader/dev/watchpoint.*) $(wildcard src/sdk/*) $(wildcard mods/*.[ch]) Makefile
 	@mkdir -p $(OUT)/tests
 	xcrun clang $(CFLAGS) -g $(SAN_$*) $< $(SRC_$*) -o $@

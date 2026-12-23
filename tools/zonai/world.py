@@ -1,24 +1,23 @@
-"""The map data behind the SDK's rail, place and item natives: made by itself, by whatever puts the SDK in.
+"""The map data behind the SDK's rail, place and item natives, and its quests: made by whatever puts the SDK in.
 
-rails.txt, places.txt and finds.txt, read by tools/gen/world.py (Python 3.14) out of the installed game, and world.json:
-what they were made from and what they were then. zn.py install (so update too) and make reload make them where they are
-missing, damaged, or of another game or reader; a session takes the installed ones. Made whole or not at all: what was
-there stays until the new ones are complete, and stays when they cannot be made.
+rails.txt, places.txt, finds.txt and quests.txt, read by tools/gen/world.py (Python 3.14) out of the installed game, and
+world.json: what they were made from and what they were then. zn.py install (so update too) and make reload make them
+where they are missing, damaged, or of another game or reader; a session takes the installed ones. Made whole or not at
+all: what was there stays until the new ones are complete, and stays when they cannot be made.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import os
 import shutil
 import sys
 import tempfile
 from pathlib import Path
 
-from zonai.common import DATA, ROOT, run, say
+from zonai.common import ROOT, run, say
 
-FILES, STAMP = ("rails.txt", "places.txt", "finds.txt"), "world.json"
+FILES, STAMP = ("rails.txt", "places.txt", "finds.txt", "quests.txt"), "world.json"
 ROMFS = "Contents/Resources/totk/extracted/v143/romfs"  # in the app (tools/re/romfs.py's)
 READERS = ("tools/gen/world.py", "tools/gen/catalogs.py", "tools/re/romfs.py")  # a change of theirs: made again
 PYTHONS = (  # beside the one that runs this and the PATH's: Homebrew's, python.org's
@@ -60,11 +59,11 @@ def reader_python() -> str | None:
 
 
 def read_game(romfs: Path, out: Path) -> str:
-    """The three files out of the game into a folder: "", or why not."""
+    """The files out of the game into a folder: "", or why not."""
     python = reader_python()
     if python is None:
         return NO_PYTHON
-    say("reading the game's map files (dragon routes, places, chests): a minute or two, only when they changed")
+    say("reading the game's map files (dragon routes, places, chests, quests): a minute or two, only when they changed")
     # nice: with make reload the game is running beside it
     r = run("nice", python, ROOT / READERS[0], out, "--romfs", romfs, quiet=True)
     if r.returncode:
@@ -100,14 +99,7 @@ def write_world(app: Path, home: Path, have: Path | None = None) -> bool:
         made, why = False, str(e)
     if why:
         kept = all((home / name).is_file() for name in FILES)
-        left = "the ones from before stay" if kept else "game.rail, game.place and game.item answer nothing"
-        say(f"no new map data (dragon routes, places, chests): {why}")
+        left = "the ones from before stay" if kept else "game.rail, game.place, game.item and the quests answer nothing"
+        say(f"no new map data (dragon routes, places, chests, quests): {why}")
         say(f"  {left}; with that put right, the same command again makes it")
     return made
-
-
-def live_world(app: Path) -> None:
-    """The same beside the running game (make reload); then the SDK, which reads it at its start, and the scripts."""
-    sock = os.environ.get("ZONAI_SOCK")  # as tools/zn has it: a session's, else the installed game's
-    if write_world(app, Path(sock).parent if sock else DATA / "zonai"):
-        run(ROOT / "tools/zn", "reload!", *(ROOT / "build/mods" / f"{lib}.dylib" for lib in ("sdk", "scripts")))

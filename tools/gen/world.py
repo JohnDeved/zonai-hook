@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "re"))
 import romfs
 from catalogs import CHALLENGES, ITEMS, LOCATIONS, messages, table
+from catalogs import quests as quest_lines
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -201,7 +202,12 @@ def main() -> None:
     items = list(table(rom, ITEMS))
     prices = {str(r.get("__RowId")): int(r.get("BuyingPrice") or 0) for r in items}
     rails, places, found = read(rom, prices, quest_givers(rom))
-    files = {"rails.txt": rails, "places.txt": place_lines(rom, places), "finds.txt": [*found, *ranks(items)]}
+    files = {
+        "rails.txt": rails,
+        "places.txt": place_lines(rom, places),
+        "finds.txt": [*found, *ranks(items)],
+        "quests.txt": quest_lines(rom, messages(rom)),
+    }
     for name, lines in files.items():
         whole = out / (name + ".new")
         whole.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")

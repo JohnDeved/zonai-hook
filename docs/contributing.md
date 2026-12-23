@@ -136,7 +136,7 @@ the test copy: [install](install.md#the-test-copy).
 | `data/game/*.txt`: the game's script nodes, enums, game data schema, actors, items, messages, locations | `make game-data` (`tools/gen/game.py`), from a copy of the game app (`APP=`) | yes: the references and typings come from them |
 | `docs/reference/nodes`, `gamedata`, `messages`, `enums.md`, `actors.md`, `items.md`, `locations.md`; `types/game.d.ts` | `make docs` (`tools/gen/gamedocs.py`, `tools/gen/docs.py`), from `data/game` | yes: `make lint` fails while one is not current |
 | `include/zonai/game_enums.h` | `make enums` (`tools/gen/enums.py header`), from `data/enums.txt` and the game's main | yes; not edited by hand: `zn.py check` and `install` compare it with the game |
-| `rails.txt`, `places.txt`, `finds.txt`, `world.json` | `zn.py install`, `make reload` (into `<data>/zonai`, `tools/gen/world.py` over the installed game's map files) | no |
+| `rails.txt`, `places.txt`, `finds.txt`, `quests.txt`, `world.json` | `zn.py install`, `make reload` (into `<data>/zonai`, `tools/gen/world.py` over the installed game's map files) | no |
 | `game.d.ts`, `tsconfig.json` beside the scripts | `zn.py install` (into `<data>/zonai/scripts`, from the installed app's lists) | no |
 | `third_party/sucrase/sucrase.min.js` | `tools/vendor-sucrase.sh [version]` (npm and esbuild in a temporary folder) | yes |
 

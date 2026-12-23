@@ -9,7 +9,7 @@ how they are used together: [the RE workflow](../docs/re/workflow.md).
 | File | What it does |
 | --- | --- |
 | `zn` | `tools/zn <command>`: a request to the running game's socket (`<data>/zonai/dev.sock`, `ZONAI_SOCK`), and the static commands on `main.patched.bin` (`strings`, `xref --static`, `callers`, `func`, `scan --static`, `dis --static`, `funcs`, `diff`, `decomp`, `name`, `romfs`) |
-| `zn.py` | `tools/zn.py <command>` (`install`, `check`, `session`, `update`, `rehearse`, `bench`, `new`, `world`): runs `zonai/cli.py` |
+| `zn.py` | `tools/zn.py <command>` (`install`, `check`, `session`, `update`, `reload`, `rehearse`, `bench`, `new`, `world`): runs `zonai/cli.py` |
 | `build.ts` | what is made from the repository's TypeScript (`npm run build`): `src/scripts/prelude.inc` from `prelude.ts`, the example scripts as plain JavaScript in `build/scripts`; `--check`: whether `prelude.inc` is current |
 | `vendor-sucrase.sh` | `third_party/sucrase/sucrase.min.js` made again from npm (Sucrase bundled for JavaScriptCore by esbuild), with its licenses; for whoever updates it |
 | `requirements-dev.txt` | the Python tools `make dev-tools` puts in `.venv`: ruff, mypy, vulture, lizard |
@@ -25,6 +25,8 @@ how they are used together: [the RE workflow](../docs/re/workflow.md).
 | `zonai/world.py` | the map data (`rails.txt`, `places.txt`, `finds.txt`, `world.json`: what they were made from) for `install`, the sessions and `make reload` (`zn.py world`): made where it is missing, damaged or out of date, whole or not at all |
 | `zonai/game.py` | a game on a copy of the save: its folder, environment, input and socket; `session` |
 | `zonai/rehearsal.py` | `zn.py rehearse`: `update` on clones in one new folder, in a macOS sandbox that lets it write there alone; what it refuses, and the checks on what it left |
+| `zonai/campfire.py` | the optional campfire in an installation: its SDK built, its names, its files made (`optional/campfire/gen/place.py`), put in place and known again |
+| `zonai/reload.py` | `zn.py reload` (`make reload`): what was built into the running game, the SDK with the campfire when the game has it, then new map data |
 | `zonai/isolation.py` | a check's or session's game kept off the installation: only disposable copies taken, its folders and environment, its proof from the log and the installation's files |
 | `zonai/light.py` | the light game of `check` and `session` (640x360, 30 fps, silent): its environment and frame lock, what it refuses, and its proof from the game's log and frames |
 | `zonai/update.py` | `update`: upstream's latest into the app, backed up, installed and checked (and benchmarked), the backup put back on a failure |

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 from unittest import mock
 
-from zonai import common, install, isolation, update
+from zonai import campfire, common, install, isolation, update, world
 from zonai.check.fixture import choose
 from zonai.check.run import QUICK
 from zonai.common import ROOT, game_running, info, run, say
@@ -333,12 +333,13 @@ def outer(sources: Sources) -> dict[str, tuple[int, ...]]:
 
 def judge(top: Path, code: int, before: Mapping[str, str], names: list[str], *, passes: bool | None) -> dict[str, bool]:
     """The checks on what the update left (passes None: with --play, as its own exit says)."""
-    after, app = state(top), top / "Game.app"
+    after, app, data = state(top), top / "Game.app", top / "home" / isolation_data()
     good = code == 0 if passes is None else passes
     checks = {
         "the update ended as asked": passes is None or code == (0 if passes else 1),
         "the optional libraries' names are there, as they were": own_names(top) == names,
         "the campfire is in the SDK as before, or as before not": before["campfire"] == after["campfire"],
+        "the quests are there": (data / "zonai/quests.txt").is_file(),
         "the app's signature is whole": run("codesign", "--verify", "--strict", app, quiet=True).returncode == 0,
         "the app's ID is the rehearsal's": info(app).get("CFBundleIdentifier") == APP_ID,
     }
@@ -348,6 +349,11 @@ def judge(top: Path, code: int, before: Mapping[str, str], names: list[str], *, 
         return checks
     main = run("git", "-C", top / "upstream", "rev-parse", "origin/main", quiet=True, check=True).stdout.strip()
     loader = (info(app).get("LSEnvironment") or {}).get("DYLD_INSERT_LIBRARIES")
+    if after["campfire"] == "True":
+        checks["the campfire's files are whole, listed and of this game"] = campfire.current(app, data)
+    checks["the quests and the map data are whole and of this game"] = world.current(
+        data / "zonai", world.made_from(app / world.ROMFS)
+    )
     checks["upstream's newest"] = after["upstream"] == main
     checks["the app loads the clone's loader"] = loader == str(top / "home" / isolation_data() / "zonai/libzonai.dylib")
     return checks
@@ -357,6 +363,14 @@ def registered(top: Path) -> bool:
     """Whether macOS knows an app in top (Launch Services' list, only read)."""
     listed = subprocess.run([common.LSREGISTER, "-dump"], check=True, capture_output=True, text=True, errors="replace")
     return str(top) in listed.stdout or APP_ID in listed.stdout
+
+
+def tell(checks: Mapping[str, bool], others: list[str]) -> None:
+    """The checks, and what else changed, on stdout."""
+    for k, v in checks.items():
+        print(f"{'ok  ' if v else 'FAIL'} {k}")
+    for p in others[:20]:
+        print(f"changed: {p}")
 
 
 def rehearse(top: Path, sources: Sources, verdict: str, *, play: bool) -> None:
@@ -388,10 +402,7 @@ def rehearse(top: Path, sources: Sources, verdict: str, *, play: bool) -> None:
     checks["the canary beside the folder was not written"] = not top.with_name(f".{top.name}.canary").exists()
     if play:
         checks["the update passed its played check"] = done.returncode == 0
-    for k, v in checks.items():
-        print(f"{'ok  ' if v else 'FAIL'} {k}")
-    for p in others[:20]:
-        print(f"changed: {p}")
+    tell(checks, others)
     passed = all(checks.values())
     result = {"passed": passed, "verdict": verdict, "play": play, "exit": done.returncode, "checks": checks}
     (top / "rehearsal.json").write_text(json.dumps({**result, "names": names, "changed": others}, indent=1) + "\n")

@@ -20,7 +20,7 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tools"))
-from zonai import game, install, update, world  # noqa: E402  (the package is found by the line above)
+from zonai import campfire, game, install, reload, update, world  # noqa: E402  (the package is found by the line above)
 
 READER = """import argparse, pathlib
 ap = argparse.ArgumentParser()
@@ -35,6 +35,7 @@ if text == "broken":
     raise SystemExit("romfs: not a SARC pack")
 (a.out / "places.txt").write_text(f"places {text}\\n")
 (a.out / "finds.txt").write_text(f"finds {text}\\n")
+(a.out / "quests.txt").write_text(f"quests {text}\\n")
 """
 
 
@@ -88,9 +89,14 @@ class WorldTest(unittest.TestCase):
             mock.patch.multiple(
                 world,
                 ROOT=self.root,
-                DATA=self.data,
                 reader_python=lambda: sys.executable,
-                run=lambda *a, **o: self.live.append(a) if a[0] == zn else real(*a, **o),
+                run=real,
+            ),
+            mock.patch.multiple(
+                reload,
+                ROOT=self.root,
+                DATA=self.data,
+                run=lambda *a, **_o: self.live.append(a) or ok() if a[0] == zn else real(*a),
             ),
         ]
         for change in changes:
@@ -402,8 +408,8 @@ class WorldTest(unittest.TestCase):
         self.home.mkdir(parents=True)
         with mock.patch.dict(os.environ), contextlib.redirect_stdout(io.StringIO()):
             os.environ.pop("ZONAI_SOCK", None)
-            world.live_world(self.app)
-            world.live_world(self.app)
+            reload.live_world(self.app, self.root / "build/mods/sdk.dylib")
+            reload.live_world(self.app, self.root / "build/mods/sdk.dylib")
             self.whole("one")
             mods = self.root / "build/mods"
             self.assertEqual(
@@ -411,7 +417,7 @@ class WorldTest(unittest.TestCase):
             )
             session = self.top / "session/settings/zonai"
             os.environ["ZONAI_SOCK"] = str(session / "dev.sock")
-            world.live_world(self.app)
+            reload.live_world(self.app, self.root / "build/mods/sdk.dylib")
         self.assertTrue(world.current(session, world.made_from(self.romfs)))
         self.assertEqual(len(self.live), 2)
 

@@ -20,7 +20,7 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tools"))
-from zonai import cli, common, install, isolation, rehearsal, update  # noqa: E402  (the package is found by the line above)
+from zonai import cli, common, isolation, rehearsal, update  # noqa: E402  (the package is found by the line above)
 from zonai.check import basic  # noqa: E402
 
 NORMAL_ID = "org.macnativegames.totk"
@@ -350,30 +350,6 @@ class Optional(Base):
         ):
             with self.subTest(sdk=sdk, said=said, one=one):
                 self.assertEqual(self.whole(n + 1 + one, of + 1 + one, there + said, sdk=sdk), ok)
-
-    def test_campfire_kept(self) -> None:
-        """An install over an SDK with the campfire builds and places that one; over another, the ordinary; or it ends."""
-        root, mods = self.base / "checkout", self.data / "zonai/mods"
-        for name in ("sdk", "bow"):
-            write(root / f"build/mods/{name}.dylib", "ordinary")
-        made = root / "build/campfire/mods/sdk.dylib"
-        code, builds = 0, []
-
-        def run(*args: object, **_options: object) -> subprocess.CompletedProcess[str]:
-            builds.append(args)
-            write(made, common.CAMPFIRE.decode() if code == 0 else "ordinary")
-            return subprocess.CompletedProcess([], 0)
-
-        with mock.patch.multiple(install, ROOT=root, MODS_HOME=mods, run=run):
-            write(mods / "sdk.dylib", "ordinary")
-            self.assertEqual([f.parent.parent.name for f in install.built_libraries()], ["build", "build"])
-            self.assertEqual(builds, [])
-            write(mods / "sdk.dylib", common.CAMPFIRE.decode())
-            self.assertEqual(install.built_libraries(), [root / "build/mods/bow.dylib", made])
-            self.assertIn("campfire-sdk", builds[0])
-            code = 1
-            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
-                install.built_libraries()
 
     def test_names(self) -> None:
         """The check's copy has the installation's names.txt, for the optional libraries' own."""

@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from zonai import campfire
 from zonai.bench import bench
 from zonai.check.fixture import choose
 from zonai.check.run import QUICK, check
@@ -26,6 +27,7 @@ from zonai.common import (
     run,
     say,
 )
+from zonai.game import OPTIONAL
 from zonai.install import OLD_HOME, OLD_SETTINGS, install, place
 from zonai.isolation import Copies, test_save
 from zonai.light import refuse
@@ -92,6 +94,8 @@ def restore_written(dest: Path) -> None:
     was = dest / "TOTK-data"
     for name in WRITTEN:
         put_back(was / "zonai" / name, DATA / "zonai" / name)
+    for name in campfire.written(was, DATA):
+        put_back(was / name, DATA / name)
     if (was / OLD_HOME).is_dir():
         for name in (OLD_HOME, "zonai", *OLD_SETTINGS, *(s.replace(OLD_HOME, "zonai") for s in OLD_SETTINGS)):
             put_back(was / name, DATA / name)
@@ -135,9 +139,9 @@ def check_copy(app: Path, save: Path, runs: Path) -> Result:
     run("cp", "-Rc", app, copy, check=True)
     run("cp", "-Rc", MODS_HOME, build / "mods", check=True)
     shutil.copy2(LIB_HOME, build / LIB_HOME.name)
-    names = DATA / "zonai/names.txt"  # with the optional libraries' own, which are among the mods
-    if names.is_file():
-        shutil.copy2(names, build / names.name)
+    for name in OPTIONAL:
+        if (DATA / "zonai" / name).is_file():
+            shutil.copy2(DATA / "zonai" / name, build / name)
     mods = runs / "romfs-mods"
     if (DATA / "mods/v143").is_dir():
         run("cp", "-Rcp", DATA / "mods/v143", mods, check=True)

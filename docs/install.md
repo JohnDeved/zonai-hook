@@ -93,7 +93,7 @@ The install never changes the game's own files beyond `Info.plist` and the signa
 ### The map data
 
 The dragons' routes, the named places and what chests and stands hold (`game.rail`, `game.place`, `game.item`) come from
-the map files of your own installed game. There is nothing to export: `zn.py install`, `zn.py update` and `make reload`
+the map files of your own installed game. The quests' list (`quests.txt`) is read with them. There is nothing to export: `zn.py install`, `zn.py update` and `make reload`
 look at `<data>/zonai/rails.txt`, `places.txt` and `finds.txt` each time, and make them again, in a minute or two, only
 when one is missing or damaged, or when the game's files or their reader (`tools/gen/world.py`) are others than they were
 made from (`world.json` beside them says which). A `check` or `session` copies the installed ones.
@@ -134,6 +134,14 @@ With the game running, `make reload` swaps the changed libraries in at once, for
 ([concepts](concepts.md#start-versions-and-builds-from-elsewhere)), and makes [the map data](#the-map-data) when the new
 source needs it. To make them the start versions, and to get a new loader (the loader itself is never reloaded), close
 the game and install again:
+
+`make reload` asks the running game first. When its SDK has the optional campfire, it builds and loads the SDK with it;
+when no game answers, or that SDK does not build, nothing is loaded.
+
+`zn.py install --campfire` also puts in the optional [campfire](../optional/campfire/README.md): its SDK, its places' names
+and its 20 files among the RomFS mods (`<data>/mods/v143`), made from your own game with Python 3.14. Other mods' changes
+in the same files stay, and `<data>/zonai/romfs/originals` keeps each file as it was. When they cannot be made the
+install ends before it changes anything. A later install or update keeps the campfire without the option.
 
 ```sh
 python3 tools/zn.py install

@@ -20,6 +20,11 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+# an installation's own data for its optional libraries, beside a build made of it (update's check): their places'
+# names, what entity_source was found to be true of this game
+OPTIONAL = ("names.txt", "entity_source.txt")
+
+
 # ---- check: a scripted session (a copy of a test save, the app's shader cache, the libraries injected) ----
 def read_out(app: Path, zonai: Path) -> None:
     """The icons and map data of the app into the session, kept in build/check-data between sessions."""
@@ -54,8 +59,9 @@ def prepare(copies: Copies, out: Path, *, prompts: str | None = None, controls: 
     copy_in(save, out / "save")
     copy_in(romfs_mods, out / "romfs-mods")
     shutil.copytree(build / "mods", out / "mods")  # the start versions (keep writes here)
-    if (build / "names.txt").is_file():  # an installation's (update): what its optional libraries added is kept
-        shutil.copy2(build / "names.txt", out / "settings/zonai/names.txt")
+    for name in OPTIONAL:
+        if (build / name).is_file():
+            shutil.copy2(build / name, out / "settings/zonai" / name)
     write_names(app, out / "settings/zonai/names.txt")
     write_nodes(app, out / "settings/zonai/nodes.txt")
     write_enums(app, out / "settings/zonai/enums.txt")

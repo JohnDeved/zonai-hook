@@ -3,7 +3,7 @@ r"""Install, check, benchmark and update Zonai Hook: its loader and mod librarie
 The running game itself: make reload and tools/zn (the loader's developer socket); the player: the Zonai Hook panel
 (key 9) and menu.
 
-  install [--app A] [--remove]   build; the loader and all libraries into <data>/zonai (the start versions:
+  install [--app A] [--campfire] [--remove]   build; the loader and all libraries into <data>/zonai (the start versions:
                                  zonai/mods/<lib>.dylib), the loader in the app's Info.plist
   check --app A --out DIR [--build DIR] [--prompts playstation] [--controls "south = a\neast = b"] [--reload-test]
                                  a scripted session with the libraries: every mod in, the free camera flying (and back),

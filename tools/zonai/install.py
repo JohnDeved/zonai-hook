@@ -7,14 +7,17 @@ import re
 import shutil
 import sys
 import tarfile
+import tempfile
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from zonai import campfire
 from zonai.common import DATA, LIB_HOME, LSREGISTER, MODS_HOME, ROOT, TEXT_END, has_campfire, main_binary, run, say
 from zonai.world import write_world
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from collections.abc import Sequence
 
 
 # ---- install ----
@@ -77,10 +80,10 @@ def own_names(dest: Path, ours: set[str]) -> list[str]:
     return [line for line in lines if (m := re.match(r"main\+0x[0-9a-f]+ (\S+)", line)) and m.group(1) not in ours]
 
 
-def write_names(app: Path, dest: Path) -> None:
+def write_names(app: Path, dest: Path, more: Sequence[str] = ()) -> None:
     """data/names.txt for the loader's sym: each code entry with its word in this game's main (checked at load).
 
-    What an optional library's names.txt added to the installed one stays, at the end.
+    What an optional library's names.txt added to the installed one stays, at the end; more: such lines, where missing.
     """
     code = main_binary(app).read_bytes()
     lines = ["# data/names.txt as zn.py wrote it: main+0x<offset> <name> [<the word there in this game's main>]"]
@@ -92,7 +95,9 @@ def write_names(app: Path, dest: Path) -> None:
             word = f" {int.from_bytes(code[off : off + 4], 'little'):#010x}" if off < TEXT_END else ""
             lines.append(f"main+{off:#x} {m.group(2)}{word}")
             ours.add(m.group(2))
-    if own := own_names(dest, ours):
+    own = own_names(dest, ours)
+    there = ours | {line.split()[1] for line in own}
+    if own := [*own, *(line for line in more if line.split()[1] not in there)]:
         lines += ["# not in data/names.txt: kept from before", *own]
     dest.parent.mkdir(parents=True, exist_ok=True)
     new = dest.with_suffix(".new")
@@ -176,33 +181,35 @@ def migrate(data: Path) -> bool:
     return True
 
 
-def built_libraries() -> list[Path]:
-    """What make built; when the installed SDK has the campfire in it, this checkout's build with it in its place."""
-    libraries = sorted((ROOT / "build/mods").glob("*.dylib"))
-    if not has_campfire(MODS_HOME / "sdk.dylib"):
-        return libraries
-    files = ("-f", "Makefile", "-f", "optional/campfire/build.mk", "OUT=build/campfire")
-    sdk = ROOT / "build/campfire/mods/sdk.dylib"
-    if run("make", *files, "campfire-sdk", cwd=ROOT).returncode or not has_campfire(sdk):
-        say("the SDK with the campfire does not build", 1)
-    return [sdk if f.name == sdk.name else f for f in libraries]
+def built_libraries(*, camp: bool) -> list[Path]:
+    """What make built; with the campfire, this checkout's SDK with it in the ordinary one's place."""
+    sdk = campfire.build_sdk() if camp else ROOT / "build/mods/sdk.dylib"
+    return [sdk if f.name == sdk.name else f for f in sorted((ROOT / "build/mods").glob("*.dylib"))]
 
 
-def install(app: Path, *, remove: bool = False) -> None:
-    """The loader and every library as the start versions, the loader in the app's Info.plist (remove: out)."""
+def install(app: Path, *, remove: bool = False, camp: bool = False) -> None:
+    """The loader and every library as the start versions, the loader in the app's Info.plist (remove: out).
+
+    camp: with the optional campfire, its files among the RomFS mods; an installation that has it keeps it anyway.
+    """
     if remove:
         set_lib(app, None)
         say(f"{app}: the library is out")
         return
+    camp = camp or has_campfire(MODS_HOME / "sdk.dylib")
     if run("make", cwd=ROOT).returncode:
         say("the library does not build", 1)
-    libraries = built_libraries()
-    migrate(DATA)
-    place(ROOT / "build/libzonai.dylib", LIB_HOME)
+    libraries = built_libraries(camp=camp)
+    with tempfile.TemporaryDirectory(prefix="zonai-campfire-") as folder:
+        new = Path(folder) / "new"
+        made = campfire.make(app, DATA, new) if camp else []  # it ends here, with nothing changed, when it cannot
+        migrate(DATA)
+        place(ROOT / "build/libzonai.dylib", LIB_HOME)
+        campfire.put(app, DATA, new, made)
     for f in libraries:
         place(f, MODS_HOME / f.name)
     bow_icons()
-    write_names(app, DATA / "zonai/names.txt")
+    write_names(app, DATA / "zonai/names.txt", campfire.names() if camp else [])
     write_nodes(app, DATA / "zonai/nodes.txt")
     write_gamedata(DATA / "zonai/gamedata.txt")
     write_world(app, DATA / "zonai")

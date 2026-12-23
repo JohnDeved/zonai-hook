@@ -7,7 +7,7 @@ make -f Makefile -f optional/campfire/build.mk OUT=build/campfire campfire-test 
 python3.14 -B optional/campfire/gen/campfire_ui.py "$DISPOSABLE_ROMFS" "$NEW_OVERLAY"
 ```
 
-Use a new empty scratch parent for the new overlay directory. Its event and messages are generated locally from the owner's game. Keep the generated files private. Use the matched 1.4.3 names table with the entries from names.txt and g_pouch_mgr. Never load the old standalone campfire library alongside this SDK. Use a fresh disposable profile, the exclusive game slot and separate overlay, loader, SDK, proof, cache, settings, input and socket. No installer or hot swap is included.
+Use a new empty scratch parent for the new overlay directory. Its event and messages are generated locally from the owner's game. Keep the generated files private. Use the matched 1.4.3 names table with the entries from names.txt and g_pouch_mgr. Never load the old standalone campfire library alongside this SDK. Use a fresh disposable profile, the exclusive game slot and separate overlay, loader, SDK, proof, cache, settings, input and socket. In an installation `tools/zn.py install --campfire` does all of it (`gen/place.py`, over what other mods have there), later installs and updates keep it, and `make reload` loads this SDK when the running game has it.
 
 `durability.txt` must be in the data folder: without it only equipped items can be repaired. No hook beyond the prompt's is needed.
 
