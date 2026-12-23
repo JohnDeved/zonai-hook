@@ -118,7 +118,9 @@ def derive(m: Main) -> dict[str, int]:
     later = {i: min([x for x in [*own.values(), *called] if x > s], default=s + 0x800) for i, s in own.items()}
     decide = only("A", [i for i, s in own.items() if any(s <= a < later[i] for a in m.calls[ask])])
     coins = [m.d.index(x) + 1 for x in (b"\0CaveMasterMedal\0", b"\0MinusRupee_00\0")]  # only the details' painter has
-    draws = [only("the prices drawn", [at for at, to, _ in m.forms if to == c and abs(at - user) < 0x8000]) for c in coins]
+    draws = [
+        only("the prices drawn", [at for at, to, _ in m.forms if to == c and abs(at - user) < 0x8000]) for c in coins
+    ]
     details = max(f for f in near if f < min(draws) and any(own[i] <= a < later[i] for i in own for a in m.calls[f]))
     cursor = only("the cursor", [i for i, s in own.items() if any(s <= a < later[i] for a in m.calls[details])])
     ore = m.d.index(b"\0Item_Ore_L\0") + 1  # drawn by the details, and by the screen's frame for its total

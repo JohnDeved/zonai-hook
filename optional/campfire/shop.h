@@ -44,14 +44,15 @@ typedef struct {
     int (*input_done)(void);                  /* that took effect */
     int (*back)(void);                        /* B, this frame */
     int (*cursor)(int *category, int *index); /* the grid's cursor: a place in the pouch */
-    int (*fine)(void);                        /* 0: the game may not read the goods, the screen must go */
-    int (*dial)(int most);                    /* the next talk asks for a number, 1 to most */
-    int (*dialled)(int *n);                   /* the number the last talk was left with */
-    void (*refresh)(void);                    /* the list or grid read again */
-    int (*close)(void);                       /* our entries taken out, asked to close */
-    int (*gone)(void);                        /* closed and unloaded, the game's own values back */
-    void (*let_go)(void);                     /* it never went: the camera and the game's own values back */
-    void (*undress)(void);                    /* our entries taken out at once */
+    int (*filled)(void);    /* what can be chosen is laid out: the list's own goods; the grid at once */
+    int (*fine)(void);      /* 0: the game may not read the goods, the screen must go */
+    int (*dial)(int most);  /* the next talk asks for a number, 1 to most */
+    int (*dialled)(int *n); /* the number the last talk was left with */
+    void (*refresh)(void);  /* the list or grid read again */
+    int (*close)(void);     /* our entries taken out, asked to close */
+    int (*gone)(void);      /* closed and unloaded, the game's own values back */
+    void (*let_go)(void);   /* it never went: the camera and the game's own values back */
+    void (*undress)(void);  /* our entries taken out at once */
 } ShopOps;
 
 /* what the details show of the gear under the cursor: as menu.c read it (published whole) */
@@ -64,8 +65,8 @@ typedef struct {
 
 static ShopView shop_views[2];
 static _Atomic int shop_view_at;
-static _Atomic int shop_pressed, shop_listening, shop_refused, shop_due,
-    shop_stale; /* stale: the details show older numbers */
+static _Atomic int shop_pressed, shop_listening, shop_refused, shop_due, shop_stale,
+    shop_filled; /* stale: the details show older numbers */
 
 /* the view to fill; then published whole */
 static ShopView *shop_view_next(void) {
@@ -104,6 +105,7 @@ enum {
     SHOP_PANEL = 0x1d8,
     SHOP_OWNER = 0x1e8, /* the link to who sells; the list's own at +0x50 */
     LIST_OWNER = 0x50,
+    LIST_ROWS = 0x48,
     SHOP_CURRENCY = 0x204,
     SHOP_TYPE = 0x200, /* 0 Buy, 3 Scrap */
     SHOP_MOVED = 0x300,
@@ -145,6 +147,7 @@ typedef struct {
     F(link_open, 0x45efd4, 0xd10203ff, ShopOpened, (uint64_t, uint64_t, int))             \
     F(unlock, 0x2bb7a70, 0x90006eb0, void, (uint64_t))                                    \
     F(refresh, 0x21807cc, 0xa9bb7bfd, void, (uint64_t))                                   \
+    F(select, 0xba3924, 0xf940440c, void, (uint64_t, uint64_t))                           \
     F(flag_set, 0x66de24, 0xd10103ff, void, (uint64_t, int, uint32_t))                    \
     F(cursor, 0x20c0750, 0xa9bc7bfd, void, (uint64_t, int *, int *))
 #define SHOP_FIELD(name, at, word, ret, args) ret(*name) args;
@@ -402,6 +405,27 @@ static void shop_setup(uint64_t screen) {
     sg.panel_mode(game_u64(screen + SHOP_PANEL), 2);
 }
 
+/* a goods' or a payment's name is this */
+static int goods_named(uint64_t at, const char *name) {
+    char have[SDK_NAME];
+    return at && game_cstr(at, have, sizeof have) && !strcmp(have, name);
+}
+
+/* The list's first row, laid out and holding exactly what craft.h trades: its button, else 0. A list still being laid
+   out, hidden or with other goods has none, and is never the player's. */
+static uint64_t shop_row(uint64_t screen) {
+    const uint64_t list = game_u64(screen + SHOP_LIST);
+    const uint64_t rows = list ? game_u64(list + LIST_ROWS) : 0;
+    const uint64_t row = rows && game_u32(rows + 0x58) ? game_u64(game_u64(rows + 0x60)) : 0;
+    const uint64_t button =
+        row && game_u32(row + 0x20) && game_u32(row + 0x38) == 0 ? game_u64(game_u64(row + 0x28)) : 0;
+    const uint64_t goods = button ? sg.goods_of(list, button) : 0;
+    const uint64_t pay = goods && game_u32(goods + 0x90) == 1 ? game_u64(goods + 0x98) : 0;
+    const int ours = pay && goods_named(goods, "Obj_ArrowBundle_A_01") && goods_named(pay, wood)
+                  && game_u32(pay + 0x50) == COST_WOOD;
+    return ours ? button : 0;
+}
+
 /* its frame: what our own frame asked for, now that the goods may be read */
 static void shop_turn(uint64_t screen) {
     if (!shop_owned(screen)) {
@@ -411,6 +435,14 @@ static void shop_turn(uint64_t screen) {
     if (atomic_exchange(&shop_due, 0)) {
         sg.refresh(screen);
         atomic_store(&shop_stale, 1);
+        return; /* its rows are laid out anew first */
+    }
+    if (game_u32(screen + SHOP_TYPE) == 0 && game_u8(screen + SHOP_STATE) == 2 && !atomic_load(&shop_filled)) {
+        const uint64_t button = shop_row(screen);
+        if (button) {
+            sg.select(screen, button);
+            atomic_store(&shop_filled, 1);
+        }
     }
     if (game_u32(screen + SHOP_TYPE) != 0 && game_u8(screen + SHOP_STATE) == 2) {
         (void)shop_cells(screen);
@@ -422,6 +454,12 @@ static void shop_turn(uint64_t screen) {
 
 static void shop_moved(uint64_t screen, uint64_t button) {
     if (!shop_owned(screen)) {
+        return;
+    }
+    if (game_u32(screen + SHOP_TYPE) == 0 && !sg.goods_of(game_u64(screen + SHOP_LIST), button)) {
+        /* a button that sells nothing (a tab's, the sort's, a row gone): the game would read what is not there */
+        ZN_LOG("campfire shop: the cursor is on nothing");
+        part_show(game_u64(game_u64(screen + SHOP_PANEL) + PANEL_PRICE), 0);
         return;
     }
     shop_own.was_cursor(screen, button);
@@ -478,7 +516,8 @@ static int own_dress(enum ShopKind kind) {
             return -1;
         }
     }
-    if (!shop_node("OneShotSetShopType", kind == SHOP_BUY ? "ShopType=Buy" : "ShopType=Scrap", 0)) {
+    /* the layout by who sells: "Sell" shows the list a player buys from, "Buy" the pouch (re/shop_layout.py) */
+    if (!shop_node("OneShotSetShopType", kind == SHOP_BUY ? "ShopType=Sell" : "ShopType=Scrap", 0)) {
         return -1;
     }
     slot[SLOT_SETUP] = (uint64_t)(uintptr_t)shop_setup;
@@ -537,6 +576,11 @@ static int own_cursor(int *category, int *index) {
     return pouch != 0;
 }
 
+static int own_filled(void) {
+    const uint64_t screen = shop_screen();
+    return screen && (game_u32(screen + SHOP_TYPE) != 0 || atomic_load(&shop_filled)) && !atomic_load(&shop_due);
+}
+
 static int own_fine(void) {
     return !atomic_load(&shop_refused);
 }
@@ -557,6 +601,7 @@ static int own_dialled(int *n) {
 }
 
 static void own_refresh(void) {
+    atomic_store(&shop_filled, 0);
     atomic_store(&shop_due, 1); /* in the screen's turn */
 }
 
@@ -599,6 +644,7 @@ static const ShopOps shop_native = {
     own_input_done,
     own_back,
     own_cursor,
+    own_filled,
     own_fine,
     own_dial,
     own_dialled,
@@ -638,6 +684,7 @@ static int shop_open(enum ShopKind kind) {
     atomic_store(&shop_listening, 0);
     atomic_store(&shop_refused, 0);
     atomic_store(&shop_due, 0);
+    atomic_store(&shop_filled, 0);
     shop_to(SHOP_LOAD);
     return 1;
 }
@@ -724,7 +771,7 @@ static ShopNews shop_frame(void) {
             break;
         case SHOP_OPEN:
         case SHOP_READY:
-            if (shop_ops->up() && shop_ops->input_done()) {
+            if (shop_ops->up() && shop_ops->input_done() && shop_ops->filled()) {
                 shop_ops->input(1);
                 shop_to(SHOP_INPUT);
             } else {

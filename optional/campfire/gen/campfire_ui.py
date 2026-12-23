@@ -30,7 +30,8 @@ PROMPT_LABEL = "0099"  # "Use Campfire": mods/campfire.c gives the prompt this l
 # game's own: the prompt keeps its label in a short game data string, and a longer one was cut there)
 OLD_PROMPT_LABELS = ("Zonai_UseCampfire",)  # an earlier install's prompt label, taken out with this one
 MESSAGE_ID = "EventFlowMsg/DmF_SY_Camp:"
-SIGNAL = "SimpleIntForMessage"  # game data the event and mods/campfire.c talk through
+SIGNAL = "Goron_MiniGame_PayedFee"  # game data the event and menu.c talk through: only the Gorons' mini games' events
+# use it, the game's code never does (re/event_signal.py). SimpleIntForMessage is written by every cell of the shop screen
 # (menu.c's enum has the same numbers)
 ASK, ON_ANSWER = -7310, -7309  # the event's question whether its menu is on, the mod's answer while switched on
 PICK, CRAFT_REQUEST = -7321, -7322  # Repair Gear and Craft Arrows: asked again every few frames. Not an earlier build's
@@ -379,7 +380,7 @@ def choice_texts(lang: str) -> dict[int, str]:
 def raw_text(text: str) -> bytes:
     """A text as a message's raw text, {n} as the repaired count's tag."""
     head, _, tail = text.partition("{n}")
-    body = head.encode("utf-16-le") + (number_tag(SIGNAL) + tail.encode("utf-16-le") if _ else b"")
+    body = head.encode("utf-16-le") + (number_tag("SimpleIntForMessage") + tail.encode("utf-16-le") if _ else b"")
     return body + b"\0\0"
 
 
@@ -614,10 +615,10 @@ class Menu:
         """The menu's choices to their events, and the clock to the menu."""
         ev = self.ev
         ev.events[self.pick].cases = [
-            (REST, self.rest),
+            (REST, self.signal_set(0, self.rest)),
             (REPAIR, self.ask(PICK, "off", REPAIR, GEAR_PAGES)),
             (CRAFT, self.ask(CRAFT_REQUEST, "craft_off", CRAFT, TRADE_PAGES)),
-            (LEAVE, self.leave),
+            (LEAVE, self.signal_set(0, self.leave)),
         ]
         ev.events[self.clock].next = self.gate()
 
@@ -719,8 +720,8 @@ def told(k: int) -> str:
 
 
 SCENARIOS: list[tuple[str, list[int], Mod, list[str]]] = [  # what, the picks, the mod, the whole path
-    ("on, Rest: the game's own", [REST], Mod(), [ASKED, f"{MENU} 0>0", REST_PATH]),
-    ("on, Never mind: the game's end", [LEAVE], Mod(), [ASKED, f"{MENU} 0>3", END]),
+    ("on, Rest: the game's own", [REST], Mod(), [ASKED, f"{MENU} 0>0", TAKEN_BACK, REST_PATH]),
+    ("on, Never mind: the game's end", [LEAVE], Mod(), [ASKED, f"{MENU} 0>3", TAKEN_BACK, END]),
     ("off: no menu, the game's own talk", [], Mod(on=False), [ASKED, TAKEN_BACK, REST_PATH]),
     (
         "Repair Gear: the grid, an item, confirmed, under way, the result, the grid, Back",
@@ -728,7 +729,7 @@ SCENARIOS: list[tuple[str, list[int], Mod, list[str]]] = [  # what, the picks, t
         Mod(((-1, -1, P_CONFIRM, -1, -1, -1, P_REPAIRED, -1),)),
         [
             *[ASKED, f"{MENU} 0>1", *[PICKING] * 3, f"{PL(P_CONFIRM)} 0>0", told(1)],
-            *[*[PICKING] * 4, PL(P_REPAIRED), told(0), PICKING, PICKING, AGAIN, f"{MENU} 1>3", END],
+            *[*[PICKING] * 4, PL(P_REPAIRED), told(0), PICKING, PICKING, AGAIN, f"{MENU} 1>3", TAKEN_BACK, END],
         ],
     ),
     (
@@ -738,14 +739,14 @@ SCENARIOS: list[tuple[str, list[int], Mod, list[str]]] = [  # what, the picks, t
         [
             *[ASKED, f"{MENU} 0>2", CRAFTING, CRAFTING, f"{PL(P_TRADE)} 0>0", told(1)],
             *[CRAFTING, CRAFTING, PL(P_CRAFTED), told(0), CRAFTING, CRAFTING, f"{PL(P_TRADE)} 0>1", told(0)],
-            *[CRAFTING, CRAFTING, AGAIN, f"{MENU} 2>0", REST_PATH],
+            *[CRAFTING, CRAFTING, AGAIN, f"{MENU} 2>0", TAKEN_BACK, REST_PATH],
         ],
     ),
     (
         "Repair Gear unanswered (the library out, or refusing): the request taken back",
         [REPAIR, LEAVE],
         Mod(),
-        [ASKED, f"{MENU} 0>1", PICKING, TAKEN_BACK, LABELS["off"], f"{MENU} 1>3", END],
+        [ASKED, f"{MENU} 0>1", PICKING, TAKEN_BACK, LABELS["off"], f"{MENU} 1>3", TAKEN_BACK, END],
     ),
     (
         "Repair Gear, the library gone with a talk up: the event goes on",
@@ -753,20 +754,20 @@ SCENARIOS: list[tuple[str, list[int], Mod, list[str]]] = [  # what, the picks, t
         Mod(((-1, P_CONFIRM),), dies=True),
         [
             *[ASKED, f"{MENU} 0>1", PICKING, PICKING, f"{PL(P_CONFIRM)} 0>1", told(0)],
-            *[PICKING, TAKEN_BACK, LABELS["off"], f"{MENU} 1>3", END],
+            *[PICKING, TAKEN_BACK, LABELS["off"], f"{MENU} 1>3", TAKEN_BACK, END],
         ],
     ),
     (
         "Craft Arrows unanswered: the request taken back",
         [CRAFT, LEAVE],
         Mod(),
-        [ASKED, f"{MENU} 0>2", CRAFTING, TAKEN_BACK, LABELS["craft_off"], f"{MENU} 2>3", END],
+        [ASKED, f"{MENU} 0>2", CRAFTING, TAKEN_BACK, LABELS["craft_off"], f"{MENU} 2>3", TAKEN_BACK, END],
     ),
     (
         "the grid up for minutes",
         [REPAIR, LEAVE],
         Mod(((-1,) * 900,)),
-        [ASKED, f"{MENU} 0>1", *[PICKING] * 901, AGAIN, f"{MENU} 1>3", END],
+        [ASKED, f"{MENU} 0>1", *[PICKING] * 901, AGAIN, f"{MENU} 1>3", TAKEN_BACK, END],
     ),
     *(
         (
@@ -776,7 +777,13 @@ SCENARIOS: list[tuple[str, list[int], Mod, list[str]]] = [  # what, the picks, t
             [
                 *[ASKED, f"{MENU} 0>{1 if p in GEAR_PAGES else 2}", PICKING if p in GEAR_PAGES else CRAFTING],
                 *[f"{PL(p)} 0>{i}" if pages("en")[p][1] else PL(p), told(a)],
-                *[PICKING if p in GEAR_PAGES else CRAFTING, AGAIN, f"{MENU} {1 if p in GEAR_PAGES else 2}>3", END],
+                *[
+                    PICKING if p in GEAR_PAGES else CRAFTING,
+                    AGAIN,
+                    f"{MENU} {1 if p in GEAR_PAGES else 2}>3",
+                    TAKEN_BACK,
+                    END,
+                ],
             ],
         )
         for p in sorted(pages("en"))
@@ -788,7 +795,7 @@ SCENARIOS: list[tuple[str, list[int], Mod, list[str]]] = [  # what, the picks, t
         "the first time: the game's hint, then the menu",
         [LEAVE],
         Mod(first=1),
-        ["Comment_00", "FireWood_First True", ASKED, f"{MENU} 0>3", END],
+        ["Comment_00", "FireWood_First True", ASKED, f"{MENU} 0>3", TAKEN_BACK, END],
     ),
     (
         "the first time, off: the game's hint, then its own talk",
@@ -897,7 +904,7 @@ def check_messages(rom: romfs.Rom, shown: set[str]) -> dict[str, bool]:
         prompts, game_prompts = msbt.read(files[PROMPTS]), msbt.read(layout.sarc_read(game)[0][PROMPTS])
         prompt = prompts.text(PROMPT_LABEL) == raw_text(texts(pack)["prompt"])
         prompt = prompt and prompts.text(PROMPT) == game_prompts.text(PROMPT)  # "Sit" the game's own
-        repaired = number_tag(SIGNAL) in msbt.read(files[MESSAGES]).text(LABELS["repaired"])
+        repaired = number_tag("SimpleIntForMessage") in msbt.read(files[MESSAGES]).text(LABELS["repaired"])
         out[f"{lang}: every message the menu shows, its prompt (the game's Sit kept), the count's tag"] = (
             shown <= set(have) and prompt and repaired
         )

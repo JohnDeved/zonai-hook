@@ -369,7 +369,7 @@ const ZNHost *zn_host = &host;
 static struct {
     int loaded, moving, open, input, input_late, kind, opens, closes, dressed, camera, dial, dialled, typed;
     int category, index, back, refreshes, slow;
-    int no_fire, no_load, never_up, never_gone, bad_dress, lost, refused;
+    int no_fire, no_load, never_up, never_gone, bad_dress, lost, refused, laying, never_filled, scribbles;
 } fs;
 
 static int fs_ready(enum ShopKind kind) {
@@ -398,6 +398,7 @@ static int fs_open(void) {
     fs.opens++;
     fs.camera = 1;
     fs.moving = 12;
+    fs.laying = 20;
     fs.open = 1;
     return 1;
 }
@@ -426,6 +427,11 @@ static int fs_cursor(int *c, int *i) {
     return 1;
 }
 
+static int fs_filled(void) {
+    assert(fs.open);
+    return !fs.never_filled && !fs.laying;
+}
+
 static int fs_fine(void) {
     assert(fs.open);
     return !fs.refused;
@@ -444,6 +450,7 @@ static int fs_dialled(int *n) {
 
 static void fs_refresh(void) {
     fs.refreshes++;
+    fs.laying = 5; /* its rows are laid out anew */
 }
 
 static int fs_close(void) {
@@ -480,6 +487,7 @@ static const ShopOps fake_shop = {
     fs_input_done,
     fs_back,
     fs_cursor,
+    fs_filled,
     fs_fine,
     fs_dial,
     fs_dialled,
@@ -610,6 +618,17 @@ static uint32_t on = 1;
 static void frame(void) {
     event_frame();
     menu_frame_tick();
+    fs.laying -= fs.laying > 0;
+    if (fs.open) { /* the screen's cells: their counts, over whatever anybody else keeps there */
+        const char *volatile signal = signal_path;
+        if (!strcmp(signal, "SimpleIntForMessage")) {
+            signal_late = 6 + (fs.moving % 2 * 7);
+        }
+        if (fs.scribbles && values_in && !posted) {
+            fs.scribbles--;
+            values_late.number[0] = 99; /* SimpleIntForMessage2 is the cells' too */
+        }
+    }
     fs.slow -= fs.slow > 0;
     fs.input = fs.slow ? fs.input : fs.input_late;
     fs.moving -= fs.moving > 0;
@@ -1062,6 +1081,46 @@ static void refusing(void) {
 }
 
 /* the screen itself failing: the event says it cannot, or goes on; nothing is left behind or changed */
+static void written_over(void) {
+    /* each screen by itself, for a minute, its cells writing all the time: it stays, nothing is written by us */
+    for (int n = 0; n < 2; n++) {
+        reset();
+        begin_with(n ? CRAFT : PICK);
+        assert(shopping());
+        const int ours = signal_writes;
+        frames(1800);
+        assert(shopping() && !talks && fs.opens == 1 && !fs.closes && signal_writes > ours);
+        back_out();
+        expect_menu();
+        untouched();
+    }
+    /* a page's numbers written over before it is up: written again, and never shown wrong */
+    for (int n = 1; n <= 14; n += 13) {
+        reset();
+        begin_with(PICK);
+        fs.scribbles = n;
+        pick_gear(MELEE, 1);
+        expect(P_CONFIRM + 1);
+        assert(read_.number[0] == 2 && read_.number[1] == 7);
+    }
+    reset(); /* they never stay: no talk, no change, back to the event's menu */
+    begin_with(PICK);
+    fs.scribbles = 100000;
+    pick_gear(MELEE, 1);
+    assert(!talks);
+    fs.scribbles = 0;
+    expect_menu();
+    untouched();
+    /* a list whose row never comes: never the player's, nothing charged, and the event says it cannot */
+    reset();
+    fs.never_filled = 1;
+    begin_with(CRAFT);
+    frames(400);
+    assert(event_at == AT_OFF && !talks && fs.opens == 1);
+    shop_left();
+    untouched();
+}
+
 static void screens(void) {
     for (int n = 0; n < 12; n++) {
         reset();
@@ -1576,7 +1635,6 @@ typedef struct {
 static Object o_ui, o_screen, o_panel, o_price, o_have, o_icon, o_layout[3], o_pane[3], o_grid, o_grid2, o_rows,
     o_row[2], o_cell[10], o_list, o_pouch, o_fire, o_parts, o_goods, o_pad;
 static uint64_t o_row_list[2], o_cell_list[2][5], pointer_ui, pointer_pouch, pointer_data;
-static int in_turn; /* the screen's own calls run */
 static int native_loaded, native_tab, native_index, greys[10], setups, moves, decides, shows_, flag_sets, put_n;
 static char put_label[8][40];
 static const char *got_label;
@@ -1594,9 +1652,23 @@ static uint64_t n_find(uint64_t ui, uint32_t hash) {
     return native_loaded ? (uint64_t)(uintptr_t)&o_screen : 0;
 }
 
+static int in_turn; /* the screen's own calls run */
+static Object o_rows2, o_lrow, o_ware, o_pay;
+static uint64_t o_lrows[1], o_buttons[1] = {5};
+static char ware[SDK_NAME] = "Obj_ArrowBundle_A_01", paid[SDK_NAME] = "Obj_FireWoodBundle";
+static int list_hidden, selected_;
+
+/* as the game's: only a row laid out has goods, and a hidden list's never is */
 static uint64_t n_goods(uint64_t list, uint64_t button) {
-    (void)list;
-    return button == 5 ? 1 : 0;
+    uint32_t number = 0;
+    assert(list == (uint64_t)(uintptr_t)&o_list && in_turn);
+    memcpy(&number, o_lrow.b + 0x38, 4);
+    return button == 5 && number == 0 && !list_hidden ? (uint64_t)(uintptr_t)&o_ware : 0;
+}
+
+static void n_select(uint64_t s, uint64_t button) {
+    assert(s == (uint64_t)(uintptr_t)&o_screen && button == 5 && in_turn);
+    selected_++;
 }
 
 static void n_show(uint64_t part, int how) {
@@ -1763,6 +1835,18 @@ static void native_world(void) {
     link_to(&o_screen, SHOP_PANEL, &o_panel);
     link_to(&o_screen, SHOP_GRID, &o_grid);
     link_to(&o_screen, SHOP_LIST, &o_list);
+    link_to(&o_list, LIST_ROWS, &o_rows2);
+    word(&o_rows2, 0x58, 1, 4);
+    link_to(&o_rows2, 0x60, o_lrows);
+    o_lrows[0] = (uint64_t)(uintptr_t)&o_lrow;
+    word(&o_lrow, 0x20, 1, 4);
+    word(&o_lrow, 0x38, 0x7fffffff, 4);
+    link_to(&o_lrow, 0x28, o_buttons);
+    link_to(&o_ware, 0, ware);
+    word(&o_ware, 0x90, 1, 4);
+    link_to(&o_ware, 0x98, &o_pay);
+    link_to(&o_pay, 0, paid);
+    word(&o_pay, 0x50, 1, 4);
     link_to(&o_panel, PANEL_PRICE, &o_price);
     link_to(&o_panel, PANEL_HAVE, &o_have);
     link_to(&o_price, PRICE_ICON, &o_icon);
@@ -1817,6 +1901,7 @@ static void natively(void) {
         .tab_index = n_index,
         .tab_set = n_tab,
         .flag_set = n_flag,
+        .select = n_select,
         .link_set = n_link_set,
         .link_open = n_link_open,
         .unlock = n_unlock,
@@ -1859,17 +1944,49 @@ static void natively(void) {
         if (kind == SHOP_GEAR) { /* it opens on the first weapon that can be repaired */
             assert(native_tab == 3 && native_index == 0);
         }
+        assert(strstr(nodes_run, kind == SHOP_BUY ? "ShopType=Sell" : "ShopType=Scrap"));
         word(&o_screen, SHOP_STATE, 2, 1);
+        if (kind
+            == SHOP_BUY) { /* open, but its row is not laid out: not the player's yet, and nothing under the cursor */
+            selected_ = 0;
+            word(&o_lrow, 0x38, 0x7fffffff, 4);
+            for (int i = 0; i < 20; i++) {
+                (void)shop_frame();
+                slot2(SLOT_FRAME, 0);
+                slot2(SLOT_CURSOR, 5);
+                slot2(SLOT_CURSOR, 0x9009); /* a tab's button, as in the crash */
+            }
+            assert(shop.step == SHOP_OPEN && !moves && !selected_ && !pane_on(0) && !shop_own.link.at);
+            snprintf(ware, sizeof ware, "Obj_ArrowBundle_A_02"); /* other goods, another price: never ours */
+            word(&o_lrow, 0x38, 0, 4);
+            slot2(SLOT_FRAME, 0);
+            assert(!selected_);
+            snprintf(ware, sizeof ware, "Obj_ArrowBundle_A_01");
+            word(&o_pay, 0x50, 2, 4);
+            slot2(SLOT_FRAME, 0);
+            snprintf(paid, sizeof paid, "Item_Ore_A");
+            word(&o_pay, 0x50, 1, 4);
+            slot2(SLOT_FRAME, 0);
+            assert(!selected_ && shop_frame() == SHOP_NOTHING && shop.step == SHOP_OPEN);
+            snprintf(paid, sizeof paid, "Obj_FireWoodBundle");
+            slot2(SLOT_FRAME, 0);
+            slot2(SLOT_FRAME, 0);
+            assert(selected_ == 1); /* the cursor put on it once */
+            turns = moves = opened = unlocks = 0;
+        }
         (void)shop_frame();
         assert(shop.step == SHOP_INPUT && shop_own.link.on == 1 && shop_own.link.at);
         slot2(SLOT_DECIDE, kind == SHOP_BUY ? 5 : 0x9000);
         assert(!shop_pressed && decides == 1); /* its buttons are not on yet */
         shop_own.link.at = 0;
         (void)shop_frame();
-        slot2(SLOT_CURSOR, 0);
+        slot2(SLOT_CURSOR, kind == SHOP_BUY ? 5 : 0);
         assert(moves == 1);
         if (kind == SHOP_BUY) { /* the Rupee box is gone, what is owned stays */
             assert(!pane_on(0) && pane_on(1) && !put_n);
+            slot2(SLOT_CURSOR, 0x9009); /* on nothing while it is the player's: no crash, and A there is nothing */
+            slot2(SLOT_DECIDE, 0x9009);
+            assert(moves == 1 && !shop_pressed && shop_frame() == SHOP_NOTHING);
         } else { /* the durability in its place, no icon, the cost beside it */
             assert(pane_on(0) && pane_on(1) && !pane_on(2) && put_n >= 4);
             assert(!strcmp(put_label[0], "Zonai_Campfire_Durability") && !strcmp(put_label[1], "Zonai_Campfire_Hits"));
@@ -1903,6 +2020,7 @@ static void natively(void) {
         slot2(SLOT_FRAME, 0);
         slot2(SLOT_FRAME, 0);
         assert(refreshes_ == 1 && turns == 2 && unlocks == opened && !links_cut);
+        assert(shop_ops->filled() && selected_ == (kind == SHOP_BUY ? 2 : selected_));
         shop_close();
         (void)shop_frame();
         uint64_t table = 0;
@@ -1958,6 +2076,10 @@ int main(int argc, char **argv) {
     prompts();
     puts("PASS prompts: orphan and stale requests, Rest untouched, moved, reloaded, expired");
     shop_ops = &fake_shop;
+    written_over();
+    puts(
+        "PASS written over: each screen a minute with its cells writing, a talk's numbers again, a list without its row"
+    );
     screens();
     puts("PASS screen: no load, no owner, wrong object, never up, closed by something else, never gone");
     choosing();

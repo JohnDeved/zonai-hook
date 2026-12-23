@@ -14,7 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* SimpleIntForMessage: what the event asks and what it is answered (gen/campfire_ui.py). PICK and CRAFT are not an
+/* The signal: what the event asks and what it is answered (gen/campfire_ui.py). PICK and CRAFT are not an
    earlier build's numbers: that one repaired whatever was equipped. */
 enum {
     ASK = -7310,
@@ -32,10 +32,13 @@ enum {
     WORN = 60,         /* frames the item must be back in hand */
     UNDO_MOST = 60,    /* frames to see a rollback */
     LINGER = 30,
-    LOOK = 15 /* frames between two looks at the pouch behind the grid */
+    REWRITES = 15, /* tries to have a page's values stay */
+    LOOK = 15      /* frames between two looks at the pouch behind the grid */
 };
 
-static const char signal_path[] = "SimpleIntForMessage";
+/* A number of the Gorons' mini games', whose events never run beside this one; the game's code knows it by no name, so
+   nothing it draws can write it (re/event_signal.py). SimpleIntForMessage is written by every cell of the shop screen. */
+static const char signal_path[] = "Goron_MiniGame_PayedFee";
 static const uint32_t *enabled;
 static _Atomic uint64_t prompt;
 static _Atomic int label, stopping;
@@ -70,8 +73,8 @@ static RepairPlan plan;
 static int picked, picked_kind;
 static int gear_kind, looked;
 static ShopNews news;
-static int left_for;          /* frames since nothing of ours was open */
-static int values_in, posted; /* the page's values are written; its code was answered: its talk may be up */
+static int left_for;                    /* frames since nothing of ours was open */
+static int values_in, posted, rewrites; /* the page's values are written; its code was answered: its talk may be up */
 static int shown_wood, shown_arrows, shown_most; /* most: the largest number its talk takes */
 
 static void at_label(ZNContext *c) {
@@ -138,7 +141,7 @@ static int open_phase(void) {
 static void page_new(int page) {
     memset(&shown, 0, sizeof shown);
     shown.page = (enum Page)page;
-    values_in = posted = 0;
+    values_in = posted = rewrites = 0;
     shop_hold();
 }
 
@@ -766,6 +769,13 @@ static void run(void) {
         } else if (!values_in) {
             page_write();
             values_in = 1;
+        } else if (!posted && !page_stands()) { /* the screen wrote over them: again, before anything is shown */
+            values_in = 0;
+            (void)sdk_gd_set_int(signal_path, BUSY); /* the event waits on */
+            if (++rewrites > REWRITES) {
+                ZN_LOG("campfire page=%d: its values do not stay", shown.page);
+                finish();
+            }
         } else if (phase == PREVIEW && !posted && !shop_ops->dial(shown_most)) {
             ZN_LOG("campfire number refused");
             finish();

@@ -107,3 +107,20 @@ static void page_write(void) {
         (void)sdk_gd_set_string(name_paths[i], shown.name[i]);
     }
 }
+
+/* they are still what the page says */
+static int page_stands(void) {
+    for (int i = 0; i < NUMBERS; i++) {
+        int v = 0;
+        if (!sdk_gd_get_int(number_paths[i], &v) || v != shown.number[i]) {
+            return 0;
+        }
+    }
+    for (int i = 0; i < NAMES; i++) {
+        char v[SDK_NAME];
+        if (!sdk_gd_get_string(name_paths[i], v) || strcmp(v, shown.name[i]) != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}

@@ -51,6 +51,10 @@ When the event ends, the mod is switched off or a save loads, a repair of an ite
 
 `re/shop_turns.py <main.patched.bin>` follows every game function shop.h uses and fails when one that opens an actor link is called from our frame.
 
+`re/shop_layout.py <main> <romfs>` checks that each screen shows what it chooses from: OneShotSetShopType's words are the shopkeeper's, so a list to buy from is "Sell". `re/event_signal.py <main> <romfs>` checks that nothing of the game's can write the event's signal; SimpleIntForMessage, which it used before, is written by every cell of the shop screen.
+
+The list is the player's only once its first row is laid out with exactly the arrow bundle for one wood bundle, and the cursor is put on it. The cursor on a button that sells nothing never reaches the game's code, which would read what is not there. A talk's numbers are read back before it is shown.
+
 Open, only the game can show them: whether a fire takes a shop, how the screen and its two boxes look, the number dial, tabs with the bows, and putting away and equipping behind the open screen.
 
 The generator is for a fresh private overlay or a private copy. Do not replace an existing shared manifest, language pack or resource table wholesale. Only one campfire provider may be loaded.
